@@ -27,6 +27,7 @@ export const useEditorStyles = makeStyles((colors) => ({
     paddingVertical: 6,
   },
   subBar: {
+    flexWrap: "wrap",
     flexDirection: "row",
     alignItems: "center",
     gap: spacing.md,
@@ -74,7 +75,7 @@ export const useEditorStyles = makeStyles((colors) => ({
     letterSpacing: 0.3,
     maxWidth: 120,
   },
-  subBarMeta: { color: colors.muted, fontSize: 11, flex: 1 },
+  subBarMeta: { color: colors.muted, fontSize: 11, flexGrow: 1 },
   savedLabel: { color: colors.muted, fontSize: 11, fontStyle: "italic" },
 
   editorScroll: { flex: 1, backgroundColor: colors.surface },
