@@ -79,7 +79,23 @@ export const useEditorStyles = makeStyles((colors) => ({
   savedLabel: { color: colors.muted, fontSize: 11, fontStyle: "italic" },
 
   editorScroll: { flex: 1, backgroundColor: colors.surface },
-  editorScrollContent: { padding: spacing.md, minHeight: "100%" },
+  editorScrollContent: { paddingHorizontal: 10, paddingTop: 6, paddingBottom: 0, minHeight: "100%" },
+  // Native page card: soft paper floating on a theme-tinted desk.
+  paperCard: {
+    borderRadius: 20,
+    paddingHorizontal: 6,
+    paddingVertical: 12,
+    shadowColor: "#2B1A10",
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 3,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(0,0,0,0.05)",
+  },
+  endZone: { alignItems: "center", paddingTop: 22 },
+  endMark: { fontSize: 18, opacity: 0.5 },
+  endHint: { fontSize: 12, marginTop: 8, opacity: 0.8 },
   zoomPill: {
     position: "absolute",
     right: spacing.md,
@@ -198,7 +214,7 @@ export const useEditorStyles = makeStyles((colors) => ({
   toggleLeft: { flexDirection: "row", alignItems: "center", gap: spacing.md, flex: 1 },
   toggleLabel: { color: colors.onSurface, fontSize: 14, fontWeight: "500" },
   toggleHint: { color: colors.muted, fontSize: 11 },
-  richEditor: { minHeight: 480, backgroundColor: colors.surface },
+  richEditor: { minHeight: 480, backgroundColor: "transparent" },
 
   webNotice: {
     flexDirection: "row",

@@ -20,16 +20,29 @@
 // long chapter lists.
 
 import Feather from "@react-native-vector-icons/feather";
-import { useMemo, useRef, useState } from "react";
+import * as Haptics from "expo-haptics";
+import { useEffect, useMemo, useState } from "react";
 import {
   Modal,
+  Platform,
   Pressable,
   ScrollView,
+  StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from "react-native";
+import Animated, {
+  Easing,
+  FadeIn,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 import DraggableFlatList, {
   type RenderItemParams,
 } from "react-native-draggable-flatlist";
@@ -40,10 +53,10 @@ import { makeStyles, spacing, useTheme } from "@/src/theme";
 
 export interface OutlineEntry {
   kind: "section" | "heading";
-  level: number;         // 1 for H1, 2 for H2, 0 for sections
+  level: number;         // 1–3 for H1–H3, 0 for sections
   text: string;
   pillId?: string;
-  headingTag?: "h1" | "h2";
+  headingTag?: "h1" | "h2" | "h3";
   headingIndex?: number;
 }
 
@@ -61,12 +74,11 @@ export function buildOutline(html: string): OutlineNode[] {
   if (!html) return [];
   const nodes: OutlineNode[] = [];
   let current: OutlineNode | null = null;
-  let h1Count = 0;
-  let h2Count = 0;
+  const counts = { h1: 0, h2: 0, h3: 0 };
   let synthCount = 0;
 
   const re =
-    /<span[^>]*data-mee-cmd="section"[^>]*>[\s\S]*?<\/span>(?:&nbsp;)?|<h([12])[^>]*>([\s\S]*?)<\/h[12]>/gi;
+    /<span[^>]*data-mee-cmd="section"[^>]*>[\s\S]*?<\/span>(?:&nbsp;)?|<h([123])[^>]*>([\s\S]*?)<\/h[123]>/gi;
 
   let m: RegExpExecArray | null;
   while ((m = re.exec(html)) !== null) {
@@ -96,15 +108,14 @@ export function buildOutline(html: string): OutlineNode[] {
       };
       nodes.push(current);
     } else {
-      const tag = (m[1] === "1" ? "h1" : "h2") as "h1" | "h2";
-      if (tag === "h1") h1Count += 1;
-      else h2Count += 1;
+      const tag = `h${m[1]}` as "h1" | "h2" | "h3";
+      counts[tag] += 1;
       const heading: OutlineEntry = {
         kind: "heading",
-        level: tag === "h1" ? 1 : 2,
+        level: Number(m[1]),
         text: clean(m[2]),
         headingTag: tag,
-        headingIndex: tag === "h1" ? h1Count - 1 : h2Count - 1,
+        headingIndex: counts[tag] - 1,
       };
       if (!current) {
         synthCount += 1;
@@ -148,6 +159,7 @@ export function buildScrollToEntryScript(entry: OutlineEntry): string {
       try {
         var el = document.querySelector('[data-mee-pill-id="${entry.pillId}"]');
         if (!el) return;
+        try { var __r = el.getBoundingClientRect(); if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MEE_SCROLL_TO', data: { y: __r.top + (window.scrollY || 0) } })); } catch (e2) {}
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         var prev = el.style.boxShadow;
         el.style.transition = 'box-shadow 300ms ease';
@@ -163,6 +175,7 @@ export function buildScrollToEntryScript(entry: OutlineEntry): string {
         var all = document.querySelectorAll('${entry.headingTag}');
         var el = all[${entry.headingIndex}];
         if (!el) return;
+        try { var __r = el.getBoundingClientRect(); if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MEE_SCROLL_TO', data: { y: __r.top + (window.scrollY || 0) } })); } catch (e2) {}
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         var prev = el.style.outline;
         el.style.transition = 'outline 300ms ease';
@@ -281,7 +294,8 @@ export function buildRenameSectionScript(pillId: string, newTitle: string): stri
       parts.push('Pages ' + (styleLabels[numbering] || styleLabels['1']));
       if (reset) parts.push(startAt ? ('restart at ' + startAt) : 'restart at 1');
       el.textContent = parts.join(' · ');
-      document.body.dispatchEvent(new Event('input', { bubbles: true }));
+      var root = document.querySelector('.pell-content') || document.body;
+      root.dispatchEvent(new Event('input', { bubbles: true }));
     } catch (e) { /* non-fatal */ }
     true;
   })();`;
@@ -297,6 +311,28 @@ export interface DocOutlinePanelProps {
   onReorderSections?: (newOrder: string[]) => void;
   /** Called when the writer renames a section inline from the outline. */
   onRenameSection?: (pillId: string, newTitle: string) => void;
+  /** Inserts a new chapter at the caret (shown as the panel's main action). */
+  onAddChapter?: () => void;
+}
+
+const haptic = () => {
+  if (Platform.OS === "ios") Haptics.selectionAsync().catch(() => {});
+};
+
+/** Rough word count per outline group, from the HTML between markers. */
+function wordsBySection(html: string): Map<string, number> {
+  const out = new Map<string, number>();
+  if (!html) return out;
+  const re = /<span[^>]*data-mee-cmd="section"[^>]*data-mee-pill-id="([^"]+)"[^>]*>|<span[^>]*data-mee-pill-id="([^"]+)"[^>]*data-mee-cmd="section"[^>]*>/gi;
+  const marks: { id: string; at: number }[] = [{ id: "__doc__", at: 0 }];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null) marks.push({ id: m[1] ?? m[2], at: m.index });
+  for (let i = 0; i < marks.length; i++) {
+    const chunk = html.slice(marks[i].at, marks[i + 1]?.at ?? html.length);
+    const text = chunk.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").trim();
+    out.set(marks[i].id, text ? text.split(/\s+/).length : 0);
+  }
+  return out;
 }
 
 export function DocOutlinePanel({
@@ -306,17 +342,42 @@ export function DocOutlinePanel({
   onJump,
   onReorderSections,
   onRenameSection,
+  onAddChapter,
 }: DocOutlinePanelProps) {
   const styles = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const { width } = useWindowDimensions();
+  const panelW = Math.min(380, Math.round(width * 0.88));
   const outline = useMemo(() => buildOutline(html), [html]);
+  const words = useMemo(() => wordsBySection(html), [html]);
   const totalHeadings = outline.reduce((n, g) => n + g.children.length, 0);
   const totalSections = outline.filter((g) => g.header.pillId).length;
-  // Per-section collapse state keyed by the DraggableFlatList key.
-  // Default: expanded.
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+
+  // Drawer motion: slide in from the right with a spring.
+  const [mounted, setMounted] = useState(visible);
+  const progress = useSharedValue(0);
+  useEffect(() => {
+    if (visible) {
+      setMounted(true);
+      progress.value = withSpring(1, { damping: 22, stiffness: 210 });
+    } else if (mounted) {
+      progress.value = withTiming(0, { duration: 200, easing: Easing.in(Easing.cubic) }, (done) => {
+        if (done) runOnJS(setMounted)(false);
+      });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
+  const backdropStyle = useAnimatedStyle(() => ({ opacity: progress.value }));
+  const panelStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: (1 - progress.value) * (panelW + 30) }],
+  }));
+
   const toggleCollapse = (key: string) => {
+    haptic();
     setCollapsed((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
@@ -324,66 +385,31 @@ export function DocOutlinePanel({
       return next;
     });
   };
-  // All-collapsed when every section with children is in the set.
   const collapsibleKeys = useMemo(
     () => outline.filter((g) => g.children.length > 0).map((g) => g.key),
     [outline],
   );
   const allCollapsed =
-    collapsibleKeys.length > 0 &&
-    collapsibleKeys.every((k) => collapsed.has(k));
+    collapsibleKeys.length > 0 && collapsibleKeys.every((k) => collapsed.has(k));
   const toggleAll = () => {
+    haptic();
     setCollapsed(allCollapsed ? new Set() : new Set(collapsibleKeys));
   };
 
-  // Inline rename state. `editingKey` is the DraggableFlatList key of
-  // the section row currently in rename mode; `draft` holds the live
-  // text the writer is typing. Double-tap on a section row enters
-  // this mode; Enter / blur commits; Escape cancels.
-  const [editingKey, setEditingKey] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const lastTapRef = useRef<{ key: string; t: number } | null>(null);
-  const pendingJumpRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   function jump(entry: OutlineEntry) {
-    if (editingKey) return; // Don't scroll away while renaming.
+    if (editingKey) return;
+    haptic();
     onJump(buildScrollToEntryScript(entry));
     onClose();
   }
-  function handleSectionTap(group: OutlineNode) {
-    // Double-tap (two taps within 350ms) on a REAL section opens the
-    // inline rename editor; a single tap jumps — but only AFTER the
-    // double-tap window has elapsed, so the second tap can cancel it.
-    const now = Date.now();
-    const last = lastTapRef.current;
-    const isDouble =
-      last && last.key === group.key && now - last.t < 350;
-    lastTapRef.current = { key: group.key, t: now };
-    if (isDouble && group.header.pillId && onRenameSection) {
-      // Cancel the pending jump from the FIRST tap; open rename mode.
-      if (pendingJumpRef.current) {
-        clearTimeout(pendingJumpRef.current);
-        pendingJumpRef.current = null;
-      }
-      setEditingKey(group.key);
-      setDraft(
-        group.header.text === "Untitled section" ? "" : group.header.text,
-      );
-      return;
-    }
-    // First tap — schedule a jump; a quick second tap cancels it.
-    if (pendingJumpRef.current) clearTimeout(pendingJumpRef.current);
-    pendingJumpRef.current = setTimeout(() => {
-      pendingJumpRef.current = null;
-      jump(group.header);
-    }, 320);
+  function startRename(group: OutlineNode) {
+    haptic();
+    setEditingKey(group.key);
+    setDraft(group.header.text === "Untitled section" ? "" : group.header.text);
   }
   function commitRename(group: OutlineNode) {
     if (!editingKey || editingKey !== group.key) return;
-    const next = draft.trim();
-    if (group.header.pillId) {
-      onRenameSection?.(group.header.pillId, next);
-    }
+    if (group.header.pillId) onRenameSection?.(group.header.pillId, draft.trim());
     setEditingKey(null);
     setDraft("");
   }
@@ -392,57 +418,38 @@ export function DocOutlinePanel({
     setDraft("");
   }
 
-  // Pin the "Document" synthetic group (if any) out of the drag list;
-  // only actual section nodes are draggable.
   const docGroup = outline.find((g) => !g.header.pillId);
   const sectionGroups = outline.filter((g) => !!g.header.pillId);
 
   function onDragEnd({ data }: { data: OutlineNode[] }) {
-    // Recompute the new pill order (ignoring the Document group, if any).
-    const newOrder = data
-      .map((g) => g.header.pillId)
-      .filter((id): id is string => !!id);
+    const newOrder = data.map((g) => g.header.pillId).filter((id): id is string => !!id);
     onReorderSections?.(newOrder);
   }
 
-  const renderGroup = ({ item, drag, isActive }: RenderItemParams<OutlineNode>) => {
+  const renderGroup = ({ item, drag, isActive, getIndex }: RenderItemParams<OutlineNode>) => {
     const isCollapsed = collapsed.has(item.key);
+    const isSection = !!item.header.pillId;
+    const idx = getIndex?.() ?? -1;
+    const count = words.get(item.header.pillId ?? "__doc__") ?? 0;
     return (
-      <View
-        style={[
-          styles.group,
-          isActive && styles.groupDragging,
-        ]}
-      >
+      <View style={[styles.group, isActive && styles.groupDragging]}>
         <View style={styles.sectionRow}>
-          <TouchableOpacity
-            onPress={() => toggleCollapse(item.key)}
-            style={styles.caretBtn}
-            testID={`doc-outline-caret-${item.key}`}
-            hitSlop={6}
-          >
-            <Feather
-              name={isCollapsed ? "chevron-right" : "chevron-down"}
-              size={14}
-              color={colors.onSurfaceSecondary}
-            />
-          </TouchableOpacity>
-          <TouchableOpacity
-            onPress={() => handleSectionTap(item)}
-            style={styles.section}
+          <Pressable
+            onPress={() => (isSection ? jump(item.header) : toggleCollapse(item.key))}
+            style={({ pressed }) => [styles.section, pressed && { opacity: 0.75 }]}
             testID={`doc-outline-section-${item.key}`}
-            disabled={!item.header.pillId && !editingKey}
           >
-            <Feather
-              name={item.header.pillId ? "bookmark" : "file-text"}
-              size={13}
-              color={colors.brandPrimary}
-            />
+            <View style={[styles.sectionNum, !isSection && styles.sectionNumDoc]}>
+              {isSection ? (
+                <Text style={styles.sectionNumText}>{idx + 1}</Text>
+              ) : (
+                <Feather name="file-text" size={12} color={colors.brandPrimary} />
+              )}
+            </View>
             {editingKey === item.key ? (
               <TextInput
                 value={draft}
                 onChangeText={setDraft}
-                onBlur={() => commitRename(item)}
                 onSubmitEditing={() => commitRename(item)}
                 autoFocus
                 returnKeyType="done"
@@ -452,157 +459,149 @@ export function DocOutlinePanel({
                 testID={`doc-outline-rename-${item.key}`}
               />
             ) : (
-              <Text style={styles.sectionText} numberOfLines={1}>
-                {item.header.text}
-              </Text>
-            )}
-            {editingKey === item.key ? (
-              <View style={styles.renameActions}>
-                <TouchableOpacity
-                  onPress={() => commitRename(item)}
-                  hitSlop={8}
-                  testID={`doc-outline-rename-save-${item.key}`}
-                >
-                  <Feather name="check" size={14} color={colors.brandPrimary} />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  onPress={cancelRename}
-                  hitSlop={8}
-                  testID={`doc-outline-rename-cancel-${item.key}`}
-                >
-                  <Feather name="x" size={14} color={colors.muted} />
-                </TouchableOpacity>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.sectionText} numberOfLines={1}>
+                  {item.header.text}
+                </Text>
+                <Text style={styles.sectionMeta}>
+                  {count.toLocaleString()} words
+                  {item.children.length ? ` · ${item.children.length} heading${item.children.length === 1 ? "" : "s"}` : ""}
+                </Text>
               </View>
-            ) : (
-              <Text style={styles.sectionCount}>
-                {item.children.length > 0 ? `${item.children.length}` : ""}
-              </Text>
             )}
-          </TouchableOpacity>
-          {/* Drag handle — only present for real sections, never the
-              Document bucket (we pin it at position zero). */}
-          {item.header.pillId ? (
-            <TouchableOpacity
-              onLongPress={drag}
-              delayLongPress={120}
-              style={styles.dragHandle}
-              testID={`doc-outline-drag-${item.key}`}
-              accessibilityLabel="Drag to reorder this section"
-            >
-              <Feather name="menu" size={14} color={colors.muted} />
-            </TouchableOpacity>
-          ) : null}
+          </Pressable>
+          {editingKey === item.key ? (
+            <View style={styles.rowActions}>
+              <TouchableOpacity onPress={() => commitRename(item)} hitSlop={8} style={styles.iconBtn} testID={`doc-outline-rename-save-${item.key}`}>
+                <Feather name="check" size={15} color={colors.brandPrimary} />
+              </TouchableOpacity>
+              <TouchableOpacity onPress={cancelRename} hitSlop={8} style={styles.iconBtn} testID={`doc-outline-rename-cancel-${item.key}`}>
+                <Feather name="x" size={15} color={colors.muted} />
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <View style={styles.rowActions}>
+              {isSection && onRenameSection ? (
+                <TouchableOpacity onPress={() => startRename(item)} hitSlop={6} style={styles.iconBtn} accessibilityLabel="Rename section" testID={`doc-outline-edit-${item.key}`}>
+                  <Feather name="edit-2" size={13} color={colors.muted} />
+                </TouchableOpacity>
+              ) : null}
+              {item.children.length > 0 ? (
+                <TouchableOpacity onPress={() => toggleCollapse(item.key)} hitSlop={6} style={styles.iconBtn} testID={`doc-outline-caret-${item.key}`}>
+                  <Feather name={isCollapsed ? "chevron-down" : "chevron-up"} size={15} color={colors.onSurfaceSecondary} />
+                </TouchableOpacity>
+              ) : null}
+              {isSection && sectionGroups.length > 1 ? (
+                <TouchableOpacity
+                  onLongPress={() => {
+                    haptic();
+                    drag();
+                  }}
+                  delayLongPress={150}
+                  style={styles.iconBtn}
+                  testID={`doc-outline-drag-${item.key}`}
+                  accessibilityLabel="Hold and drag to reorder this section"
+                >
+                  <Feather name="menu" size={14} color={colors.muted} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          )}
         </View>
-        {!isCollapsed &&
-          item.children.map((child, j) => (
-            <TouchableOpacity
-              key={`${item.key}-${j}`}
-              onPress={() => jump(child)}
-              style={[styles.child, child.level === 2 && styles.childH2]}
-              testID={`doc-outline-${item.key}-h${child.level}-${j}`}
-            >
-              <View
-                style={[
-                  styles.childTick,
-                  child.level === 2 && {
-                    width: 6,
-                    backgroundColor: colors.border,
-                  },
+        {!isCollapsed ? (
+          <View style={styles.children}>
+            {item.children.map((child, j) => (
+              <Pressable
+                key={`${item.key}-${j}`}
+                onPress={() => jump(child)}
+                style={({ pressed }) => [
+                  styles.child,
+                  { paddingLeft: 14 + (child.level - 1) * 16 },
+                  pressed && { backgroundColor: colors.brandTertiary },
                 ]}
-              />
-              <Text
-                style={[
-                  styles.childText,
-                  child.level === 2 && styles.childTextH2,
-                ]}
-                numberOfLines={1}
+                testID={`doc-outline-${item.key}-h${child.level}-${j}`}
               >
-                {child.text}
-              </Text>
-              <Text style={styles.childBadge}>H{child.level}</Text>
-            </TouchableOpacity>
-          ))}
+                <View
+                  style={[
+                    styles.childDot,
+                    child.level === 1 && { width: 8, height: 8, borderRadius: 4, backgroundColor: colors.brandPrimary },
+                  ]}
+                />
+                <Text
+                  style={[
+                    styles.childText,
+                    child.level === 1 && styles.childTextH1,
+                    child.level === 3 && styles.childTextH3,
+                  ]}
+                  numberOfLines={1}
+                >
+                  {child.text || "Untitled heading"}
+                </Text>
+                <Feather name="arrow-right" size={12} color={colors.borderStrong} />
+              </Pressable>
+            ))}
+          </View>
+        ) : null}
       </View>
     );
   };
 
+  if (!mounted) return null;
+
   return (
-    <Modal
-      transparent
-      visible={visible}
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          style={[styles.panel, { paddingTop: insets.top + spacing.md }]}
-          onPress={() => {}}
+    <Modal transparent visible animationType="none" onRequestClose={onClose} statusBarTranslucent>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <Animated.View style={[StyleSheet.absoluteFill, styles.backdrop, backdropStyle]}>
+          <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        </Animated.View>
+        <Animated.View
+          style={[
+            styles.panel,
+            { width: panelW, paddingTop: insets.top + 14, paddingBottom: Math.max(insets.bottom, 14) },
+            panelStyle,
+          ]}
           testID="editor-doc-outline-panel"
         >
           <View style={styles.header}>
-            <Feather name="list" size={16} color={colors.onSurface} />
-            <Text style={styles.title}>Outline</Text>
+            <View style={styles.headerIcon}>
+              <Feather name="list" size={16} color={colors.brandPrimary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.title}>Outline</Text>
+              <Text style={styles.meta}>
+                {totalSections} section{totalSections === 1 ? "" : "s"} · {totalHeadings} heading
+                {totalHeadings === 1 ? "" : "s"}
+              </Text>
+            </View>
             {collapsibleKeys.length > 0 ? (
-              <TouchableOpacity
-                onPress={toggleAll}
-                style={styles.collapseAllBtn}
-                testID="doc-outline-toggle-all"
-                accessibilityLabel={
-                  allCollapsed ? "Expand all sections" : "Collapse all sections"
-                }
-              >
-                <Feather
-                  name={allCollapsed ? "chevrons-down" : "chevrons-up"}
-                  size={13}
-                  color={colors.onSurfaceSecondary}
-                />
-                <Text style={styles.collapseAllText}>
-                  {allCollapsed ? "Expand all" : "Collapse all"}
-                </Text>
+              <TouchableOpacity onPress={toggleAll} style={styles.iconBtnSoft} testID="doc-outline-toggle-all" accessibilityLabel={allCollapsed ? "Expand all sections" : "Collapse all sections"}>
+                <Feather name={allCollapsed ? "chevrons-down" : "chevrons-up"} size={15} color={colors.onSurfaceSecondary} />
               </TouchableOpacity>
             ) : null}
-            <TouchableOpacity
-              onPress={onClose}
-              hitSlop={10}
-              testID="doc-outline-close"
-            >
-              <Feather name="x" size={18} color={colors.onSurfaceSecondary} />
+            <TouchableOpacity onPress={onClose} hitSlop={10} style={styles.iconBtnSoft} testID="doc-outline-close">
+              <Feather name="x" size={16} color={colors.onSurfaceSecondary} />
             </TouchableOpacity>
           </View>
-          <Text style={styles.meta}>
-            {totalSections} section{totalSections === 1 ? "" : "s"} ·{" "}
-            {totalHeadings} heading{totalHeadings === 1 ? "" : "s"}
-            {sectionGroups.length > 1 ? "  ·  Long-press ≡ to drag" : ""}
-            {"  ·  Double-tap a title to rename"}
+          <Text style={styles.tip}>
+            Tap a title to jump there.{sectionGroups.length > 1 ? " Hold ≡ to reorder." : ""}
           </Text>
 
           {outline.length === 0 ? (
-            <View style={styles.empty}>
-              <Feather name="file-text" size={28} color={colors.muted} />
-              <Text style={styles.emptyLabel}>No sections or headings yet</Text>
+            <Animated.View entering={FadeIn} style={styles.empty}>
+              <View style={styles.emptyIcon}>
+                <Feather name="map" size={24} color={colors.brandPrimary} />
+              </View>
+              <Text style={styles.emptyLabel}>Your outline is empty</Text>
               <Text style={styles.emptyHint}>
-                Add an H1/H2 or drop a Section pill via the eScribe toolbar
-                to populate this outline.
+                Headings (H1, H2, H3 on the toolbar) and chapters show up here, so you can
+                jump around a long document in one tap.
               </Text>
-            </View>
+            </Animated.View>
           ) : (
-            // GestureHandlerRootView is required for DraggableFlatList
-            // to receive long-press pans inside a Modal.
-            <GestureHandlerRootView style={{ flex: 1 }}>
-              {/* Pinned Document bucket (orphan H1/H2 above the first
-                  section). Rendered outside DraggableFlatList so it
-                  never drags; its children still collapse. */}
+            <View style={{ flex: 1 }}>
               {docGroup ? (
-                <ScrollView
-                  style={{ maxHeight: 180 }}
-                  showsVerticalScrollIndicator={false}
-                >
-                  {renderGroup({
-                    item: docGroup,
-                    drag: () => {},
-                    isActive: false,
-                    getIndex: () => -1,
-                  } as unknown as RenderItemParams<OutlineNode>)}
+                <ScrollView style={{ maxHeight: sectionGroups.length ? 220 : undefined, flexGrow: 0 }} showsVerticalScrollIndicator={false}>
+                  {renderGroup({ item: docGroup, drag: () => {}, isActive: false, getIndex: () => -1 } as unknown as RenderItemParams<OutlineNode>)}
                 </ScrollView>
               ) : null}
               <DraggableFlatList
@@ -611,206 +610,147 @@ export function DocOutlinePanel({
                 renderItem={renderGroup}
                 onDragEnd={onDragEnd}
                 activationDistance={8}
-                contentContainerStyle={{ paddingBottom: spacing.xxl }}
+                contentContainerStyle={{ paddingBottom: 16 }}
                 showsVerticalScrollIndicator={false}
                 testID="doc-outline-sections"
               />
-            </GestureHandlerRootView>
+            </View>
           )}
-        </Pressable>
-      </Pressable>
+
+          {onAddChapter ? (
+            <Pressable
+              onPress={() => {
+                haptic();
+                onAddChapter();
+                onClose();
+              }}
+              style={({ pressed }) => [styles.addBtn, pressed && { transform: [{ scale: 0.98 }] }]}
+              testID="doc-outline-add-chapter"
+            >
+              <Feather name="plus" size={16} color={colors.onBrandPrimary} />
+              <Text style={styles.addBtnText}>New chapter at cursor</Text>
+            </Pressable>
+          ) : null}
+        </Animated.View>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
-  backdrop: {
-    flex: 1,
-    backgroundColor: "rgba(0,0,0,0.45)",
-    flexDirection: "row",
-    justifyContent: "flex-end",
-  },
+  backdrop: { backgroundColor: "rgba(20,16,12,0.4)" },
   panel: {
-    width: "88%",
-    maxWidth: 360,
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    right: 0,
     backgroundColor: colors.surface,
-    paddingHorizontal: spacing.lg,
-    paddingBottom: spacing.xl,
+    paddingHorizontal: 16,
+    borderTopLeftRadius: 26,
+    borderBottomLeftRadius: 26,
     shadowColor: "#000",
-    shadowOffset: { width: -4, height: 0 },
-    shadowOpacity: 0.12,
-    shadowRadius: 10,
-    elevation: 10,
+    shadowOffset: { width: -6, height: 0 },
+    shadowOpacity: 0.16,
+    shadowRadius: 20,
+    elevation: 16,
   },
-  header: {
-    flexDirection: "row",
+  header: { flexDirection: "row", alignItems: "center", gap: 10 },
+  headerIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: colors.brandTertiary,
     alignItems: "center",
-    gap: 10,
-    marginBottom: 4,
+    justifyContent: "center",
   },
-  title: {
-    flex: 1,
-    color: colors.onSurface,
-    fontSize: 18,
-    fontWeight: "700",
-    letterSpacing: -0.3,
-  },
-  collapseAllBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
+  title: { color: colors.onSurface, fontSize: 20, fontWeight: "700", letterSpacing: -0.3 },
+  meta: { color: colors.muted, fontSize: 12, marginTop: 1 },
+  tip: { color: colors.muted, fontSize: 12, marginTop: 12, marginBottom: 12 },
+  iconBtnSoft: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     backgroundColor: colors.surfaceSecondary,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  collapseAllText: {
-    color: colors.onSurfaceSecondary,
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 0.5,
+  empty: { flex: 1, alignItems: "center", justifyContent: "center", gap: 8, paddingHorizontal: 18 },
+  emptyIcon: {
+    width: 56,
+    height: 56,
+    borderRadius: 18,
+    backgroundColor: colors.brandTertiary,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 6,
   },
+  emptyLabel: { color: colors.onSurface, fontSize: 16, fontWeight: "700" },
+  emptyHint: { color: colors.muted, fontSize: 13, textAlign: "center", lineHeight: 19 },
+  group: {
+    marginBottom: 10,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceSecondary,
+    overflow: "hidden",
+  },
+  groupDragging: {
+    opacity: 0.96,
+    shadowColor: "#000",
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.16,
+    shadowRadius: 12,
+    elevation: 8,
+    transform: [{ scale: 1.02 }],
+  },
+  sectionRow: { flexDirection: "row", alignItems: "center", paddingRight: 6 },
+  section: { flex: 1, flexDirection: "row", alignItems: "center", gap: 10, padding: 12 },
+  sectionNum: {
+    width: 26,
+    height: 26,
+    borderRadius: 9,
+    backgroundColor: colors.brandPrimary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  sectionNumDoc: { backgroundColor: colors.brandTertiary },
+  sectionNumText: { color: colors.onBrandPrimary, fontSize: 12, fontWeight: "800" },
+  sectionText: { color: colors.onSurface, fontSize: 14.5, fontWeight: "700" },
+  sectionMeta: { color: colors.muted, fontSize: 11.5, marginTop: 1 },
+  rowActions: { flexDirection: "row", alignItems: "center" },
+  iconBtn: { width: 30, height: 30, alignItems: "center", justifyContent: "center" },
   renameInput: {
     flex: 1,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    minHeight: 32,
-    borderWidth: 1,
-    borderColor: colors.brandPrimary,
-    borderRadius: 3,
-    backgroundColor: colors.surface,
-    color: colors.onSurface,
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  renameActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginLeft: 4,
-  },
-  meta: {
-    color: colors.muted,
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 1.2,
-    textTransform: "uppercase",
-    marginBottom: spacing.md,
-  },
-  empty: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 8,
-    paddingHorizontal: spacing.lg,
-  },
-  emptyLabel: {
-    color: colors.onSurfaceSecondary,
-    fontSize: 14,
-    fontWeight: "700",
-    marginTop: 6,
-  },
-  emptyHint: {
-    color: colors.muted,
-    fontSize: 12,
-    textAlign: "center",
-    lineHeight: 17,
-  },
-  group: {
-    marginBottom: spacing.sm,
-  },
-  // Visual bump while a row is being actively dragged.
-  groupDragging: {
-    backgroundColor: colors.surfaceSecondary,
-    borderRadius: 6,
-    opacity: 0.95,
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.12,
-    shadowRadius: 8,
-    elevation: 6,
-  },
-  sectionRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-  },
-  caretBtn: {
-    width: 22,
-    height: 32,
-    justifyContent: "center",
-    alignItems: "center",
-  },
-  section: {
-    flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingVertical: 8,
     paddingHorizontal: 10,
-    borderRadius: 4,
-    backgroundColor: colors.surfaceSecondary,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.brandPrimary,
-  },
-  sectionText: {
-    flex: 1,
+    paddingVertical: 6,
+    borderWidth: 1.5,
+    borderColor: colors.brandPrimary,
+    borderRadius: 10,
+    backgroundColor: colors.surface,
     color: colors.onSurface,
     fontSize: 14,
     fontWeight: "700",
-    letterSpacing: 0.2,
   },
-  sectionCount: {
-    color: colors.muted,
-    fontSize: 10,
-    fontWeight: "800",
-    paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 999,
-    backgroundColor: colors.surface,
-  },
-  dragHandle: {
-    width: 32,
-    height: 32,
-    justifyContent: "center",
-    alignItems: "center",
-    marginLeft: 2,
-  },
+  children: { backgroundColor: colors.surface, marginHorizontal: 6, marginBottom: 6, borderRadius: 12 },
   child: {
     flexDirection: "row",
     alignItems: "center",
     gap: 10,
-    paddingVertical: 7,
-    paddingLeft: 32,
-    paddingRight: 8,
-    borderBottomWidth: 1,
-    borderBottomColor: colors.divider,
+    paddingVertical: 10,
+    paddingRight: 12,
+    borderRadius: 10,
   },
-  childH2: { paddingLeft: 48 },
-  childTick: {
-    width: 10,
-    height: 2,
+  childDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.borderStrong },
+  childText: { flex: 1, color: colors.onSurfaceSecondary, fontSize: 13.5, fontWeight: "500" },
+  childTextH1: { color: colors.onSurface, fontWeight: "700", fontSize: 14 },
+  childTextH3: { color: colors.muted, fontSize: 12.5 },
+  addBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    height: 48,
+    borderRadius: 15,
     backgroundColor: colors.brandPrimary,
-    borderRadius: 1,
+    marginTop: 8,
   },
-  childText: {
-    flex: 1,
-    color: colors.onSurface,
-    fontSize: 13,
-    fontWeight: "500",
-  },
-  childTextH2: {
-    color: colors.onSurfaceSecondary,
-    fontSize: 12,
-  },
-  childBadge: {
-    color: colors.muted,
-    fontSize: 9,
-    fontWeight: "800",
-    letterSpacing: 1,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 3,
-    backgroundColor: colors.surfaceSecondary,
-  },
+  addBtnText: { color: colors.onBrandPrimary, fontSize: 14.5, fontWeight: "700" },
 }));

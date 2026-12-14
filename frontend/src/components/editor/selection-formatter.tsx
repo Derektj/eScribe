@@ -31,6 +31,17 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
+import Animated, {
+  FadeInLeft,
+  FadeInRight,
+  FadeOut,
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
 
 import { CoverThumb } from "@/src/components/editor/cover-thumb";
 import { LogoPickerModal } from "@/src/components/editor/logo-picker-modal";
@@ -46,6 +57,14 @@ import { loadGoogleFont, isFontLoaded } from "@/src/lib/font-loader";
 import type { Tier } from "@/src/lib/iap";
 import { FONT_SIZE_STEPS, PAPER_TINT_SWATCHES } from "@/src/lib/selection-formatting";
 import { useTheme, spacing } from "@/src/theme";
+import { storage } from "@/src/utils/storage";
+
+// Floating "Aa" button geometry. The right gutter keeps it clear of
+// the editor's scroll rail when it is docked on the right.
+const AA_SIZE = 50;
+const AA_MARGIN = 10;
+const AA_RIGHT_GUTTER = 38;
+const AA_POS_KEY = "editor.aa_position";
 
 type ImportPosition = "above" | "below" | "same";
 
@@ -117,48 +136,110 @@ export function SelectionFormatter({
   const [fontTick, setFontTick] = useState<number>(0);
   const [uploadingFont, setUploadingFont] = useState(false);
 
-  // Double-tap guard for the collapsed "Aa" tab. A single tap near
-  // the top-left of the paper used to swallow the first touch of a
-  // drag-to-select gesture, so the rail now requires a second tap
-  // within DOUBLE_TAP_MS to pop open. The first tap flashes a hint
-  // chip ("tap again") so the ergonomics stay discoverable.
-  const lastTapRef = useRef<number>(0);
-  const hintTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [tabHint, setTabHint] = useState<boolean>(false);
-  const DOUBLE_TAP_MS = 350;
+  // ---- Floating, draggable "Aa" button -------------------------
+  // The old tab was glued to the left edge (and needed a double-tap
+  // so it wouldn't eat text-selection drags). It is now a floating
+  // bubble the writer can drag anywhere; on release it glides to the
+  // nearest side and the spot is remembered between sessions.
+  const [area, setArea] = useState({ w: 0, h: 0 });
+  const [side, setSide] = useState<"left" | "right">("left");
+  const [panelTop, setPanelTop] = useState(0);
+  const posX = useSharedValue(AA_MARGIN);
+  const posY = useSharedValue(topInset + 16);
+  const lifted = useSharedValue(0);
+  const startX = useSharedValue(0);
+  const startY = useSharedValue(0);
+  const savedPosRef = useRef<{ side: "left" | "right"; yFrac: number } | null>(null);
+  const placedRef = useRef(false);
 
-  const handleTabTap = useCallback(() => {
-    const now = Date.now();
-    const prev = lastTapRef.current;
-    lastTapRef.current = now;
-    if (now - prev < DOUBLE_TAP_MS) {
-      // Second tap landed in the window — open the formatter.
-      lastTapRef.current = 0;
-      if (hintTimerRef.current) {
-        clearTimeout(hintTimerRef.current);
-        hintTimerRef.current = null;
-      }
-      setTabHint(false);
-      setExpanded(true);
-      return;
-    }
-    // First tap — arm the window and show a short hint so the user
-    // knows to tap again. Hint auto-dismisses after the window
-    // elapses.
-    setTabHint(true);
-    if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
-    hintTimerRef.current = setTimeout(() => {
-      setTabHint(false);
-      hintTimerRef.current = null;
-    }, DOUBLE_TAP_MS + 150);
-  }, []);
+  const sideX = useCallback(
+    (s: "left" | "right", w: number) =>
+      s === "left" ? AA_MARGIN : Math.max(AA_MARGIN, w - AA_SIZE - AA_RIGHT_GUTTER),
+    [],
+  );
 
-  // Cancel the hint timer on unmount.
+  // Restore the remembered spot once we know the editor area size.
   useEffect(() => {
-    return () => {
-      if (hintTimerRef.current) clearTimeout(hintTimerRef.current);
-    };
+    (async () => {
+      try {
+        const raw = await storage.getItem<string>(AA_POS_KEY, "");
+        if (raw) savedPosRef.current = JSON.parse(raw);
+      } catch {}
+      placedRef.current = false;
+      setArea((a) => ({ ...a }));
+    })();
   }, []);
+  useEffect(() => {
+    if (!area.w || !area.h || placedRef.current) return;
+    placedRef.current = true;
+    const saved = savedPosRef.current;
+    const s = saved?.side ?? "left";
+    setSide(s);
+    posX.value = sideX(s, area.w);
+    const maxY = Math.max(0, area.h - AA_SIZE - 8);
+    posY.value = saved ? Math.min(maxY, Math.max(0, saved.yFrac * maxY)) : Math.min(maxY, topInset + 16);
+  }, [area, posX, posY, sideX, topInset]);
+
+  const persistPos = useCallback(
+    (s: "left" | "right", y: number) => {
+      setSide(s);
+      const maxY = Math.max(1, area.h - AA_SIZE - 8);
+      storage
+        .setItem(AA_POS_KEY, JSON.stringify({ side: s, yFrac: Math.max(0, Math.min(1, y / maxY)) }))
+        .catch(() => {});
+    },
+    [area.h],
+  );
+
+  const openPanel = useCallback(
+    (y: number) => {
+      const panelH = 330;
+      setPanelTop(Math.max(4, Math.min(y, Math.max(4, area.h - panelH))));
+      setExpanded(true);
+    },
+    [area.h],
+  );
+
+  const aaGesture = useMemo(() => {
+    const w = area.w;
+    const h = area.h;
+    const pan = Gesture.Pan()
+      .minDistance(6)
+      .onStart(() => {
+        startX.value = posX.value;
+        startY.value = posY.value;
+        lifted.value = withSpring(1, { damping: 14, stiffness: 240 });
+      })
+      .onUpdate((e) => {
+        posX.value = Math.max(0, Math.min(w - AA_SIZE, startX.value + e.translationX));
+        posY.value = Math.max(0, Math.min(h - AA_SIZE - 8, startY.value + e.translationY));
+      })
+      .onEnd(() => {
+        const toLeft = posX.value + AA_SIZE / 2 < w / 2;
+        const targetX = toLeft ? AA_MARGIN : Math.max(AA_MARGIN, w - AA_SIZE - AA_RIGHT_GUTTER);
+        posX.value = withSpring(targetX, { damping: 16, stiffness: 180 });
+        runOnJS(persistPos)(toLeft ? "left" : "right", posY.value);
+      })
+      .onFinalize(() => {
+        lifted.value = withTiming(0, { duration: 220 });
+      });
+    const tap = Gesture.Tap()
+      .maxDuration(400)
+      .onEnd((_e, ok) => {
+        if (ok) runOnJS(openPanel)(posY.value);
+      });
+    return Gesture.Race(pan, tap);
+  }, [area.w, area.h, posX, posY, startX, startY, lifted, persistPos, openPanel]);
+
+  const aaStyle = useAnimatedStyle(() => ({
+    transform: [
+      { translateX: posX.value },
+      { translateY: posY.value },
+      { scale: 1 + lifted.value * 0.12 },
+    ],
+    shadowOpacity: 0.25 + lifted.value * 0.2,
+    shadowRadius: 10 + lifted.value * 10,
+  }));
 
   const closeMenu = useCallback(() => setOpenMenu(null), []);
 
@@ -412,23 +493,42 @@ export function SelectionFormatter({
     <>
       <View
         pointerEvents="box-none"
-        style={[styles.rail, { top: topInset + spacing.md }]}
+        style={StyleSheet.absoluteFill}
+        onLayout={(e) =>
+          setArea({ w: e.nativeEvent.layout.width, h: e.nativeEvent.layout.height })
+        }
         testID="selection-formatter-rail"
       >
         {expanded ? (
-          <View style={styles.panel}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setExpanded(false)}
+            accessibilityLabel="Close text tools"
+          />
+        ) : null}
+        {expanded ? (
+          <Animated.View
+            entering={(side === "left" ? FadeInLeft : FadeInRight).springify().damping(18)}
+            exiting={FadeOut.duration(140)}
+            style={[
+              styles.panel,
+              { position: "absolute", top: panelTop },
+              side === "left" ? { left: AA_MARGIN } : { right: AA_RIGHT_GUTTER },
+            ]}
+          >
             <View style={styles.panelHeader}>
-              <Text style={styles.panelTitle}>Selected text</Text>
+              <Text style={styles.panelTitle}>Text style</Text>
               <TouchableOpacity
                 onPress={() => setExpanded(false)}
                 hitSlop={10}
                 testID="selection-formatter-collapse"
+                style={styles.panelClose}
               >
-                <Feather name="chevron-left" size={18} color={colors.onSurface} />
+                <Feather name="x" size={15} color={colors.onSurface} />
               </TouchableOpacity>
             </View>
             <Text style={styles.hint}>
-              Highlight first, then pick a tool.
+              Select some words first, then pick a font, size or paper.
             </Text>
 
             <TouchableOpacity
@@ -538,24 +638,24 @@ export function SelectionFormatter({
                 <Text style={styles.clearBtnText}>Clear size</Text>
               </TouchableOpacity>
             ) : null}
-          </View>
-        ) : (
-          <TouchableOpacity
-            style={styles.tab}
-            onPress={handleTabTap}
-            testID="selection-formatter-open"
-            accessibilityLabel="Double-tap to open selection font, size, and import tools"
-            accessibilityHint="Single-taps are ignored so dragging to select text nearby stays unaffected"
-          >
-            <Text style={styles.tabText}>Aa</Text>
-            <Feather name="chevron-right" size={14} color={colors.onBrandPrimary} />
-            {tabHint ? (
-              <View style={styles.tabHint} pointerEvents="none">
-                <Text style={styles.tabHintText}>Tap again</Text>
+          </Animated.View>
+        ) : area.w > 0 ? (
+          <GestureDetector gesture={aaGesture}>
+            <Animated.View
+              style={[styles.aaBtn, aaStyle]}
+              testID="selection-formatter-open"
+              accessibilityRole="button"
+              accessibilityLabel="Text style tools. Tap to open, drag to move."
+            >
+              <Text style={styles.tabText}>Aa</Text>
+              <View style={styles.aaGrip}>
+                <View style={styles.aaGripDot} />
+                <View style={styles.aaGripDot} />
+                <View style={styles.aaGripDot} />
               </View>
-            ) : null}
-          </TouchableOpacity>
-        )}
+            </Animated.View>
+          </GestureDetector>
+        ) : null}
       </View>
 
       {/* Font family menu */}
@@ -1233,6 +1333,43 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
       left: 0,
       zIndex: 20,
     },
+    aaBtn: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      width: AA_SIZE,
+      height: AA_SIZE,
+      borderRadius: AA_SIZE / 2,
+      backgroundColor: colors.brandPrimary,
+      alignItems: "center",
+      justifyContent: "center",
+      borderWidth: 2,
+      borderColor: "rgba(255,255,255,0.55)",
+      shadowColor: colors.brandPrimary,
+      shadowOffset: { width: 0, height: 6 },
+      elevation: 8,
+      zIndex: 20,
+    },
+    aaGrip: {
+      position: "absolute",
+      bottom: 6,
+      flexDirection: "row",
+      gap: 2,
+    },
+    aaGripDot: {
+      width: 3,
+      height: 3,
+      borderRadius: 2,
+      backgroundColor: "rgba(255,255,255,0.6)",
+    },
+    panelClose: {
+      width: 26,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: colors.surfaceSecondary,
+      alignItems: "center",
+      justifyContent: "center",
+    },
     tab: {
       backgroundColor: colors.brandPrimary,
       paddingVertical: 10,
@@ -1250,9 +1387,10 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
     },
     tabText: {
       color: colors.onBrandPrimary,
-      fontWeight: "700",
-      fontSize: 14,
-      letterSpacing: 0.3,
+      fontWeight: "800",
+      fontSize: 16,
+      letterSpacing: 0.2,
+      marginTop: -3,
     },
     tabHint: {
       position: "absolute",
@@ -1278,19 +1416,18 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
     },
     panel: {
       backgroundColor: colors.surface,
-      borderTopRightRadius: 14,
-      borderBottomRightRadius: 14,
-      paddingVertical: 12,
+      borderRadius: 20,
+      paddingVertical: 14,
       paddingHorizontal: 12,
-      width: 176,
+      width: 214,
       borderWidth: 1,
-      borderLeftWidth: 0,
       borderColor: colors.border,
-      shadowColor: "#000",
-      shadowOpacity: 0.15,
-      shadowRadius: 8,
-      shadowOffset: { width: 2, height: 2 },
-      elevation: 4,
+      shadowColor: "#2B1A10",
+      shadowOpacity: 0.18,
+      shadowRadius: 20,
+      shadowOffset: { width: 0, height: 8 },
+      elevation: 10,
+      zIndex: 25,
     },
     panelHeader: {
       flexDirection: "row",
@@ -1315,13 +1452,13 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
-      paddingVertical: 8,
-      paddingHorizontal: 10,
-      borderRadius: 8,
+      paddingVertical: 9,
+      paddingHorizontal: 12,
+      borderRadius: 12,
       backgroundColor: colors.surfaceSecondary,
-      borderWidth: 1,
+      borderWidth: 0,
       borderColor: colors.border,
-      marginBottom: 8,
+      marginBottom: 6,
     },
     importRow: {
       backgroundColor: colors.surfaceSecondary,

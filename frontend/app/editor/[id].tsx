@@ -11,10 +11,15 @@ import { File } from "expo-file-system";
 import * as Print from "expo-print";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
-import { RichEditor, RichToolbar, actions } from "react-native-pell-rich-editor";
+import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { RichEditor } from "react-native-pell-rich-editor";
 import { GestureDetector } from "react-native-gesture-handler";
-import Animated from "react-native-reanimated";
+import Animated, {
+  FadeIn,
+  useAnimatedRef,
+  useAnimatedScrollHandler,
+  useSharedValue,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useT } from "@/src/i18n";
@@ -92,13 +97,11 @@ import {
 } from "@/src/lib/editor-paginator";
 import { FootnotePreviewPopover } from "@/src/components/editor/footnote-preview-popover";
 import { DocOutlinePanel, buildReorderSectionsScript, buildRenameSectionScript } from "@/src/components/editor/doc-outline-panel";
-import {
-  SectionJumpList,
-  buildScrollToPillScript,
-} from "@/src/components/editor/section-jump-list";
 import { PublisherToolsModal } from "@/src/components/editor/modals/publisher-tools-modal";
 import { EditorTopBar } from "@/src/components/editor/toolbars/editor-top-bar";
 import { EditorSubBar } from "@/src/components/editor/toolbars/editor-sub-bar";
+import { EditorFormatDock } from "@/src/components/editor/toolbars/editor-format-dock";
+import { EditorScrollRail, type RailHeading } from "@/src/components/editor/editor-scroll-rail";
 import { useHeadingMarkers } from "@/src/components/editor/hooks/use-heading-markers";
 import { usePinchZoom } from "@/src/components/editor/hooks/use-pinch-zoom";
 import {
@@ -116,6 +119,37 @@ import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
 // implementation lives in `@/src/lib/editor-save-sanitizer` so pure
 // save-time cleanup logic stays unit-testable and out of this file.
 
+// Reports heading + page-break positions (in WebView document px) so
+// the scroll rail can draw chapter ticks and "Page X of Y".
+const LAYOUT_PROBE_SCRIPT = `(() => {
+  try {
+    var root = document.querySelector('.pell-content') || document.body;
+    var base = window.scrollY || 0;
+    var hs = Array.prototype.slice.call(root.querySelectorAll('h1,h2,h3')).map(function (h) {
+      return { y: h.getBoundingClientRect().top + base, l: Number(h.tagName.charAt(1)), t: (h.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60) };
+    });
+    var ps = Array.prototype.slice.call(root.querySelectorAll('.mee-page-break-marker')).map(function (p) {
+      return p.getBoundingClientRect().top + base;
+    });
+    if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MEE_LAYOUT', data: { h: hs, p: ps } }));
+  } catch (e) {}
+  true;
+})();`;
+
+// Darken / lighten a #RRGGBB colour by `amt` (-1..1) for the desk
+// behind the paper, so every reading theme gets a matching backdrop.
+function shade(hex: string, amt: number): string {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const f = (c: number) =>
+    Math.max(0, Math.min(255, Math.round(amt < 0 ? c * (1 + amt) : c + (255 - c) * amt)));
+  const r = f((n >> 16) & 255);
+  const g = f((n >> 8) & 255);
+  const b = f(n & 255);
+  return `#${((1 << 24) | (r << 16) | (g << 8) | b).toString(16).slice(1)}`;
+}
+
 export default function EditorScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const styles = useEditorStyles();
@@ -124,7 +158,7 @@ export default function EditorScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
-  const { width } = useWindowDimensions();
+  const { width, height: windowH } = useWindowDimensions();
   const prefs = useWriterPrefs();
   const { fonts: customFonts } = useCustomFonts();
 
@@ -133,6 +167,49 @@ export default function EditorScreen() {
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const latestHtml = useRef<string>("");
   const isWeb = Platform.OS === "web";
+
+  // ----- Keyboard + scroll plumbing for the redesigned editor -----
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+  useEffect(() => {
+    const showEvt = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
+    const hideEvt = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
+    const a = Keyboard.addListener(showEvt, () => setKeyboardVisible(true));
+    const b = Keyboard.addListener(hideEvt, () => setKeyboardVisible(false));
+    return () => {
+      a.remove();
+      b.remove();
+    };
+  }, []);
+  // The editor is a WebView: RN's Keyboard.dismiss() alone does not
+  // blur it, so we blur the contenteditable too.
+  const dismissKeyboard = useCallback(() => {
+    try {
+      (editorRef.current as any)?.blurContentEditor?.();
+    } catch {}
+    Keyboard.dismiss();
+  }, []);
+  // Close the keyboard first, then open a sheet — otherwise the
+  // keyboard window sits on top of the sheet on iPhone.
+  const openAfterKeyboard = useCallback(
+    (open: () => void) => {
+      const wasOpen = keyboardVisible;
+      dismissKeyboard();
+      if (wasOpen) setTimeout(open, 140);
+      else open();
+    },
+    [dismissKeyboard, keyboardVisible],
+  );
+
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  const scrollY = useSharedValue(0);
+  const onScrollHandler = useAnimatedScrollHandler((e) => {
+    scrollY.value = e.contentOffset.y;
+  });
+  const [viewportH, setViewportH] = useState(0);
+  const [contentH, setContentH] = useState(0);
+  const paperYRef = useRef(0);
+  const [railHeadings, setRailHeadings] = useState<RailHeading[]>([]);
+  const [railPages, setRailPages] = useState<number[]>([]);
 
   // Internal sentinel — kept untranslated so the "untitled" check in
   // canExportOrPrint() keeps working across languages. The visible
@@ -245,6 +322,8 @@ export default function EditorScreen() {
   // attach via <GestureDetector>, and a tap-to-reset helper.
   const { pageScale, paperAnimatedStyle, pinchGesture, resetZoom } =
     usePinchZoom();
+  const pageScaleRef = useRef(1);
+  pageScaleRef.current = pageScale;
 
 
   const ent = useEntitlements();
@@ -1260,7 +1339,7 @@ export default function EditorScreen() {
         try {
           var el = document.querySelector('[data-mee-pill-id="${pillId}"]');
           if (el && el.parentNode) el.parentNode.removeChild(el);
-          document.body.dispatchEvent(new Event('input', { bubbles: true }));
+          (document.querySelector('.pell-content') || document.body).dispatchEvent(new Event('input', { bubbles: true }));
         } catch (e) {}
         true;
       })();`;
@@ -1307,8 +1386,48 @@ export default function EditorScreen() {
   // Latch the paginator into a ref so scheduleSave (declared earlier
   // in the component body) can trigger it after each autosave.
   useEffect(() => {
-    repaginateRef.current = applyPageBreakMarkers;
+    repaginateRef.current = () => {
+      applyPageBreakMarkers();
+      setTimeout(() => {
+        try {
+          editorRef.current?.injectJavascript?.(LAYOUT_PROBE_SCRIPT);
+        } catch {}
+      }, 350);
+    };
   }, [applyPageBreakMarkers]);
+
+  // First layout probe once the doc and paginator have settled.
+  useEffect(() => {
+    if (!doc || isWeb) return;
+    const h = setTimeout(() => {
+      try {
+        editorRef.current?.injectJavascript?.(LAYOUT_PROBE_SCRIPT);
+      } catch {}
+    }, 1100);
+    return () => clearTimeout(h);
+  }, [doc, isWeb]);
+
+  // Messages posted from inside the editor WebView.
+  const onEditorMessage = useCallback(
+    (msg: { type?: string; data?: any }) => {
+      if (!msg?.type) return;
+      if (msg.type === "MEE_SCROLL_TO") {
+        const y = Number(msg.data?.y ?? 0);
+        const target = Math.max(0, paperYRef.current + y * pageScaleRef.current - 90);
+        (scrollRef.current as any)?.scrollTo?.({ y: target, animated: true });
+      } else if (msg.type === "MEE_LAYOUT") {
+        const top = paperYRef.current;
+        const hs = Array.isArray(msg.data?.h) ? msg.data.h : [];
+        const ps = Array.isArray(msg.data?.p) ? msg.data.p : [];
+        setRailHeadings(
+          hs.map((h: any) => ({ y: top + Number(h.y) * pageScaleRef.current, level: Number(h.l) || 1, text: String(h.t ?? "") })),
+        );
+        setRailPages(ps.map((y: any) => top + Number(y) * pageScaleRef.current));
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
 
   // ---------- Per-doc density override ----------
   // Switches this document's density between Compact / Comfortable /
@@ -1527,6 +1646,12 @@ export default function EditorScreen() {
   // MUST sit before the loading early-return so React's hook order
   // stays consistent across renders.
   const savedLabel = useSaveStatusLabel({ saving, lastSavedAt, t });
+  const outlineCount = useMemo(
+    () =>
+      (htmlSnapshot.match(/<h[123]\b/gi)?.length ?? 0) +
+      (htmlSnapshot.match(/data-mee-cmd="section"/gi)?.length ?? 0),
+    [htmlSnapshot],
+  );
 
   if (isLoading || !doc) {
     return (
@@ -1540,6 +1665,92 @@ export default function EditorScreen() {
   const { invalidChars: titleInvalidChars, tooLong: titleTooLong } =
     describeTitleValidation(title);
 
+  // The page itself: a soft "sheet of paper" card floating on a desk
+  // tinted to match the reading theme.
+  const themeSpec = READING_THEMES[readingTheme];
+  const deskColor = shade(themeSpec.bg, readingTheme === "dark" ? -0.35 : -0.045);
+  const renderPaper = () => (
+            <GestureDetector gesture={pinchGesture}>
+              <Animated.View
+                style={[
+                  styles.editorPaper,
+                  !isWeb && [styles.paperCard, { backgroundColor: themeSpec.bg }],
+                  paperAnimatedStyle,
+                ]}
+                onLayout={(e) => {
+                  paperYRef.current = e.nativeEvent.layout.y;
+                }}
+                testID="editor-paper"
+                collapsable={false}
+              >
+                {showGuides ? (
+                  <>
+                    <View style={styles.marginGuideLeft} />
+                    <View style={styles.marginGuideRight} />
+                  </>
+                ) : null}
+                {isWeb ? (
+                  <>
+                    <View style={styles.webNotice} testID="editor-web-notice">
+                      <Feather name="smartphone" size={12} color={colors.brandPrimary} />
+                      <Text style={styles.webNoticeText}>
+                        {t("editor.webNotice")}
+                      </Text>
+                    </View>
+                    <WebEditor
+                      ref={webEditorRef}
+                      initialContentHTML={doc.content_html || ""}
+                      onChange={onEditorChange}
+                      fontFamily={fontFamily}
+                      fontSize={Math.round(fontSize * READING_THEMES[readingTheme].scale)}
+                      bg={READING_THEMES[readingTheme].bg}
+                      text={READING_THEMES[readingTheme].text}
+                      placeholder={t("editor.placeholderStartWriting")}
+                    />
+                  </>
+                ) : (
+                  <RichEditor
+                    ref={editorRef}
+                    initialContentHTML={doc.content_html || ""}
+                    onChange={onEditorChange}
+                    placeholder={t("editor.placeholderStartWriting")}
+                    // IMPORTANT: useContainer MUST be true so pell-rich-editor
+                    // auto-grows its WebView height as content expands. With
+                    // useContainer=false the WebView stays clamped to
+                    // `initialHeight` forever (480 px) because the library
+                    // only runs `setState({height})` when useContainer is
+                    // true — long docs on a tablet appeared cut off below
+                    // the first page. See
+                    // node_modules/react-native-pell-rich-editor/src/RichEditor.js:229.
+                    useContainer={true}
+                    initialHeight={480}
+                    onMessage={onEditorMessage}
+                    editorInitializedCallback={() => {
+                      // Install the long-press "delete row / column" affordance
+                      // once the editor's WebView is fully mounted. Idempotent, so
+                      // rebinding on hot-reload is safe.
+                      try {
+                        editorRef.current?.injectJavascript?.(tableCellDeleteScript);
+                      } catch {}
+                      // Install the eScribe pill tap-to-edit bridge so
+                      // writers can tap any pill to re-open its editor.
+                      try {
+                        editorRef.current?.injectJavascript?.(TAP_BRIDGE_SCRIPT);
+                      } catch {}
+                    }}
+                    editorStyle={{
+                      backgroundColor: themeSpec.bg,
+                      color: themeSpec.text,
+                      placeholderColor: "#827F76",
+                      contentCSSText: initialCss,
+                    }}
+                    style={styles.richEditor}
+                  />
+                )}
+              </Animated.View>
+            </GestureDetector>
+  );
+
   return (
     <View style={[styles.container, { backgroundColor: appBg, paddingTop: insets.top }]}>
       {/* Transient toast — surfaces the file path after Save-as / Export. */}
@@ -1548,52 +1759,45 @@ export default function EditorScreen() {
         onDismiss={() => setToastMsg(null)}
         topInset={insets.top}
       />
-      {/* Sticky top mini toolbar */}
-      <EditorTopBar
-        title={title}
-        onTitleChange={onTitleChange}
-        readingTheme={readingTheme}
-        onBack={() => router.back()}
-        onOpenThemePicker={() => setShowThemePicker(true)}
-        onOpenFileOps={() => setShowFileOps(true)}
-      />
-
-      {!READING_THEMES[readingTheme].hideChrome ? (
-        <>
+      {/* Header: tapping any empty part of it also closes the keyboard. */}
+      <Pressable onPress={dismissKeyboard} accessible={false}>
+        <EditorTopBar
+          title={title}
+          onTitleChange={onTitleChange}
+          readingTheme={readingTheme}
+          onBack={() => router.back()}
+          onOpenThemePicker={() => openAfterKeyboard(() => setShowThemePicker(true))}
+          onOpenFileOps={() => openAfterKeyboard(() => setShowFileOps(true))}
+          wordCount={wordCount}
+          showWordCount={showWordCount}
+          savedLabel={savedLabel}
+          saving={saving}
+          titleNote={
+            titleTooLong
+              ? "Title is long, it'll be shortened on export"
+              : titleInvalidChars
+                ? `${titleInvalidChars.join(" ")} becomes _ on export`
+                : null
+          }
+        />
+        {!READING_THEMES[readingTheme].hideChrome ? (
           <EditorSubBar
             fontFamily={fontFamily}
             showFontSelectorPill={showFontSelectorPill}
-            showWordCount={showWordCount}
-            wordCount={wordCount}
-            charCount={charCount}
-            savedLabel={savedLabel}
+            outlineCount={outlineCount}
             activeHeader={activeHeader}
             pageRotation={!!prefs.pageRotation}
             pageNumbers={!!prefs.pageNumbers}
-            titleInvalidChars={titleInvalidChars}
-            titleTooLong={titleTooLong}
-            onOpenFontPicker={() => setShowFontPicker(true)}
-            onOpenPublisherTools={() => setShowPublisherTools(true)}
+            onOpenFontPicker={() => openAfterKeyboard(() => setShowFontPicker(true))}
+            onOpenOutline={() => openAfterKeyboard(() => setShowOutline(true))}
+            onOpenPublisherTools={() => openAfterKeyboard(() => setShowPublisherTools(true))}
             onInsertNewChapter={handleInsertNewChapter}
             onClearActiveHeader={clearActiveHeader}
-            onOpenRotationMenu={() => setShowRotationMenu(true)}
-            onOpenNumberingMenu={() => setShowNumberingMenu(true)}
+            onOpenRotationMenu={() => openAfterKeyboard(() => setShowRotationMenu(true))}
+            onOpenNumberingMenu={() => openAfterKeyboard(() => setShowNumberingMenu(true))}
           />
-        </>
-      ) : null}
-
-      {/* Section jump strip — horizontal list of every eScribe
-          section pill in the doc. Tap a chip to scroll the editor
-          to that pill. Renders nothing when the doc has no sections. */}
-      {!READING_THEMES[readingTheme].hideChrome ? (
-        <SectionJumpList
-          html={htmlSnapshot}
-          onJump={(pillId) => {
-            injectEditorScript(buildScrollToPillScript(pillId));
-          }}
-          onOpenOutline={() => setShowOutline(true)}
-        />
-      ) : null}
+        ) : null}
+      </Pressable>
 
       {showFindReplace && !READING_THEMES[readingTheme].hideChrome ? (
         <View style={styles.findBar} testID="editor-find-bar">
@@ -1706,7 +1910,11 @@ export default function EditorScreen() {
             insertHtmlAtCaret(safe);
           }}
         />
-        <View style={{ flex: 1, position: "relative" }}>
+        <View
+          style={{ flex: 1, position: "relative" }}
+          onLayout={(e) => setViewportH(e.nativeEvent.layout.height)}
+        >
+          {isWeb ? (
           <ScrollView
             style={[styles.editorScroll, { backgroundColor: READING_THEMES[readingTheme].bg }]}
             keyboardShouldPersistTaps="handled"
@@ -1714,78 +1922,52 @@ export default function EditorScreen() {
             testID="editor-scroll"
             markers={headingMarkers}
           >
-            <GestureDetector gesture={pinchGesture}>
-              <Animated.View
-                style={[styles.editorPaper, paperAnimatedStyle]}
-                testID="editor-paper"
-                collapsable={false}
-              >
-                {showGuides ? (
-                  <>
-                    <View style={styles.marginGuideLeft} />
-                    <View style={styles.marginGuideRight} />
-                  </>
-                ) : null}
-                {isWeb ? (
-                  <>
-                    <View style={styles.webNotice} testID="editor-web-notice">
-                      <Feather name="smartphone" size={12} color={colors.brandPrimary} />
-                      <Text style={styles.webNoticeText}>
-                        {t("editor.webNotice")}
-                      </Text>
-                    </View>
-                    <WebEditor
-                      ref={webEditorRef}
-                      initialContentHTML={doc.content_html || ""}
-                      onChange={onEditorChange}
-                      fontFamily={fontFamily}
-                      fontSize={Math.round(fontSize * READING_THEMES[readingTheme].scale)}
-                      bg={READING_THEMES[readingTheme].bg}
-                      text={READING_THEMES[readingTheme].text}
-                      placeholder={t("editor.placeholderStartWriting")}
-                    />
-                  </>
-                ) : (
-                  <RichEditor
-                    ref={editorRef}
-                    initialContentHTML={doc.content_html || ""}
-                    onChange={onEditorChange}
-                    placeholder={t("editor.placeholderStartWriting")}
-                    // IMPORTANT: useContainer MUST be true so pell-rich-editor
-                    // auto-grows its WebView height as content expands. With
-                    // useContainer=false the WebView stays clamped to
-                    // `initialHeight` forever (480 px) because the library
-                    // only runs `setState({height})` when useContainer is
-                    // true — long docs on a tablet appeared cut off below
-                    // the first page. See
-                    // node_modules/react-native-pell-rich-editor/src/RichEditor.js:229.
-                    useContainer={true}
-                    initialHeight={480}
-                    editorInitializedCallback={() => {
-                      // Install the long-press "delete row / column" affordance
-                      // once the editor's WebView is fully mounted. Idempotent, so
-                      // rebinding on hot-reload is safe.
-                      try {
-                        editorRef.current?.injectJavascript?.(tableCellDeleteScript);
-                      } catch {}
-                      // Install the eScribe pill tap-to-edit bridge so
-                      // writers can tap any pill to re-open its editor.
-                      try {
-                        editorRef.current?.injectJavascript?.(TAP_BRIDGE_SCRIPT);
-                      } catch {}
-                    }}
-                    editorStyle={{
-                      backgroundColor: "#FDFCF8",
-                      color: "#1C1C1A",
-                      placeholderColor: "#827F76",
-                      contentCSSText: initialCss,
-                    }}
-                    style={styles.richEditor}
-                  />
-                )}
-              </Animated.View>
-            </GestureDetector>
+            {renderPaper()}
           </ScrollView>
+          ) : (
+          <Animated.ScrollView
+            ref={scrollRef}
+            style={[styles.editorScroll, { backgroundColor: deskColor }]}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            contentContainerStyle={styles.editorScrollContent}
+            onScroll={onScrollHandler}
+            scrollEventThrottle={16}
+            showsVerticalScrollIndicator={false}
+            onContentSizeChange={(_w, h) => setContentH(h)}
+            testID="editor-scroll"
+          >
+            {renderPaper()}
+            {/* Blank runway under the page: tap it to close the keyboard. */}
+            <Pressable
+              onPress={dismissKeyboard}
+              style={[styles.endZone, { minHeight: Math.max(180, windowH * 0.3) }]}
+              testID="editor-end-zone"
+              accessibilityLabel="Close keyboard"
+            >
+              <Text style={[styles.endMark, { color: READING_THEMES[readingTheme].muted }]}>
+                ❦
+              </Text>
+              {keyboardVisible ? (
+                <Animated.Text entering={FadeIn} style={[styles.endHint, { color: READING_THEMES[readingTheme].muted }]}>
+                  Tap here or swipe down to close the keyboard
+                </Animated.Text>
+              ) : null}
+            </Pressable>
+          </Animated.ScrollView>
+          )}
+          {!isWeb ? (
+            <EditorScrollRail
+              scrollRef={scrollRef}
+              scrollY={scrollY}
+              viewportH={viewportH}
+              contentH={contentH}
+              headings={railHeadings}
+              pageBreaks={railPages}
+              ink={READING_THEMES[readingTheme].text}
+            />
+          ) : null}
+
 
           {/* Left-rail selection formatter (font + size + import on selected text) */}
           <SelectionFormatter
@@ -1877,51 +2059,14 @@ export default function EditorScreen() {
               ))}
             </ScrollView>
           ) : (
-            <View style={[styles.toolbarWrap, width >= 640 && { flexDirection: "row", alignItems: "center" }]}>
-              <TouchableOpacity
-                style={styles.tableBtn}
-                onPress={openTableGuarded}
-                testID="editor-insert-table"
-              >
-                <Feather name="grid" size={16} color={colors.onSurfaceSecondary} />
-                <Text style={styles.tableBtnText}>{t("editor.toolbar.table")}</Text>
-                {!ent.has("tables") ? (
-                  <Feather name="lock" size={11} color={colors.muted} />
-                ) : null}
-              </TouchableOpacity>
-            <RichToolbar
-              editor={editorRef}
-              selectedIconTint={colors.brandPrimary}
-              iconTint={colors.onSurfaceSecondary}
-              style={styles.toolbar}
-              actions={[
-                actions.undo,
-                actions.redo,
-                actions.setBold,
-                actions.setItalic,
-                actions.setUnderline,
-                actions.setStrikethrough,
-                actions.heading1,
-                actions.heading2,
-                actions.heading3,
-                actions.insertBulletsList,
-                actions.insertOrderedList,
-                actions.blockquote,
-                actions.indent,
-                actions.outdent,
-                actions.alignLeft,
-                actions.alignCenter,
-                actions.alignRight,
-                actions.alignFull,
-                actions.removeFormat,
-              ]}
-              iconMap={{
-                [actions.heading1]: () => <Text style={styles.headingIcon}>H1</Text>,
-                [actions.heading2]: () => <Text style={styles.headingIcon}>H2</Text>,
-                [actions.heading3]: () => <Text style={styles.headingIcon}>H3</Text>,
-              }}
+            <EditorFormatDock
+              editorRef={editorRef}
+              keyboardVisible={keyboardVisible}
+              onHideKeyboard={dismissKeyboard}
+              onInsertTable={() => openAfterKeyboard(openTableGuarded)}
+              tableLocked={!ent.has("tables")}
+              bottomInset={insets.bottom}
             />
-          </View>
           )
         ) : null}
       </KeyboardAvoidingView>
@@ -2263,7 +2408,7 @@ export default function EditorScreen() {
               var el = document.querySelector('[data-mee-pill-id="${fnPreview.pillId}"]');
               if (el && el.parentNode) {
                 el.parentNode.removeChild(el);
-                document.body.dispatchEvent(new Event('input', { bubbles: true }));
+                (document.querySelector('.pell-content') || document.body).dispatchEvent(new Event('input', { bubbles: true }));
               }
             } catch (e) {}
             true;
@@ -2278,6 +2423,7 @@ export default function EditorScreen() {
         html={htmlSnapshot}
         onClose={() => setShowOutline(false)}
         onJump={(script) => injectEditorScript(script)}
+        onAddChapter={handleInsertNewChapter}
         onReorderSections={(newOrder) => {
           // Rebuild the WebView body to match the writer's new section
           // order; the paginator is re-run on the next tick so page

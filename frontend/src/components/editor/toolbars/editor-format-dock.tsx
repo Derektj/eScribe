@@ -1,0 +1,261 @@
+// Floating formatting dock for the native editor.
+//
+// Replaces pell's stock RichToolbar (grey bar of small PNG icons)
+// with a rounded, floating dock of grouped buttons:
+//
+//   [⌄] | ↶ ↷ | B I U S | H1 H2 H3 | • 1. ❝ | ⟸ ≡ ⟹ ☰ | ⇤ ⇥ | ⊞ | Tx
+//
+// Buttons that match the formatting under the caret are highlighted
+// (we subscribe to pell's selection-change feed via registerToolbar).
+// The "hide keyboard" button only shows while the keyboard is up.
+
+import Feather from "@react-native-vector-icons/feather";
+import * as Haptics from "expo-haptics";
+import { memo, type ReactNode, type RefObject, useEffect, useState } from "react";
+import { Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { actions, type RichEditor } from "react-native-pell-rich-editor";
+import Animated, { FadeIn, FadeOut, LinearTransition } from "react-native-reanimated";
+
+import { makeStyles, useTheme } from "@/src/theme";
+
+type Btn = {
+  action: string;
+  label: string;
+  render: (color: string) => ReactNode;
+};
+
+interface Props {
+  editorRef: RefObject<RichEditor | null>;
+  keyboardVisible: boolean;
+  onHideKeyboard: () => void;
+  onInsertTable: () => void;
+  tableLocked: boolean;
+  bottomInset: number;
+}
+
+const tap = () => {
+  if (Platform.OS === "ios") Haptics.selectionAsync().catch(() => {});
+};
+
+function EditorFormatDockBase({
+  editorRef,
+  keyboardVisible,
+  onHideKeyboard,
+  onInsertTable,
+  tableLocked,
+  bottomInset,
+}: Props) {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const [selected, setSelected] = useState<any[]>([]);
+
+  // Subscribe to pell's selection feed so active styles light up.
+  useEffect(() => {
+    let alive = true;
+    let tries = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const attach = () => {
+      const ed: any = editorRef.current;
+      if (ed?.registerToolbar) {
+        ed.registerToolbar((items: any[]) => {
+          if (alive) setSelected(items ?? []);
+        });
+        return;
+      }
+      if (tries++ < 20) timer = setTimeout(attach, 250);
+    };
+    attach();
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [editorRef]);
+
+  const isOn = (action: string) =>
+    selected.includes(action) || selected.some((s) => s && s.type === action);
+
+  const txt = (s: string, extra?: object) =>
+    function renderGlyph(c: string) {
+      return <Text style={[styles.glyph, { color: c }, extra]}>{s}</Text>;
+    };
+  const ico = (name: string) =>
+    function renderIcon(c: string) {
+      return <Feather name={name as any} size={17} color={c} />;
+    };
+
+  const groups: Btn[][] = [
+    [
+      { action: actions.undo, label: "Undo", render: ico("corner-up-left") },
+      { action: actions.redo, label: "Redo", render: ico("corner-up-right") },
+    ],
+    [
+      { action: actions.setBold, label: "Bold", render: txt("B", { fontWeight: "800" }) },
+      { action: actions.setItalic, label: "Italic", render: txt("I", { fontStyle: "italic", fontFamily: Platform.OS === "ios" ? "Georgia" : "serif" }) },
+      { action: actions.setUnderline, label: "Underline", render: txt("U", { textDecorationLine: "underline" }) },
+      { action: actions.setStrikethrough, label: "Strikethrough", render: txt("S", { textDecorationLine: "line-through" }) },
+    ],
+    [
+      { action: actions.heading1, label: "Heading 1", render: txt("H1", { fontSize: 13, fontWeight: "800" }) },
+      { action: actions.heading2, label: "Heading 2", render: txt("H2", { fontSize: 13, fontWeight: "800" }) },
+      { action: actions.heading3, label: "Heading 3", render: txt("H3", { fontSize: 13, fontWeight: "800" }) },
+    ],
+    [
+      { action: actions.insertBulletsList, label: "Bulleted list", render: ico("list") },
+      {
+        action: actions.insertOrderedList,
+        label: "Numbered list",
+        render: (c) => (
+          <View style={{ flexDirection: "row", alignItems: "center" }}>
+            <Text style={[styles.glyph, { color: c, fontSize: 11, fontWeight: "800", marginRight: 1 }]}>1.</Text>
+            <Feather name="menu" size={14} color={c} />
+          </View>
+        ),
+      },
+      { action: actions.blockquote, label: "Quote", render: txt("❝", { fontSize: 20 }) },
+    ],
+    [
+      { action: actions.alignLeft, label: "Align left", render: ico("align-left") },
+      { action: actions.alignCenter, label: "Align center", render: ico("align-center") },
+      { action: actions.alignRight, label: "Align right", render: ico("align-right") },
+      { action: actions.alignFull, label: "Justify", render: ico("align-justify") },
+    ],
+    [
+      { action: actions.outdent, label: "Outdent", render: ico("chevrons-left") },
+      { action: actions.indent, label: "Indent", render: ico("chevrons-right") },
+    ],
+    [
+      { action: "__table", label: "Insert table", render: ico("grid") },
+      { action: actions.removeFormat, label: "Clear formatting", render: txt("Tx", { fontSize: 13, fontWeight: "700", textDecorationLine: "line-through" }) },
+    ],
+  ];
+
+  const press = (action: string) => {
+    tap();
+    if (action === "__table") {
+      onInsertTable();
+      return;
+    }
+    const ed: any = editorRef.current;
+    if (!ed) return;
+    ed.showAndroidKeyboard?.();
+    ed.sendAction?.(action, "result");
+  };
+
+  return (
+    <View style={[styles.outer, { paddingBottom: keyboardVisible ? 6 : Math.max(bottomInset, 8) }]}>
+      <View style={styles.dock} testID="editor-format-dock">
+        {keyboardVisible ? (
+          <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)}>
+            <Pressable
+              onPress={() => {
+                tap();
+                onHideKeyboard();
+              }}
+              style={({ pressed }) => [styles.hideKb, pressed && styles.pressed]}
+              accessibilityLabel="Hide keyboard"
+              testID="editor-hide-keyboard"
+            >
+              <Feather name="chevron-down" size={18} color={colors.onBrandPrimary} />
+            </Pressable>
+          </Animated.View>
+        ) : null}
+        <Animated.View layout={LinearTransition.duration(180)} style={{ flex: 1 }}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            contentContainerStyle={styles.scroll}
+          >
+            {groups.map((g, gi) => (
+              <View key={gi} style={styles.group}>
+                {g.map((b) => {
+                  const on = isOn(b.action);
+                  const color = on ? colors.onBrandPrimary : colors.onSurfaceSecondary;
+                  return (
+                    <Pressable
+                      key={b.action}
+                      onPress={() => press(b.action)}
+                      accessibilityLabel={b.label}
+                      testID={`dock-${b.action}`}
+                      style={({ pressed }) => [
+                        styles.btn,
+                        on && styles.btnOn,
+                        pressed && styles.pressed,
+                      ]}
+                    >
+                      {b.render(color)}
+                      {b.action === "__table" && tableLocked ? (
+                        <View style={styles.lock}>
+                          <Feather name="lock" size={8} color={colors.onSurface} />
+                        </View>
+                      ) : null}
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
+          </ScrollView>
+        </Animated.View>
+      </View>
+    </View>
+  );
+}
+
+const useStyles = makeStyles((colors) => ({
+  outer: { paddingHorizontal: 10, paddingTop: 6 },
+  dock: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    padding: 5,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    shadowColor: "#2B1A10",
+    shadowOpacity: 0.12,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 8,
+  },
+  scroll: { gap: 6, alignItems: "center", paddingRight: 2 },
+  group: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 1,
+    padding: 2,
+    borderRadius: 14,
+    backgroundColor: colors.surfaceSecondary,
+  },
+  btn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  btnOn: { backgroundColor: colors.brandPrimary },
+  pressed: { opacity: 0.6, transform: [{ scale: 0.92 }] },
+  glyph: { fontSize: 17, fontWeight: "600" },
+  hideKb: {
+    width: 42,
+    height: 42,
+    borderRadius: 15,
+    backgroundColor: colors.brandPrimary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  lock: {
+    position: "absolute",
+    top: 3,
+    right: 3,
+    width: 13,
+    height: 13,
+    borderRadius: 7,
+    backgroundColor: colors.brandTertiary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+}));
+
+export const EditorFormatDock = memo(EditorFormatDockBase);

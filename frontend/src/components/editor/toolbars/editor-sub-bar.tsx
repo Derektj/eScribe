@@ -1,45 +1,32 @@
-// Sub bar underneath the editor's sticky top bar.
+// Tool chip row underneath the editor's top bar.
 //
-// Renders the row of utility pills (font picker, eScribe shortcut,
-// new chapter, rotation, numbering), the word-count meta, and the
-// right-aligned "Saved · Xs ago" indicator. Also shows the active
-// running-header override chip when a writer-defined header pill
-// is in effect, and the title validation warning row below.
+// One calm, horizontally scrolling row replaces the old three rows
+// (font / eScribe / chapter pills, word-count line, sections strip):
 //
-// Every bit of state is pushed in as a prop so the parent
-// (`editor/[id].tsx`) stays the single source of truth; this
-// component is a tidy renderer.
+//   [T Fraunces] [≡ Outline 3] [✦ eScribe tools] [+ Chapter] …
+//
+// Every chip shares one shape so the row reads as a single toolset.
+// Word count and save status moved into the top bar's status line.
 
 import Feather from "@react-native-vector-icons/feather";
 import { memo } from "react";
-import { Text, TouchableOpacity, View } from "react-native";
+import { Pressable, ScrollView, Text, View } from "react-native";
+import Animated, { FadeInRight } from "react-native-reanimated";
 
 import { useT } from "@/src/i18n";
-import { useEditorStyles } from "@/src/components/editor/editor-styles";
-import { useTheme } from "@/src/theme";
+import { makeStyles, useTheme } from "@/src/theme";
 import type { EditRequest } from "@/src/lib/editor-paginator";
 
 interface EditorSubBarProps {
-  /** Visible font family name (used for the font pill label). */
   fontFamily: string;
-  /** Hide the font pill (view toggle). */
   showFontSelectorPill: boolean;
-  /** Hide the word-count fragment (view toggle). */
-  showWordCount: boolean;
-  wordCount: number;
-  charCount: number;
-  /** Translated "Saved · Xs ago" string. */
-  savedLabel: string;
-  /** Latest writer-defined header pill, or null when chapter autofill owns the header. */
+  /** Number of headings + sections, shown as a badge on Outline. */
+  outlineCount: number;
   activeHeader: EditRequest | null;
-  /** True when the writer has enabled page rotation. */
   pageRotation: boolean;
-  /** True when the writer has enabled page numbering. */
   pageNumbers: boolean;
-  /** Title validation metadata — drives the warn row below the pills. */
-  titleInvalidChars: string[] | null;
-  titleTooLong: boolean;
   onOpenFontPicker: () => void;
+  onOpenOutline: () => void;
   onOpenPublisherTools: () => void;
   onInsertNewChapter: () => void;
   onClearActiveHeader: (pillId: string) => void;
@@ -47,139 +34,193 @@ interface EditorSubBarProps {
   onOpenNumberingMenu: () => void;
 }
 
+function Chip({
+  icon,
+  label,
+  onPress,
+  testID,
+  tone = "plain",
+  badge,
+  labelFont,
+  index,
+  accessibilityLabel,
+  trailingIcon,
+}: {
+  icon: string;
+  label: string;
+  onPress: () => void;
+  testID: string;
+  tone?: "plain" | "accent" | "solid";
+  badge?: number;
+  labelFont?: string;
+  index: number;
+  accessibilityLabel?: string;
+  trailingIcon?: string;
+}) {
+  const styles = useStyles();
+  const { colors } = useTheme();
+  const fg =
+    tone === "solid" ? colors.onBrandPrimary : tone === "accent" ? colors.brandPrimary : colors.onSurface;
+  return (
+    <Animated.View entering={FadeInRight.delay(60 + index * 40).springify().damping(18)}>
+      <Pressable
+        onPress={onPress}
+        testID={testID}
+        accessibilityLabel={accessibilityLabel ?? label}
+        style={({ pressed }) => [
+          styles.chip,
+          tone === "accent" && styles.chipAccent,
+          tone === "solid" && styles.chipSolid,
+          pressed && styles.pressed,
+        ]}
+      >
+        <Feather name={icon as any} size={14} color={fg} />
+        <Text
+          style={[styles.chipText, { color: fg }, labelFont ? { fontFamily: labelFont } : null]}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+        {badge ? (
+          <View style={styles.badge}>
+            <Text style={styles.badgeText}>{badge}</Text>
+          </View>
+        ) : null}
+        {trailingIcon ? <Feather name={trailingIcon as any} size={12} color={fg} /> : null}
+      </Pressable>
+    </Animated.View>
+  );
+}
+
 function EditorSubBarBase({
   fontFamily,
   showFontSelectorPill,
-  showWordCount,
-  wordCount,
-  charCount,
-  savedLabel,
+  outlineCount,
   activeHeader,
   pageRotation,
   pageNumbers,
-  titleInvalidChars,
-  titleTooLong,
   onOpenFontPicker,
+  onOpenOutline,
   onOpenPublisherTools,
   onInsertNewChapter,
   onClearActiveHeader,
   onOpenRotationMenu,
   onOpenNumberingMenu,
 }: EditorSubBarProps) {
-  const styles = useEditorStyles();
-  const { colors } = useTheme();
+  const styles = useStyles();
   const t = useT();
   const headerText = activeHeader?.text ?? "";
+  let i = 0;
 
   return (
-    <>
-      <View style={styles.subBar}>
+    <View style={styles.wrap}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.row}
+        keyboardShouldPersistTaps="always"
+      >
         {showFontSelectorPill ? (
-          <TouchableOpacity
+          <Chip
+            index={i++}
+            icon="type"
+            label={fontFamily}
             onPress={onOpenFontPicker}
-            style={styles.fontPill}
             testID="editor-font-pill"
-          >
-            <Feather name="type" size={12} color={colors.onBrandTertiary} />
-            <Text style={styles.fontPillText}>{fontFamily}</Text>
-          </TouchableOpacity>
-        ) : (
-          <View style={{ flex: 0 }} />
-        )}
-        {/* eScribe Tools shortcut — always available so writers can
-            drop section breaks, running headers and footnotes
-            without diving into the overflow menu. */}
-        <TouchableOpacity
+            accessibilityLabel={`Font: ${fontFamily}. Tap to change.`}
+            trailingIcon="chevron-down"
+          />
+        ) : null}
+        <Chip
+          index={i++}
+          icon="list"
+          label="Outline"
+          badge={outlineCount}
+          onPress={onOpenOutline}
+          testID="editor-open-outline"
+        />
+        <Chip
+          index={i++}
+          icon="feather"
+          label="eScribe tools"
+          tone="accent"
           onPress={onOpenPublisherTools}
-          style={styles.cmdPill}
           testID="editor-escribe-pill"
-          accessibilityLabel="eScribe Tools"
-        >
-          <Feather name="menu" size={12} color={colors.onBrandTertiary} />
-          <Text style={styles.cmdPillText}>eScribe</Text>
-        </TouchableOpacity>
-        {/* New chapter shortcut — drops a Section pill with roman
-            numbering reset to 1 (matches "body resets to 1" habit)
-            plus a fresh H1 the writer can immediately overwrite. */}
-        <TouchableOpacity
+        />
+        <Chip
+          index={i++}
+          icon="plus"
+          label="Chapter"
           onPress={onInsertNewChapter}
-          style={styles.cmdPill}
           testID="editor-new-chapter-pill"
           accessibilityLabel="Insert new chapter"
-        >
-          <Feather name="plus" size={12} color={colors.onBrandTertiary} />
-          <Text style={styles.cmdPillText}>Chapter</Text>
-        </TouchableOpacity>
-        {/* Active running-header override chip — shown ONLY when a
-            writer-defined header pill is in effect. One tap clears
-            it, restoring the paginator's chapter-autofill behaviour. */}
+        />
         {activeHeader && headerText ? (
-          <TouchableOpacity
+          <Chip
+            index={i++}
+            icon="bookmark"
+            label={headerText.length > 22 ? `${headerText.slice(0, 22)}…` : headerText}
+            tone="solid"
+            trailingIcon="x"
             onPress={() => onClearActiveHeader(activeHeader.pillId)}
-            style={[styles.cmdPill, styles.cmdPillHeader]}
             testID="editor-active-header-chip"
             accessibilityLabel={`Running header: ${headerText}. Tap to clear.`}
-          >
-            <Feather name="menu" size={12} color={colors.onBrandPrimary} />
-            <Text style={styles.cmdPillHeaderText} numberOfLines={1}>
-              {headerText}
-            </Text>
-            <Feather name="x" size={11} color={colors.onBrandPrimary} />
-          </TouchableOpacity>
+          />
         ) : null}
         {pageRotation ? (
-          <TouchableOpacity
+          <Chip
+            index={i++}
+            icon="rotate-cw"
+            label={t("editor.pills.rotation")}
             onPress={onOpenRotationMenu}
-            style={styles.cmdPill}
             testID="editor-rotation-pill"
-          >
-            <Feather name="rotate-cw" size={12} color={colors.onBrandTertiary} />
-            <Text style={styles.cmdPillText}>{t("editor.pills.rotation")}</Text>
-          </TouchableOpacity>
+          />
         ) : null}
         {pageNumbers ? (
-          <TouchableOpacity
+          <Chip
+            index={i++}
+            icon="hash"
+            label={t("editor.pills.numbering")}
             onPress={onOpenNumberingMenu}
-            style={styles.cmdPill}
             testID="editor-numbering-pill"
-          >
-            <Feather name="hash" size={12} color={colors.onBrandTertiary} />
-            <Text style={styles.cmdPillText}>{t("editor.pills.numbering")}</Text>
-          </TouchableOpacity>
+          />
         ) : null}
-        {showWordCount ? (
-          <Text style={styles.subBarMeta}>
-            {t("editor.stats", { words: wordCount, chars: charCount })}
-          </Text>
-        ) : (
-          <View style={{ flex: 1 }} />
-        )}
-        <Text
-          style={styles.savedLabel}
-          accessibilityLabel={savedLabel}
-          testID="editor-saved-indicator"
-        >
-          {savedLabel}
-        </Text>
-      </View>
-      {titleInvalidChars || titleTooLong ? (
-        <View style={styles.titleWarn} testID="editor-title-warn">
-          <Feather name="alert-triangle" size={12} color={colors.warning} />
-          <Text style={styles.titleWarnText}>
-            {titleTooLong
-              ? t("editor.titleWarnTrim")
-              : titleInvalidChars!.length > 1
-                ? t("editor.titleWarnInvalidMany", {
-                    chars: titleInvalidChars!.join(" "),
-                  })
-                : t("editor.titleWarnInvalidOne", {
-                    chars: titleInvalidChars!.join(" "),
-                  })}
-          </Text>
-        </View>
-      ) : null}
-    </>
+      </ScrollView>
+    </View>
   );
 }
+
+const useStyles = makeStyles((colors) => ({
+  wrap: { paddingBottom: 8 },
+  row: { paddingHorizontal: 12, gap: 8, alignItems: "center" },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 34,
+    paddingHorizontal: 13,
+    borderRadius: 17,
+    backgroundColor: colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  chipAccent: {
+    backgroundColor: colors.brandTertiary,
+    borderColor: "transparent",
+  },
+  chipSolid: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+  pressed: { opacity: 0.7, transform: [{ scale: 0.96 }] },
+  chipText: { fontSize: 13, fontWeight: "600", maxWidth: 160 },
+  badge: {
+    minWidth: 18,
+    height: 18,
+    paddingHorizontal: 5,
+    borderRadius: 9,
+    backgroundColor: colors.onSurface,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  badgeText: { color: colors.surface, fontSize: 10.5, fontWeight: "800" },
+}));
 
 export const EditorSubBar = memo(EditorSubBarBase);

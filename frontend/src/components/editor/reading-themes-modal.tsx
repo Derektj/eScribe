@@ -4,22 +4,23 @@
 //   Plus    — +Focus, Yellow, Green, Red
 //   Premium — +Indigo, Violet, Black & White
 //
-// Themes above the writer's effective tier show a compact "AUTHOR" /
-// "STUDIO" / "CARPET" chip and route to the paywall on tap.
+// Shown as a grid of mini "pages" painted in each theme so writers
+// can see the feel before they tap. Locked themes show the tier chip
+// and route to the paywall on tap.
 
 import Feather from "@react-native-vector-icons/feather";
-import { Modal, Pressable, Text, TouchableOpacity, View } from "react-native";
+import { Pressable, Text, useWindowDimensions, View } from "react-native";
+import Animated, { FadeInDown } from "react-native-reanimated";
 
 import {
   READING_THEMES,
   READING_THEME_TIER,
   type ReadingTheme,
 } from "./editor-constants";
-import { useEditorStyles } from "./editor-styles";
+import { EditorSheet } from "./editor-sheet";
 import { TIER_INFO, type Tier } from "@/src/lib/iap";
 import { tierMeets } from "@/src/lib/tier";
-import { useTheme } from "@/src/theme";
-import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
+import { makeStyles, useTheme } from "@/src/theme";
 
 interface Props {
   visible: boolean;
@@ -34,17 +35,17 @@ interface Props {
 }
 
 const HINTS: Record<ReadingTheme, string> = {
-  paper: "Warm off-white paper (default)",
-  sepia: "Amber-toned, easier on the eyes",
-  blue: "Cool cloud-grey, low glare",
-  dark: "True dark mode for late-night sessions",
-  focus: "Minimal chrome, larger text — just you and the page",
-  yellow: "Warm parchment, editorial energy",
-  green: "Soft moss, calm and grounded",
-  red: "Warm terra, expressive drafts",
-  indigo: "Deep dusk, elegant serious work",
-  violet: "Rich orchid, distinctive voice",
-  mono: "Pure black on white, maximum contrast",
+  paper: "Warm & classic",
+  sepia: "Easy on the eyes",
+  blue: "Cool, low glare",
+  dark: "For late nights",
+  focus: "Just you & the page",
+  yellow: "Warm parchment",
+  green: "Calm & grounded",
+  red: "Warm terra",
+  indigo: "Deep dusk",
+  violet: "Rich orchid",
+  mono: "Max contrast",
 };
 
 export function ReadingThemesModal({
@@ -55,104 +56,124 @@ export function ReadingThemesModal({
   effectiveTier,
   onLockedTap,
 }: Props) {
-  const styles = useEditorStyles();
+  const styles = useStyles();
   const { colors } = useTheme();
+  const { width } = useWindowDimensions();
   const themes = Object.keys(READING_THEMES) as ReadingTheme[];
+  const cols = width >= 600 ? 4 : 3;
+  const gap = 10;
+  const cardW = Math.floor((Math.min(width, 720) - 40 - gap * (cols - 1)) / cols);
 
   return (
-    <Modal
+    <EditorSheet
       visible={visible}
-      transparent
-      animationType="fade"
-      onRequestClose={onClose}
+      onClose={onClose}
+      title="Reading theme"
+      subtitle="Changes how the page looks while you write. Your document's export is not affected."
+      icon="sun"
+      testID="editor-theme-picker"
     >
-      <Pressable style={styles.modalBackdrop} onPress={onClose}>
-        <Pressable
-          style={styles.themePicker}
-          onPress={() => {}}
-          testID="editor-theme-picker"
-        >
-          <Text style={styles.moreTitle}>Reading theme</Text>
-          <Text style={styles.moreSubtitle}>
-            11 themes, unlocked as you upgrade. Tap a locked row to
-            preview the tier it comes with.
-          </Text>
-          <ScrollView
-            style={{ maxHeight: 460 }}
-            showsVerticalScrollIndicator={false}
-          >
-            {themes.map((k) => {
-              const t = READING_THEMES[k];
-              const requiredTier = READING_THEME_TIER[k];
-              const locked = !tierMeets(effectiveTier, requiredTier);
-              const active = current === k;
-              return (
-                <TouchableOpacity
-                  key={k}
-                  style={styles.themeRow}
-                  onPress={() => {
-                    if (locked) {
-                      onLockedTap?.();
-                      return;
-                    }
-                    onPick(k);
-                  }}
-                  testID={`editor-theme-${k}`}
-                >
-                  <View
-                    style={[styles.themeSwatch, { backgroundColor: t.bg }]}
-                  >
-                    <View
-                      style={[
-                        styles.themeSwatchDot,
-                        { backgroundColor: t.text },
-                      ]}
-                    />
-                    <View
-                      style={[
-                        styles.themeSwatchLine,
-                        { backgroundColor: t.text, opacity: 0.6 },
-                      ]}
-                    />
-                    <View
-                      style={[
-                        styles.themeSwatchLine,
-                        {
-                          backgroundColor: t.text,
-                          opacity: 0.35,
-                          width: "50%",
-                        },
-                      ]}
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.moreRowLabel}>{t.label}</Text>
-                    <Text style={styles.moreRowHint}>{HINTS[k]}</Text>
-                  </View>
-                  {locked ? (
-                    <View style={styles.tierChip}>
-                      <Feather
-                        name="lock"
-                        size={10}
-                        color={colors.onBrandTertiary}
-                      />
-                      <Text style={styles.tierChipText}>
-                        {TIER_INFO[requiredTier].name.toUpperCase()}
-                      </Text>
+      <View style={[styles.grid, { gap }]}>
+        {themes.map((k, i) => {
+          const t = READING_THEMES[k];
+          const requiredTier = READING_THEME_TIER[k];
+          const locked = !tierMeets(effectiveTier, requiredTier);
+          const active = current === k;
+          return (
+            <Animated.View
+              key={k}
+              entering={FadeInDown.delay(i * 30).springify().damping(18)}
+              style={{ width: cardW }}
+            >
+              <Pressable
+                onPress={() => (locked ? onLockedTap?.() : onPick(k))}
+                testID={`editor-theme-${k}`}
+                style={({ pressed }) => [
+                  styles.card,
+                  active && { borderColor: colors.brandPrimary, borderWidth: 2 },
+                  pressed && { transform: [{ scale: 0.96 }] },
+                ]}
+              >
+                <View style={[styles.page, { backgroundColor: t.bg }]}>
+                  <Text style={[styles.pageAa, { color: t.text }]}>Aa</Text>
+                  <View style={[styles.line, { backgroundColor: t.text, opacity: 0.55 }]} />
+                  <View style={[styles.line, { backgroundColor: t.text, opacity: 0.35, width: "80%" }]} />
+                  <View style={[styles.line, { backgroundColor: t.text, opacity: 0.25, width: "55%" }]} />
+                  {active ? (
+                    <View style={styles.activeBadge}>
+                      <Feather name="check" size={11} color={colors.onBrandPrimary} />
                     </View>
-                  ) : active ? (
-                    <Feather
-                      name="check"
-                      size={18}
-                      color={colors.brandPrimary}
-                    />
                   ) : null}
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-        </Pressable>
-      </Pressable>
-    </Modal>
+                  {locked ? (
+                    <View style={styles.lockVeil}>
+                      <Feather name="lock" size={14} color="#fff" />
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={styles.label} numberOfLines={1}>
+                  {t.label}
+                </Text>
+                <Text style={styles.hint} numberOfLines={1}>
+                  {locked ? TIER_INFO[requiredTier].name : HINTS[k]}
+                </Text>
+              </Pressable>
+            </Animated.View>
+          );
+        })}
+      </View>
+    </EditorSheet>
   );
 }
+
+const useStyles = makeStyles((colors) => ({
+  grid: { flexDirection: "row", flexWrap: "wrap", paddingTop: 4 },
+  card: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: 6,
+    paddingBottom: 9,
+    backgroundColor: colors.surface,
+  },
+  page: {
+    height: 78,
+    borderRadius: 11,
+    padding: 9,
+    gap: 5,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: "rgba(0,0,0,0.06)",
+  },
+  pageAa: { fontSize: 17, fontWeight: "700", marginBottom: 2 },
+  line: { height: 3, borderRadius: 2, width: "100%" },
+  activeBadge: {
+    position: "absolute",
+    top: 6,
+    right: 6,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    backgroundColor: colors.brandPrimary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  lockVeil: {
+    position: "absolute",
+    top: 6,
+    right: 6,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: "rgba(0,0,0,0.45)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  label: {
+    color: colors.onSurface,
+    fontSize: 13,
+    fontWeight: "700",
+    marginTop: 7,
+    paddingHorizontal: 3,
+  },
+  hint: { color: colors.muted, fontSize: 11, marginTop: 1, paddingHorizontal: 3 },
+}));

@@ -23,7 +23,6 @@
 import Feather from "@react-native-vector-icons/feather";
 import { useEffect, useMemo, useState } from "react";
 import {
-  Modal,
   Pressable,
   Switch,
   Text,
@@ -43,6 +42,8 @@ import {
   type SectionNumbering,
 } from "@/src/lib/editor-commands";
 import type { EditRequest } from "@/src/lib/editor-paginator";
+import Animated, { FadeIn } from "react-native-reanimated";
+import { EditorSheet, SheetPrimaryButton } from "@/src/components/editor/editor-sheet";
 import { makeStyles, spacing, useTheme } from "@/src/theme";
 
 export interface PublisherToolsModalProps {
@@ -187,78 +188,80 @@ export function PublisherToolsModal({
   const styleOptions: SectionNumbering[] = ["1", "i", "I", "a", "A"];
   const densityOptions: DensityLevel[] = ["compact", "comfortable", "roomy"];
 
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="slide"
-      onRequestClose={onClose}
-    >
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          style={styles.sheet}
-          onPress={() => {}}
-          testID="editor-publisher-tools"
-        >
-          <View style={styles.handle} />
-          <View style={styles.titleRow}>
-            <Text style={styles.title}>eScribe Tools</Text>
-            {isEditing ? (
-              <View style={styles.editBadge}>
-                <Feather name="edit-3" size={11} color={colors.onBrandPrimary} />
-                <Text style={styles.editBadgeText}>Editing pill</Text>
-              </View>
-            ) : null}
-          </View>
-          <Text style={styles.subtitle}>
-            {isEditing
-              ? "Tweak the pill you tapped — your changes replace it in place."
-              : "Insert section breaks, running headers, footnotes and density changes at the current caret. Every pill is live — the editor re-paginates as you type."}
-          </Text>
+  const TOOLS: { key: Tab; icon: any; label: string; blurb: string }[] = [
+    { key: "section", icon: "bookmark", label: "Section", blurb: "New part with its own page numbers" },
+    { key: "header", icon: "align-center", label: "Header", blurb: "Text at the top of every page" },
+    { key: "footnote", icon: "hash", label: "Footnote", blurb: "Numbered note at the page bottom" },
+    { key: "density", icon: "maximize-2", label: "Spacing", blurb: "Tighter or roomier text from here" },
+  ];
 
-          {/* Tab rail */}
-          <View style={styles.tabRow}>
-            {(
-              [
-                { key: "section", icon: "bookmark", label: "Section" },
-                { key: "header", icon: "menu", label: "Header" },
-                { key: "footnote", icon: "hash", label: "Footnote" },
-                { key: "density", icon: "maximize-2", label: "Density" },
-              ] as { key: Tab; icon: any; label: string }[]
-            ).map((t) => {
+  return (
+    <EditorSheet
+      visible={visible}
+      onClose={onClose}
+      title="eScribe tools"
+      subtitle={
+        isEditing
+          ? "Editing the marker you tapped. Saving replaces it in place."
+          : "Add book-style page features where your cursor is."
+      }
+      icon="feather"
+      testID="editor-publisher-tools"
+      maxHeightRatio={0.9}
+      headerRight={
+        isEditing ? (
+          <View style={styles.editBadge}>
+            <Feather name="edit-3" size={11} color={colors.onBrandPrimary} />
+            <Text style={styles.editBadgeText}>Editing</Text>
+          </View>
+        ) : null
+      }
+      footer={
+        <SheetPrimaryButton
+          label={isEditing ? "Save changes" : `Insert ${TOOLS.find((x) => x.key === tab)?.label.toLowerCase()}`}
+          icon={isEditing ? "check" : "plus"}
+          onPress={commit}
+          disabled={tab === "footnote" && !fnText.trim()}
+          testID="pub-commit"
+        />
+      }
+    >
+          <View style={styles.toolGrid}>
+            {TOOLS.map((t) => {
               const active = tab === t.key;
-              // Lock tab switching in edit mode — writers edit the
-              // specific pill they tapped.
               const disabled = isEditing && !active;
               return (
-                <TouchableOpacity
+                <Pressable
                   key={t.key}
-                  style={[
-                    styles.tab,
-                    active && styles.tabActive,
-                    disabled && { opacity: 0.4 },
+                  style={({ pressed }) => [
+                    styles.toolCard,
+                    active && styles.toolCardActive,
+                    disabled && { opacity: 0.35 },
+                    pressed && !disabled && { transform: [{ scale: 0.97 }] },
                   ]}
                   onPress={() => !disabled && setTab(t.key)}
                   disabled={disabled}
                   testID={`pub-tab-${t.key}`}
                 >
-                  <Feather
-                    name={t.icon}
-                    size={14}
-                    color={
-                      active ? colors.onBrandPrimary : colors.onSurfaceSecondary
-                    }
-                  />
-                  <Text
-                    style={[styles.tabText, active && styles.tabTextActive]}
-                  >
+                  <View style={[styles.toolIcon, active && styles.toolIconActive]}>
+                    <Feather
+                      name={t.icon}
+                      size={16}
+                      color={active ? colors.onBrandPrimary : colors.brandPrimary}
+                    />
+                  </View>
+                  <Text style={[styles.toolLabel, active && { color: colors.brandPrimary }]}>
                     {t.label}
                   </Text>
-                </TouchableOpacity>
+                  <Text style={styles.toolBlurb} numberOfLines={2}>
+                    {t.blurb}
+                  </Text>
+                </Pressable>
               );
             })}
           </View>
 
+          <Animated.View key={tab} entering={FadeIn.duration(180)} style={styles.panelBox}>
           {/* Section panel */}
           {tab === "section" ? (
             <View style={{ gap: 8 }}>
@@ -431,27 +434,44 @@ export function PublisherToolsModal({
             </View>
           ) : null}
 
-          <TouchableOpacity
-            style={styles.confirmBtn}
-            onPress={commit}
-            testID="pub-commit"
-          >
-            <Feather
-              name={isEditing ? "check" : "plus"}
-              size={14}
-              color={colors.onBrandPrimary}
-            />
-            <Text style={styles.confirmBtnText}>
-              {isEditing ? "Save changes" : "Insert pill at caret"}
-            </Text>
-          </TouchableOpacity>
-        </Pressable>
-      </Pressable>
-    </Modal>
+          </Animated.View>
+    </EditorSheet>
   );
 }
 
 const useStyles = makeStyles((colors) => ({
+  toolGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 14 },
+  toolCard: {
+    width: "48.5%",
+    padding: 12,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    borderColor: colors.border,
+    backgroundColor: colors.surface,
+    gap: 4,
+  },
+  toolCardActive: {
+    borderColor: colors.brandPrimary,
+    backgroundColor: colors.brandTertiary,
+  },
+  toolIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: colors.brandTertiary,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 4,
+  },
+  toolIconActive: { backgroundColor: colors.brandPrimary },
+  toolLabel: { color: colors.onSurface, fontSize: 14.5, fontWeight: "700" },
+  toolBlurb: { color: colors.muted, fontSize: 11.5, lineHeight: 15 },
+  panelBox: {
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceSecondary,
+    gap: 8,
+  },
   backdrop: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.45)",
@@ -535,11 +555,10 @@ const useStyles = makeStyles((colors) => ({
   },
   tabTextActive: { color: colors.onBrandPrimary },
   groupLabel: {
-    color: colors.muted,
-    fontSize: 10,
+    color: colors.onSurfaceSecondary,
+    fontSize: 12.5,
     fontWeight: "700",
-    letterSpacing: 2,
-    marginTop: spacing.sm,
+    marginTop: 4,
   },
   rowAligned: {
     flexDirection: "row",
@@ -573,16 +592,16 @@ const useStyles = makeStyles((colors) => ({
     paddingVertical: 10,
     borderWidth: 1,
     borderColor: colors.border,
-    borderRadius: 4,
+    borderRadius: 12,
     color: colors.onSurface,
-    backgroundColor: colors.surfaceSecondary,
-    fontSize: 14,
+    backgroundColor: colors.surface,
+    fontSize: 15,
   },
   previewBox: {
     marginTop: spacing.sm,
-    padding: 10,
-    borderRadius: 4,
-    backgroundColor: colors.surfaceSecondary,
+    padding: 12,
+    borderRadius: 12,
+    backgroundColor: colors.surface,
     borderLeftWidth: 3,
     borderLeftColor: colors.brandPrimary,
   },

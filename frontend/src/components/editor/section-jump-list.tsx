@@ -142,6 +142,7 @@ export function buildScrollToPillScript(pillId: string): string {
     try {
       var el = document.querySelector('[data-mee-pill-id="${pillId}"]');
       if (!el) return;
+      try { var __r = el.getBoundingClientRect(); if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MEE_SCROLL_TO', data: { y: __r.top + (window.scrollY || 0) } })); } catch (e2) {}
       // Scroll the nearest scrollable ancestor; fall back to the pill's
       // bounding rect if we're already inside a contenteditable body.
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
