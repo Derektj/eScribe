@@ -14,7 +14,15 @@
 //   writers can rotate the device themselves after that).
 
 import * as ScreenOrientation from "expo-screen-orientation";
+import { useFocusEffect } from "expo-router";
+import { useCallback } from "react";
 import { Alert, Platform } from "react-native";
+
+// Set whenever we force landscape, so the app knows it owes the writer
+// a trip back to portrait once they leave the landscape document.
+// Before this flag existed the lock was never released, and the phone
+// stayed sideways after the Daily & Weekly Planner was closed.
+let landscapeForced = false;
 
 export type DocOrientation = "portrait" | "landscape";
 
@@ -47,7 +55,7 @@ export function promptRotateForLandscape(templateName: string): Promise<void> {
   return new Promise((resolve) => {
     Alert.alert(
       "Best in landscape",
-      `“${templateName}” is wider than a phone screen in portrait. Rotate the device now so the whole layout fits, or keep portrait and scroll sideways.`,
+      `“${templateName}” is wider than a phone screen in portrait. Rotate now so the whole layout fits, or keep portrait and scroll sideways. The app goes back to portrait when you leave the document.`,
       [
         {
           text: "Keep portrait",
@@ -61,6 +69,7 @@ export function promptRotateForLandscape(templateName: string): Promise<void> {
               await ScreenOrientation.lockAsync(
                 ScreenOrientation.OrientationLock.LANDSCAPE,
               );
+              landscapeForced = true;
             } catch {
               // No-op on web / when the lock isn't supported.
             }
@@ -91,6 +100,7 @@ export async function lockLandscape(): Promise<boolean> {
     await ScreenOrientation.lockAsync(
       ScreenOrientation.OrientationLock.LANDSCAPE,
     );
+    landscapeForced = true;
     return true;
   } catch {
     return false;
@@ -102,3 +112,34 @@ export async function lockLandscape(): Promise<boolean> {
 // we only trust the prompt path — this helper is exported for callers
 // that want to hide UI when the underlying capability is missing.
 export const canLockOrientation: boolean = Platform.OS !== "web";
+
+// Undo a landscape lock we applied: snap back to upright portrait, then
+// hand rotation back to the device so the writer can still turn the
+// phone freely. Only acts when we forced landscape, so a writer who
+// rotated the phone themselves is left alone. Never throws.
+export async function restorePortraitIfForced(): Promise<void> {
+  if (!landscapeForced || Platform.OS === "web") return;
+  landscapeForced = false;
+  try {
+    await ScreenOrientation.lockAsync(
+      ScreenOrientation.OrientationLock.PORTRAIT_UP,
+    );
+    // Give the rotation animation time to finish before unlocking,
+    // otherwise iOS can bounce straight back to landscape.
+    setTimeout(() => {
+      ScreenOrientation.unlockAsync().catch(() => {});
+    }, 900);
+  } catch {
+    /* no-op */
+  }
+}
+
+// Drop into any tab screen: whenever the screen comes back into view
+// (for example after closing a landscape planner), portrait returns.
+export function useRestorePortraitOnFocus(): void {
+  useFocusEffect(
+    useCallback(() => {
+      void restorePortraitIfForced();
+    }, []),
+  );
+}

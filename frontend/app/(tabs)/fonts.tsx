@@ -7,7 +7,7 @@
 import Feather from "@react-native-vector-icons/feather";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, Linking, Modal, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { useBottomTabBarHeight } from "expo-router/build/react-navigation/bottom-tabs";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -56,6 +56,9 @@ export default function FontsScreen() {
 
   const [filter, setFilter] = useState<FilterKey>("ALL");
   const [search, setSearch] = useState<string>("");
+  // The search box updates instantly; the heavy list filter + re-render
+  // follows a beat behind, so typing never stutters.
+  const deferredSearch = useDeferredValue(search);
   const [selectedLicense, setSelectedLicense] = useState<LicenseDetail | null>(null);
   const [showPaywall, setShowPaywall] = useState(false);
   const [loadedTick, setLoadedTick] = useState(0);
@@ -70,7 +73,7 @@ export default function FontsScreen() {
   // Client-side search across name, category, description and license name.
   const displayedFonts = useMemo(() => {
     if (!fonts) return { unlocked: [] as FontItem[], locked: [] as FontItem[], all: [] as FontItem[] };
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const base = q
       ? fonts.filter(
           (f) =>
@@ -89,7 +92,7 @@ export default function FontsScreen() {
       (f) => tierRank(ent.effectiveTier) < tierRank(f.min_tier as Tier),
     );
     return { unlocked, locked, all: [...unlocked, ...locked] };
-  }, [fonts, search, ent.effectiveTier]);
+  }, [fonts, deferredSearch, ent.effectiveTier]);
 
   const { data: licenses } = useQuery({
     queryKey: ["licenses"],
@@ -107,8 +110,11 @@ export default function FontsScreen() {
         if (cancelled) return;
         const chunk = fonts.slice(i, i + chunkSize);
         await Promise.all(chunk.map((f) => loadGoogleFont(f.family, f.ttf)));
-        if (!cancelled) setLoadedTick((t) => t + 1);
       }
+      // Rows draw server-rendered previews, so one repaint at the end is
+      // enough. Bumping after every chunk re-rendered the whole screen
+      // ~20 times and made the size chips and search box feel laggy.
+      if (!cancelled) setLoadedTick((t) => t + 1);
     })();
     return () => {
       cancelled = true;
@@ -394,7 +400,7 @@ export default function FontsScreen() {
           renderItem={renderFontRow}
           ItemSeparatorComponent={() => <View style={styles.divider} />}
           contentContainerStyle={{ paddingBottom: listBottomPad }}
-          extraData={`${prefs.fontFamily}-${loadedTick}-${search}-${previewFont?.family ?? ""}`}
+          extraData={`${prefs.fontFamily}-${loadedTick}-${previewFont?.family ?? ""}`}
           keyboardShouldPersistTaps="handled"
           ListFooterComponent={
             displayedFonts.locked.length > 0 && ent.tier !== "carpet" ? (

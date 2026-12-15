@@ -10,7 +10,9 @@
 // actual targets resolved from `_rels/document.xml.rels`.
 
 import JSZip from "jszip";
+import { File, Paths } from "expo-file-system";
 import * as FileSystem from "expo-file-system/legacy";
+import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
 import { Platform } from "react-native";
 
 // ---------- Public API ----------
@@ -46,11 +48,18 @@ async function loadZip(uri: string): Promise<JSZip> {
     const buf = await res.arrayBuffer();
     return JSZip.loadAsync(buf);
   }
-  // Native: read as base64 then let jszip decode.
-  const base64 = await FileSystem.readAsStringAsync(uri, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
-  return JSZip.loadAsync(base64, { base64: true });
+  // Native: read the raw bytes natively. This used to read the file as
+  // one giant base64 string and make jszip decode it in JavaScript,
+  // which was the bulk of the 30-second wait on larger .docx files.
+  try {
+    const bytes = await new File(uri).bytes();
+    return JSZip.loadAsync(bytes);
+  } catch {
+    const base64 = await FileSystem.readAsStringAsync(uri, {
+      encoding: FileSystem.EncodingType.Base64,
+    });
+    return JSZip.loadAsync(base64, { base64: true });
+  }
 }
 
 // Ordered numbering format supported by the parser. Anything we don't
@@ -108,6 +117,11 @@ async function parseZip(zip: JSZip): Promise<DocxParseResult> {
   }
 
   // ---- Media → data URIs ----
+  // All images are converted in parallel, natively where possible
+  // (see imageToDataUri). Phone photos inside Word files are often
+  // 3–5 MB each; shrinking them keeps the document light enough to
+  // open, save and sync quickly.
+  const mediaJobs: Promise<void>[] = [];
   for (const [rId, target] of imageRels) {
     // Target is usually "media/image1.png"; resolve relative to word/.
     const path = target.startsWith("/")
@@ -115,10 +129,13 @@ async function parseZip(zip: JSZip): Promise<DocxParseResult> {
       : `word/${target.replace(/^\.\//, "")}`;
     const file = zip.file(path);
     if (!file) continue;
-    const b64 = await file.async("base64");
-    const mime = mimeFromExt(path);
-    ctx.media.set(rId, `data:${mime};base64,${b64}`);
+    mediaJobs.push(
+      imageToDataUri(file, path).then((uri) => {
+        if (uri) ctx.media.set(rId, uri);
+      }),
+    );
   }
+  await Promise.all(mediaJobs);
 
   // ---- Numbering ----
   const numFile = zip.file("word/numbering.xml");
@@ -202,6 +219,77 @@ function mimeFromExt(path: string): string {
   }
 }
 
+// Longest edge we keep for embedded photos: sharp on A4/Letter print.
+const MAX_IMAGE_EDGE = 1600;
+// Images smaller than this are embedded as-is (no re-encode needed).
+const SMALL_IMAGE_BYTES = 250 * 1024;
+const RESIZABLE = new Set(["png", "jpg", "jpeg", "webp", "heic", "heif"]);
+
+let tmpCounter = 0;
+
+async function imageToDataUri(
+  file: JSZip.JSZipObject,
+  path: string,
+): Promise<string | null> {
+  const ext = path.toLowerCase().split(".").pop() ?? "";
+  const mime = mimeFromExt(path);
+  if (Platform.OS === "web") {
+    const b64 = await file.async("base64");
+    return `data:${mime};base64,${b64}`;
+  }
+  let tmp: File | null = null;
+  try {
+    const bytes = await file.async("uint8array");
+    tmp = new File(
+      Paths.cache,
+      `docx-img-${Date.now()}-${tmpCounter++}.${ext || "bin"}`,
+    );
+    await tmp.write(bytes);
+    if (RESIZABLE.has(ext) && bytes.length > SMALL_IMAGE_BYTES) {
+      const probe = await manipulateAsync(tmp.uri, []);
+      const longest = Math.max(probe.width, probe.height);
+      const actions =
+        longest > MAX_IMAGE_EDGE
+          ? [
+              {
+                resize:
+                  probe.width >= probe.height
+                    ? { width: MAX_IMAGE_EDGE }
+                    : { height: MAX_IMAGE_EDGE },
+              },
+            ]
+          : [];
+      // PNGs may be transparent (logos, signatures), so keep them PNG;
+      // photos become JPEG, which is a fraction of the size.
+      const keepPng = ext === "png";
+      const out = await manipulateAsync(tmp.uri, actions, {
+        compress: 0.78,
+        format: keepPng ? SaveFormat.PNG : SaveFormat.JPEG,
+        base64: true,
+      });
+      if (out.base64) {
+        return `data:${keepPng ? "image/png" : "image/jpeg"};base64,${out.base64}`;
+      }
+    }
+    // Native base64 encode is far quicker than jszip's JS encoder.
+    const b64 = await tmp.base64();
+    return `data:${mime};base64,${b64}`;
+  } catch {
+    try {
+      const b64 = await file.async("base64");
+      return `data:${mime};base64,${b64}`;
+    } catch {
+      return null;
+    }
+  } finally {
+    try {
+      tmp?.delete();
+    } catch {
+      /* temp file already gone */
+    }
+  }
+}
+
 // ---------- XML → HTML ----------
 
 // Decode XML entities used inside w:t nodes.
@@ -238,7 +326,10 @@ function innerOfFirst(xml: string, tagLocal: string): string {
 // tables (inside a cell) are handled by recursion in the caller.
 function splitTopLevelBlocks(xml: string): { kind: "p" | "tbl"; raw: string }[] {
   const out: { kind: "p" | "tbl"; raw: string }[] = [];
-  const re = /<w:(p|tbl)(?:\s[^>]*)?>([\s\S]*?)<\/w:\1>/g;
+  // Empty paragraphs are often self-closing (<w:p w:rsidR="…"/>). The
+  // old pattern treated them as an opening tag and swallowed the next
+  // paragraph into them, so text could vanish from imports.
+  const re = /<w:(p|tbl)(?:\s[^>]*?)?(?:\/>|>([\s\S]*?)<\/w:\1>)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(xml)) !== null) {
     out.push({ kind: m[1] as "p" | "tbl", raw: m[0] });

@@ -73,6 +73,34 @@ export function setBearerToken(token: string | null) {
   bearerToken = token;
 }
 
+// Cloudflare answers 52x when the tunnel in front of the backend is
+// down or stale (530 = tunnel gone). Writers saw a bare "Request
+// failed: 530", which told them nothing. Turn those into a sentence
+// that says what broke and what to do.
+const TUNNEL_STATUSES = new Set([502, 503, 504, 520, 521, 522, 523, 524, 530]);
+
+export class ServerUnreachableError extends Error {
+  status?: number;
+  constructor(status?: number) {
+    super(
+      status
+        ? `Can't reach the MEE server right now (error ${status}). The connection tunnel is probably down: restart it, update EXPO_PUBLIC_BACKEND_URL, then try again.`
+        : "Can't reach the MEE server right now. Check your internet connection (or restart the tunnel) and try again.",
+    );
+    this.name = "ServerUnreachableError";
+    this.status = status;
+  }
+}
+
+export function isServerUnreachable(e: unknown): e is ServerUnreachableError {
+  return e instanceof ServerUnreachableError;
+}
+
+// Reads are small and should come back fast; writes can carry whole
+// documents with photos, so they get longer before we give up.
+const READ_TIMEOUT_MS = 20_000;
+const WRITE_TIMEOUT_MS = 60_000;
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -80,8 +108,30 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   };
   if (bearerToken) headers["Authorization"] = `Bearer ${bearerToken}`;
 
-  const res = await fetch(`${BASE}/api${path}`, { ...init, headers });
+  const method = (init?.method ?? "GET").toUpperCase();
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(),
+    method === "GET" ? READ_TIMEOUT_MS : WRITE_TIMEOUT_MS,
+  );
+
+  let res: Response;
+  try {
+    res = await fetch(`${BASE}/api${path}`, {
+      ...init,
+      headers,
+      signal: init?.signal ?? controller.signal,
+    });
+  } catch {
+    // Network failure or timeout: the server never answered.
+    throw new ServerUnreachableError();
+  } finally {
+    clearTimeout(timer);
+  }
   if (!res.ok) {
+    if (TUNNEL_STATUSES.has(res.status)) {
+      throw new ServerUnreachableError(res.status);
+    }
     let msg = `Request failed: ${res.status}`;
     try {
       const body = await res.json();

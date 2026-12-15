@@ -21,6 +21,7 @@ import { Paywall } from "@/src/components/paywall";
 import { RenameDocumentSheet } from "@/src/components/rename-document-sheet";
 import { api, DocumentListItem } from "@/src/lib/api";
 import { useBackground } from "@/src/lib/background";
+import { useRestorePortraitOnFocus } from "@/src/lib/orientation";
 import { tierRank, useEntitlements } from "@/src/lib/entitlements";
 import { TIER_INFO, type Tier } from "@/src/lib/iap";
 import { usesNativeTabs } from "@/src/navigation";
@@ -60,6 +61,8 @@ function formatDate(iso: string): string {
 
 export default function DocumentsScreen() {
   const styles = useStyles();
+  // Back from a landscape planner? Put the phone back in portrait.
+  useRestorePortraitOnFocus();
   const { colors } = useTheme();
   const router = useRouter();
   const qc = useQueryClient();

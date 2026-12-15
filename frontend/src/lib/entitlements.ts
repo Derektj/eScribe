@@ -178,9 +178,16 @@ export function useEntitlements() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const paid = await iap.getPaidTier();
+      // Local reads first and painted straight away, so a fresh purchase
+      // or version switch repaints the app instantly. The trial lookup
+      // can touch the network, so it lands a moment later.
+      const [paid, override] = await Promise.all([
+        iap.getPaidTier(),
+        iap.getActiveTierOverride(),
+      ]);
+      setTier(paid);
+      setActiveOverride(override);
       const trial = await iap.getActiveTrial();
-      const override = await iap.getActiveTierOverride();
       // Reset preview slot when paid tier upgrades (so the newly-paid
       // tier's templates aren't gated by the old preview slot and the
       // slot is refreshed for future trial-tier previews).

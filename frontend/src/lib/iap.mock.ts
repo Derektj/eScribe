@@ -91,6 +91,51 @@ async function setStoredActiveTier(t: Tier | null): Promise<void> {
   }
 }
 
+// Shared trial lookup state (see getActiveTrial).
+const TRIAL_CACHE_MS = 60_000;
+const TRIAL_REMOTE_TIMEOUT_MS = 4_000;
+let trialCache: { at: number; value: { tier: Tier; endsAt: number } | null } | null = null;
+let trialInFlight: Promise<{ tier: Tier; endsAt: number } | null> | null = null;
+
+function invalidateTrialCache() {
+  trialCache = null;
+}
+
+async function readLocalTrial(): Promise<{ tier: Tier; endsAt: number } | null> {
+  const tier = (await storage.getItem<string>(TRIAL_TIER_KEY, "")) as Tier | null;
+  const started = await storage.getItem<number>(TRIAL_STARTED_KEY, 0);
+  if (!tier || !started) return null;
+  const endsAt = started + TRIAL_MS;
+  if (Date.now() > endsAt) return null;
+  return { tier, endsAt };
+}
+
+async function resolveActiveTrial(): Promise<{ tier: Tier; endsAt: number } | null> {
+  // Prefer server truth so trials survive reinstall. Fall back to local
+  // (in case the network is down, slow, or the endpoint isn't reachable).
+  try {
+    const deviceId = await getOrCreateDeviceId();
+    const remote = await Promise.race([
+      api.getMyTrial(deviceId),
+      new Promise<"timeout">((resolve) =>
+        setTimeout(() => resolve("timeout"), TRIAL_REMOTE_TIMEOUT_MS),
+      ),
+    ]);
+    if (remote && remote !== "timeout") {
+      const started = new Date(remote.started_at).getTime();
+      const ends = started + TRIAL_MS;
+      // Cache locally too.
+      await storage.setItem(TRIAL_TIER_KEY, remote.tier);
+      await storage.setItem(TRIAL_STARTED_KEY, started);
+      if (Date.now() > ends) return null;
+      return { tier: remote.tier as Tier, endsAt: ends };
+    }
+  } catch {
+    // fall through to local cache
+  }
+  return readLocalTrial();
+}
+
 // ---------- Public API ----------
 
 export const iap = {
@@ -110,29 +155,26 @@ export const iap = {
   },
 
   async getActiveTrial(): Promise<{ tier: Tier; endsAt: number } | null> {
-    // Prefer server truth so trials survive reinstall. Fall back to local
-    // (in case the network is down or the endpoint isn't reachable).
-    try {
-      const deviceId = await getOrCreateDeviceId();
-      const remote = await api.getMyTrial(deviceId);
-      if (remote) {
-        const started = new Date(remote.started_at).getTime();
-        const ends = started + TRIAL_MS;
-        // Cache locally too.
-        await storage.setItem(TRIAL_TIER_KEY, remote.tier);
-        await storage.setItem(TRIAL_STARTED_KEY, started);
-        if (Date.now() > ends) return null;
-        return { tier: remote.tier as Tier, endsAt: ends };
-      }
-    } catch {
-      // fall through to local cache
+    // Every themed component runs useEntitlements, and every one of
+    // them refreshes on each IAP change. Without sharing, picking a
+    // plan fired dozens of identical /trials/mine calls through the
+    // tunnel, and the Drive list waited on all of them. Now: one
+    // request in flight at a time, a short-lived cache, and a hard
+    // timeout that falls back to the local mirror.
+    if (trialCache && Date.now() - trialCache.at < TRIAL_CACHE_MS) {
+      return trialCache.value;
     }
-    const tier = (await storage.getItem<string>(TRIAL_TIER_KEY, "")) as Tier | null;
-    const started = await storage.getItem<number>(TRIAL_STARTED_KEY, 0);
-    if (!tier || !started) return null;
-    const endsAt = started + TRIAL_MS;
-    if (Date.now() > endsAt) return null;
-    return { tier, endsAt };
+    if (!trialInFlight) {
+      trialInFlight = resolveActiveTrial()
+        .then((value) => {
+          trialCache = { at: Date.now(), value };
+          return value;
+        })
+        .finally(() => {
+          trialInFlight = null;
+        });
+    }
+    return trialInFlight;
   },
 
   // Kick off the 10-day trial of a specific tier. Only allowed once per
@@ -145,6 +187,7 @@ export const iap = {
       const started = new Date(resp.started_at).getTime();
       await storage.setItem(TRIAL_TIER_KEY, resp.tier);
       await storage.setItem(TRIAL_STARTED_KEY, started);
+      invalidateTrialCache();
       emit();
       if (resp.already_used && resp.tier !== tier) {
         return { ok: false, reason: "already_used" };
@@ -157,6 +200,7 @@ export const iap = {
       const now = Date.now();
       await storage.setItem(TRIAL_TIER_KEY, tier);
       await storage.setItem(TRIAL_STARTED_KEY, now);
+      invalidateTrialCache();
       emit();
       return { ok: true, endsAt: now + TRIAL_MS };
     }
@@ -216,6 +260,7 @@ export const iap = {
     await storage.removeItem(PAID_TIER_KEY);
     await storage.removeItem(TRIAL_TIER_KEY);
     await storage.removeItem(TRIAL_STARTED_KEY);
+    invalidateTrialCache();
     await storage.removeItem(ACTIVE_TIER_KEY);
     emit();
   },

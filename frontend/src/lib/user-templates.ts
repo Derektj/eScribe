@@ -135,6 +135,10 @@ export type PickedDocument = {
 
 export async function pickAndParseImportableFile(options?: {
   allowDocx?: boolean;
+  /** Fires the moment the writer has chosen a file, before parsing
+   *  starts, so the caller can show a "Reading your file…" state
+   *  instead of a frozen screen. */
+  onPicked?: (fileName: string) => void;
 }): Promise<{ ok: true } & PickedDocument | { ok: false; reason: string }> {
   const allowDocx = options?.allowDocx ?? false;
   const types = allowDocx
@@ -163,6 +167,9 @@ export async function pickAndParseImportableFile(options?: {
   if (!asset?.uri) return { ok: false, reason: "no-file" };
 
   const originalName = asset.name ?? "Imported file";
+  options?.onPicked?.(originalName);
+  // Let React paint the loading state before the CPU-heavy parse.
+  await new Promise((r) => setTimeout(r, 16));
   const lower = originalName.toLowerCase();
   const isDocx =
     lower.endsWith(".docx") ||

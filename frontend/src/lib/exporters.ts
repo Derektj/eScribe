@@ -291,17 +291,61 @@ export async function exportDocument(params: {
     }
   }
 
-  // Sharing is a native-only courtesy; the Blob download above
-  // already satisfies the "writer sees the file" contract on web.
+  // After the file is written, go straight to the app picker (Mail,
+  // WhatsApp, Files, AirDrop, …). On iOS the format menu is a Modal
+  // that is still sliding away at this point, and UIKit silently
+  // refuses to present the share sheet over a dismissing view. That
+  // is why picking a format used to do nothing visible. Wait for the
+  // menu to finish closing, and retry once if iOS still says no.
   if (Platform.OS !== "web") {
+    await openShareSheet(uri, mime, title);
+  }
+  return uri;
+}
+
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+async function openShareSheet(uri: string, mime: string, title: string) {
+  let canShare = false;
+  try {
+    canShare = await Sharing.isAvailableAsync();
+  } catch {
+    canShare = false;
+  }
+  if (!canShare) return;
+  const opts = {
+    mimeType: mime,
+    dialogTitle: `Send ${title} to…`,
+    UTI: utiFor(mime),
+  };
+  // Let the format picker's close animation finish (~300ms on iOS).
+  if (Platform.OS === "ios") await wait(450);
+  try {
+    await Sharing.shareAsync(uri, opts);
+  } catch {
     try {
-      const canShare = await Sharing.isAvailableAsync();
-      if (canShare) {
-        await Sharing.shareAsync(uri, { mimeType: mime, dialogTitle: `Export ${title}` });
-      }
+      await wait(600);
+      await Sharing.shareAsync(uri, opts);
     } catch {
       // best-effort — the file is already written.
     }
   }
-  return uri;
+}
+
+// iOS picks share targets by UTI; without it some apps don't offer
+// themselves for .rtf / .txt files.
+function utiFor(mime: string): string | undefined {
+  switch (mime) {
+    case "application/pdf":
+      return "com.adobe.pdf";
+    case "text/html":
+      return "public.html";
+    case "text/plain":
+      return "public.plain-text";
+    case "application/rtf":
+    case "text/rtf":
+      return "public.rtf";
+    default:
+      return undefined;
+  }
 }
