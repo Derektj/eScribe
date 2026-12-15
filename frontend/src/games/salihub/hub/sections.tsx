@@ -19,6 +19,7 @@ import { useT } from "@/src/i18n";
 import GameIcon from "./game-icon";
 import { ArtStage } from "../art";
 import { withFeel } from "../feel";
+import { useReduceMotion } from "../heroes/motion";
 import HubSheet from "./sheet";
 import { bestLabel, type GameStat } from "./stats";
 import { PickTile } from "./touch";
@@ -165,6 +166,88 @@ export function HeaderIconButton({
     >
       {children}
       {badge ? <PulseDot style={styles.headerBadge} /> : null}
+    </Pressable>
+  );
+}
+
+/**
+ * The info button, slowly taking on the colour of the reader's plan.
+ * Over the first seven seconds on the page the white face warms into
+ * the plan's soft tint, the glyph shifts into the plan colour and a
+ * faint halo of the same colour gathers behind it. One slow ease, no
+ * loop, so it reads as the page settling rather than a notification.
+ */
+export function PlanGlowInfoButton({
+  onPress,
+  label,
+  testID,
+  tint,
+  glyph,
+}: {
+  onPress: () => void;
+  label: string;
+  testID?: string;
+  /** Soft plan tint for the face. */
+  tint: string;
+  /** Plan colour for the glyph and halo. */
+  glyph: string;
+}) {
+  const reduce = useReduceMotion();
+  const [v] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (reduce) {
+      v.setValue(1);
+      return;
+    }
+    v.setValue(0);
+    const run = Animated.timing(v, {
+      toValue: 1,
+      duration: 7000,
+      delay: 400,
+      easing: Easing.bezier(0.6, 0, 0.3, 1),
+      useNativeDriver: true,
+    });
+    run.start();
+    return () => run.stop();
+  }, [v, reduce, tint, glyph]);
+
+  const halo = v.interpolate({
+    inputRange: [0, 0.4, 1],
+    outputRange: [0, 0.1, 0.38],
+  });
+  return (
+    <Pressable
+      onPress={withFeel(onPress, "tap")}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      hitSlop={6}
+      testID={testID}
+      style={({ pressed }) => [styles.glowWrap, pressed && styles.pressed]}
+    >
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.glowHalo,
+          {
+            backgroundColor: glyph,
+            boxShadow: `0px 0px 12px 2px ${glyph}`,
+            opacity: halo,
+          },
+        ]}
+      />
+      <View style={styles.headerBtn}>
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.glowFace, { backgroundColor: tint, opacity: v }]}
+        />
+        <InfoIcon />
+        <Animated.View
+          pointerEvents="none"
+          style={[styles.glowGlyph, { opacity: v }]}
+        >
+          <InfoIcon color={glyph} />
+        </Animated.View>
+      </View>
     </Pressable>
   );
 }
@@ -976,6 +1059,35 @@ const styles = StyleSheet.create({
     ...softShadow,
   },
   headerBadge: { position: "absolute", top: 4, right: 4 },
+  glowWrap: {
+    width: 40,
+    height: 40,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  glowHalo: {
+    position: "absolute",
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+  },
+  glowFace: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 20,
+  },
+  glowGlyph: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   dotWrap: {
     width: 10,
     height: 10,

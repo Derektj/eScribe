@@ -52,7 +52,7 @@ import {
   EliteRow,
   GameSheet,
   HeaderIconButton,
-  InfoIcon,
+  PlanGlowInfoButton,
   InfoSheet,
   PicksBlock,
   RibbonIcon,
@@ -87,6 +87,7 @@ import { useEntitlements } from "@/src/lib/entitlements";
 import { useGlobalForgiveness } from "@/src/lib/forgiveness";
 import { useSalihubPicks } from "@/src/lib/salihub-picks";
 import { TIER_ORDER, type Tier } from "@/src/lib/tier";
+import { TIER_PALETTES } from "@/src/theme";
 import { markEnteringGame, warmIntros } from "@/src/games/salihub/intro";
 
 const ALL_SLUGS: readonly string[] = SALIHUB_GAMES.map((g) => g.slug);
@@ -482,16 +483,16 @@ export default function SalihubScreen() {
             <RibbonIcon color={hub.brand} />
           </HeaderIconButton>
         ) : null}
-        <HeaderIconButton
+        <PlanGlowInfoButton
           onPress={() => setInfoOpen(true)}
           label={t("salihub.hub.a11yInfo")}
           testID="salihub-info-open"
-        >
-          <InfoIcon />
-        </HeaderIconButton>
+          tint={TIER_PALETTES[effTier].brandTertiary}
+          glyph={TIER_PALETTES[effTier].brand}
+        />
       </View>
     ),
-    [compact, unusedEluCount, t],
+    [compact, unusedEluCount, t, effTier],
   );
 
   const screenOptions = {
