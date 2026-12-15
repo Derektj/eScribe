@@ -40,6 +40,12 @@ import {
   type ReadingTheme,
 } from "@/src/components/editor/editor-constants";
 import { useEditorStyles } from "@/src/components/editor/editor-styles";
+import {
+  SURFACE_SCRIPT,
+  surfaceVarsScript,
+  WRITING_SURFACE_CSS,
+} from "@/src/components/editor/writing-surface";
+import type { TableOp } from "@/src/components/editor/toolbars/editor-format-dock";
 import { FontPickerModal } from "@/src/components/editor/font-picker-modal";
 import { NumberingMenu, RotationMenu } from "@/src/components/editor/command-menus";
 import { HandwritingModal } from "@/src/components/editor/handwriting-modal";
@@ -169,6 +175,9 @@ const HEIGHT_WATCH_SCRIPT = `(() => {
 // rendering as raw run-together text.
 const LEGEND_CSS = `.mee-doc-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:4px 10px 14px;padding:6px 10px;border-radius:12px;background:rgba(185,175,151,0.12);color:#7A6E55;font-family:-apple-system,system-ui,sans-serif;font-size:10px;letter-spacing:1px;font-weight:700;text-transform:uppercase;user-select:none;-webkit-user-select:none;pointer-events:none;line-height:1.5}.mee-doc-legend .mee-legend-label{color:#9B8E7A}.mee-doc-legend .mee-legend-pill{display:inline-block;padding:2px 8px;margin-right:6px;background:rgba(255,255,255,0.7);border-radius:999px;color:#5B4F38}@media print{.mee-doc-legend{display:none!important}}`;
 
+// Companion colour for table headers and code tints inside the page.
+const SURFACE_SECOND = "#1F5E5B";
+
 // Darken / lighten a #RRGGBB colour by `amt` (-1..1) for the desk
 // behind the paper, so every reading theme gets a matching backdrop.
 function shade(hex: string, amt: number): string {
@@ -203,16 +212,37 @@ export default function EditorScreen() {
 
   // ----- Keyboard + scroll plumbing for the redesigned editor -----
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const keyboardVisibleRef = useRef(false);
   useEffect(() => {
     const showEvt = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hideEvt = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
-    const a = Keyboard.addListener(showEvt, () => setKeyboardVisible(true));
-    const b = Keyboard.addListener(hideEvt, () => setKeyboardVisible(false));
+    const a = Keyboard.addListener(showEvt, () => {
+      keyboardVisibleRef.current = true;
+      setKeyboardVisible(true);
+      // Once the keyboard has finished rising (and the page has
+      // shrunk), ask the page where the caret is so we can lift it
+      // clear of the keyboard.
+      setTimeout(() => {
+        try {
+          editorRef.current?.injectJavascript?.("window.__meeCaretNudge && window.__meeCaretNudge(); true;");
+        } catch {}
+        keepCaretVisibleRef.current?.(true);
+      }, Platform.OS === "ios" ? 380 : 220);
+    });
+    const b = Keyboard.addListener(hideEvt, () => {
+      keyboardVisibleRef.current = false;
+      setKeyboardVisible(false);
+    });
     return () => {
       a.remove();
       b.remove();
     };
   }, []);
+  // Latest caret position inside the page (WebView px) and whether it
+  // sits in a table, as reported by SURFACE_SCRIPT.
+  const caretRef = useRef<{ top: number; bottom: number } | null>(null);
+  const [caretInTable, setCaretInTable] = useState(false);
+  const keepCaretVisibleRef = useRef<((force?: boolean) => void) | null>(null);
   // The editor is a WebView: RN's Keyboard.dismiss() alone does not
   // blur it, so we blur the contenteditable too.
   const dismissKeyboard = useCallback(() => {
@@ -239,6 +269,7 @@ export default function EditorScreen() {
     scrollY.value = e.contentOffset.y;
   });
   const [viewportH, setViewportH] = useState(0);
+  const viewportHRef = useRef(0);
   const [contentH, setContentH] = useState(0);
   const paperYRef = useRef(0);
   const [railHeadings, setRailHeadings] = useState<RailHeading[]>([]);
@@ -1229,11 +1260,24 @@ export default function EditorScreen() {
             } catch (e) { console.log(e); }
           })();`,
         );
+        editorRef.current?.injectJavascript?.(
+          surfaceVarsScript({
+            ink: t.text,
+            muted: t.muted,
+            paper: t.bg,
+            desk: shade(t.bg, theme === "dark" ? -0.35 : -0.045),
+            accent: colors.brandPrimary,
+            second: SURFACE_SECOND,
+            fontSizePx: scaledSize,
+            lineHeight: prefs.lineSpacing,
+            dark: theme === "dark",
+          }),
+        );
       } catch {
         // WebView unavailable (web preview) — non-fatal.
       }
     },
-    [fontSize, prefs.lineSpacing],
+    [fontSize, prefs.lineSpacing, colors.brandPrimary],
   );
 
   const onPickReadingTheme = async (theme: ReadingTheme) => {
@@ -1457,6 +1501,14 @@ export default function EditorScreen() {
   const onEditorMessage = useCallback(
     (msg: { type?: string; data?: any }) => {
       if (!msg?.type) return;
+      if (msg.type === "MEE_CARET") {
+        const top = Number(msg.data?.top ?? -1);
+        const bottom = Number(msg.data?.bottom ?? -1);
+        caretRef.current = top >= 0 ? { top, bottom } : null;
+        setCaretInTable(!!msg.data?.inTable);
+        keepCaretVisibleRef.current?.();
+        return;
+      }
       if (msg.type === "MEE_SCROLL_TO") {
         const y = Number(msg.data?.y ?? 0);
         const target = Math.max(0, paperYRef.current + y * pageScaleRef.current - 90);
@@ -1472,6 +1524,49 @@ export default function EditorScreen() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  // Keep the line being typed comfortably above the keyboard (and
+  // below the top bar). The page is a WebView that can't scroll itself,
+  // so the outer ScrollView follows the caret: when it drifts into the
+  // bottom quarter of what's visible, glide it back up to about 60%.
+  const keepCaretVisible = useCallback(
+    (force?: boolean) => {
+      const caret = caretRef.current;
+      const vh = viewportHRef.current;
+      if (!caret || !vh || isWeb) return;
+      if (!keyboardVisibleRef.current && !force) return;
+      // 14 = the paper card's top padding above the WebView.
+      const base = paperYRef.current + 14;
+      const s = pageScaleRef.current;
+      const top = base + caret.top * s;
+      const bottom = base + caret.bottom * s;
+      const viewTop = scrollY.value;
+      const viewBottom = viewTop + vh;
+      let target: number | null = null;
+      if (bottom > viewBottom - Math.max(56, vh * 0.22)) {
+        target = bottom - vh * 0.6;
+      } else if (top < viewTop + 24) {
+        target = top - Math.min(140, vh * 0.25);
+      }
+      if (target === null) return;
+      (scrollRef.current as any)?.scrollTo?.({ y: Math.max(0, target), animated: true });
+    },
+    [isWeb, scrollRef, scrollY],
+  );
+  useEffect(() => {
+    keepCaretVisibleRef.current = keepCaretVisible;
+  }, [keepCaretVisible]);
+
+  const runTableOp = useCallback(
+    (op: TableOp) => {
+      try {
+        editorRef.current?.injectJavascript?.(
+          `window.__meeTable && window.__meeTable(${JSON.stringify(op)}); true;`,
+        );
+      } catch {}
+    },
     [],
   );
 
@@ -1561,10 +1656,14 @@ export default function EditorScreen() {
     setShowTableModal(false);
     const r = Math.max(1, Math.min(rows, 8));
     const c = Math.max(1, Math.min(cols, 6));
+    // Inline borders/tint stay so exports and prints keep the grid;
+    // the editor's own stylesheet handles fit and spacing on screen.
     const cell = (tag: "th" | "td", content: string) =>
-      `<${tag} style="border:1px solid #C9C7BE;padding:6px 8px;min-width:60px;">${content}</${tag}>`;
-    let html = `<table style="border-collapse:collapse;margin:8px 0;"><thead><tr>`;
-    for (let j = 0; j < c; j++) html += cell("th", `Header ${j + 1}`);
+      tag === "th"
+        ? `<th style="border:1px solid #D6D0C4;padding:6px 8px;background:#F2EEE7;text-align:left;">${content}</th>`
+        : `<td style="border:1px solid #D6D0C4;padding:6px 8px;">${content}</td>`;
+    let html = `<table style="border-collapse:collapse;width:100%;margin:8px 0;"><thead><tr>`;
+    for (let j = 0; j < c; j++) html += cell("th", `Column ${j + 1}`);
     html += `</tr></thead><tbody>`;
     for (let i = 0; i < r - 1; i++) {
       html += "<tr>";
@@ -1590,81 +1689,12 @@ export default function EditorScreen() {
     }, 300);
   };
 
-  // Custom initial CSS for the editor body — paper look with the chosen font.
-  const initialCss = useMemo(
-    () => `
-      @import url("${googleFontCssUrl(fontFamily)}");
-      html, body { background: #FDFCF8; }
-      body {
-        font-family: "${fontFamily}", -apple-system, Georgia, serif;
-        font-size: ${fontSize}px;
-        color: #1C1C1A;
-        line-height: ${prefs.lineSpacing};
-        padding: 12px 4px 60px;
-        /* Scroll-pad: half a viewport of cross-hatched runway below
-           the written content so the keyboard can rise without
-           hiding the last line. The ::after pseudo-element is the
-           visible marker; the real scroll height comes from the
-           padding-bottom reserved on the body. */
-        padding-bottom: 55vh;
-      }
-      body::after {
-        content: "— SCROLL RUNWAY · KEYBOARD ROOM —";
-        display: block;
-        margin: 32px -4px 0;
-        padding: 36px 20px;
-        min-height: 48vh;
-        text-align: center;
-        font-family: -apple-system, system-ui, sans-serif;
-        font-size: 10px;
-        letter-spacing: 2px;
-        font-weight: 800;
-        color: rgba(0,0,0,0.32);
-        background:
-          repeating-linear-gradient(
-            45deg,
-            transparent 0,
-            transparent 12px,
-            rgba(0,0,0,0.045) 12px,
-            rgba(0,0,0,0.045) 13px
-          );
-        border-top: 1px dashed rgba(0,0,0,0.18);
-        pointer-events: none;
-      }
-      h1, h2, h3 { color: #1C1C1A; margin: 0.6em 0 0.3em; }
-      h1 { font-size: 1.9em; }
-      h2 { font-size: 1.5em; }
-      h3 { font-size: 1.2em; }
-      p { margin: 0.4em 0; }
-      blockquote {
-        border-left: 3px solid #C9C7BE;
-        padding-left: 12px;
-        color: #4D4B46;
-        margin: 0.4em 0;
-      }
-      ul, ol { padding-left: 24px; }
-
-      /* Cover sections — DON'T cap them to a full screen; let them
-         shrink to their actual content height so the body doesn't
-         get pushed into dead space. The old 100vh (full viewport) is
-         neutralised; the natural padding + content height is what you
-         see in the editor. Print/export still honour page-break-after
-         for a real page break. */
-      section.mee-cover,
-      section.mee-cover-frame,
-      section.mee-cover-option {
-        min-height: 0 !important;
-      }
-
-      /* Pagination visuals (page break dividers, width lock, running
-         header, per-page footnote blocks, density scopes, legend chip)
-         live in the editor-paginator module so they can evolve
-         without touching this file. */
-      ${PAGINATOR_CSS}
-    `,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [], // Only apply once at mount; live changes go via injectJavascript above.
-  );
+  // The page's stylesheet. It goes to pell as `cssText` (a real
+  // top-level <style>): `contentCSSText` is pasted inside a
+  // `.pell-content { }` block, where body/@import rules never applied.
+  // Theme colours and sizes arrive later as CSS variables
+  // (applyReadingTheme); the font via applyFontToSurface.
+  const surfaceCss = WRITING_SURFACE_CSS + PAGINATOR_CSS;
 
   // Memoised toggle list for the More menu (VIEW section). Declared BEFORE
   // the early-return below so React's hook-order stays stable between the
@@ -1675,16 +1705,8 @@ export default function EditorScreen() {
       { key: "toolbar", label: t("editor.moreMenu.toolbar"), hint: t("editor.moreMenu.toolbarHint"), value: showToolbar, set: setShowToolbar },
       { key: "font", label: t("editor.moreMenu.fontPill"), hint: t("editor.moreMenu.fontPillHint"), value: showFontSelectorPill, set: setShowFontSelectorPill },
       { key: "guides", label: t("editor.moreMenu.guides"), hint: t("editor.moreMenu.guidesHint"), value: showGuides, set: setShowGuides },
-      {
-        key: "width-lock",
-        label: "Page width lock",
-        hint:
-          "Clamp the editor to the physical page width so lines wrap exactly as they will in print.",
-        value: prefs.pageWidthLock,
-        set: prefs.setPageWidthLock,
-      },
     ],
-    [t, showWordCount, showToolbar, showFontSelectorPill, showGuides, prefs.pageWidthLock, prefs.setPageWidthLock],
+    [t, showWordCount, showToolbar, showFontSelectorPill, showGuides],
   );
 
   // Translated "Saved · Xs ago" label — the hook owns the 5s timer
@@ -1786,13 +1808,24 @@ export default function EditorScreen() {
                       try {
                         editorRef.current?.injectJavascript?.(HEIGHT_WATCH_SCRIPT);
                       } catch {}
+                      try {
+                        editorRef.current?.injectJavascript?.(SURFACE_SCRIPT);
+                      } catch {}
+                      applyReadingTheme(readingTheme);
                     }}
                     editorStyle={{
                       backgroundColor: themeSpec.bg,
                       color: themeSpec.text,
-                      placeholderColor: "#827F76",
-                      contentCSSText: initialCss,
+                      placeholderColor: themeSpec.muted,
+                      caretColor: colors.brandPrimary,
+                      cssText: surfaceCss,
                     }}
+                    // Real paragraphs (not bare <div>s) so spacing,
+                    // export and headings behave; phone-keyboard
+                    // comforts a writing app needs.
+                    defaultParagraphSeparator="p"
+                    autoCapitalize="sentences"
+                    autoCorrect={true}
                     style={styles.richEditor}
                   />
                 )}
@@ -1961,7 +1994,13 @@ export default function EditorScreen() {
         />
         <View
           style={{ flex: 1, position: "relative" }}
-          onLayout={(e) => setViewportH(e.nativeEvent.layout.height)}
+          onLayout={(e) => {
+            viewportHRef.current = e.nativeEvent.layout.height;
+            setViewportH(e.nativeEvent.layout.height);
+            // The page area shrinks when the keyboard or table bar
+            // appears: re-check that the caret is still in view.
+            keepCaretVisibleRef.current?.();
+          }}
         >
           {isWeb ? (
           <ScrollView
@@ -2112,6 +2151,8 @@ export default function EditorScreen() {
             <EditorFormatDock
               editorRef={editorRef}
               keyboardVisible={keyboardVisible}
+              tableActive={caretInTable}
+              onTableAction={runTableOp}
               onHideKeyboard={dismissKeyboard}
               onInsertTable={() => openAfterKeyboard(openTableGuarded)}
               tableLocked={!ent.has("tables")}
