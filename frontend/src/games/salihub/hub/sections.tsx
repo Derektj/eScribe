@@ -183,7 +183,9 @@ export function PlanGlowInfoButton({
   testID,
   tint,
   glyph,
+  buttonRef,
 }: {
+  buttonRef?: React.Ref<React.ComponentRef<typeof View>>;
   onPress: () => void;
   label: string;
   testID?: string;
@@ -222,6 +224,7 @@ export function PlanGlowInfoButton({
       accessibilityLabel={label}
       hitSlop={6}
       testID={testID}
+      ref={buttonRef}
       style={({ pressed }) => [styles.glowWrap, pressed && styles.pressed]}
     >
       <Animated.View

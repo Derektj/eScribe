@@ -63,6 +63,11 @@ import {
   type LadderStep,
 } from "@/src/games/salihub/hub/sections";
 import { font, hub, useHubFonts } from "@/src/games/salihub/hub/theme";
+import HubLoader from "@/src/games/salihub/hub/loader";
+import HubTour, {
+  useTourState,
+  type TourStep,
+} from "@/src/games/salihub/hub/tour";
 import Wheel, { WHEEL_STAND } from "@/src/games/salihub/hub/wheel";
 import SaliWordmark from "@/src/games/salihub/hub/wordmark";
 import { useSalihubSounds } from "@/src/games/salihub/sounds";
@@ -89,6 +94,7 @@ import { useSalihubPicks } from "@/src/lib/salihub-picks";
 import { TIER_ORDER, type Tier } from "@/src/lib/tier";
 import { TIER_PALETTES } from "@/src/theme";
 import { markEnteringGame, warmIntros } from "@/src/games/salihub/intro";
+import { playPickSound, warmPickSounds } from "@/src/games/salihub/pick-sound";
 
 const ALL_SLUGS: readonly string[] = SALIHUB_GAMES.map((g) => g.slug);
 const PER_SLICE = 360 / SALIHUB_GAMES.length;
@@ -105,6 +111,10 @@ const MAX_CONTENT_W = 520;
 // Below this first-screen height the Elite row moves into the header
 // (ribbon icon) so the wheel keeps its size on small phones.
 const COMPACT_BELOW = 640;
+// The loading card stays at least this long the first time the hub
+// opens in an app session, so it reads as a title card, not a flash.
+const LOADER_MIN_MS = 900;
+let loaderSeenThisSession = false;
 const SHORT_BELOW = 560;
 const SHORT_WHEEL = 280;
 
@@ -132,6 +142,7 @@ export default function SalihubScreen() {
   // start page can play its tune instantly and smoothly.
   useEffect(() => {
     warmIntros();
+    warmPickSounds();
   }, []);
 
   const stats = useHubStats();
@@ -213,16 +224,67 @@ export default function SalihubScreen() {
   }
   const wheelSize = wheelLock?.size ?? fitWheel;
   const [reveal] = useState(() => new Animated.Value(0));
+  const [minPassed, setMinPassed] = useState(loaderSeenThisSession);
+  // The minimum is counted from when the card has actually appeared
+  // on screen, not from mount (the first render can take a while).
+  const [loaderShown, setLoaderShown] = useState(false);
+  useEffect(() => {
+    if (minPassed || !loaderShown) return;
+    const id = setTimeout(() => setMinPassed(true), LOADER_MIN_MS);
+    return () => clearTimeout(id);
+  }, [minPassed, loaderShown]);
+  const onLoaderShown = useCallback(() => setLoaderShown(true), []);
+  const [loaderMounted, setLoaderMounted] = useState(!loaderSeenThisSession);
+  const onLoaderGone = useCallback(() => {
+    loaderSeenThisSession = true;
+    setLoaderMounted(false);
+  }, []);
+  // ---- First-time tour ----------------------------------------------------
+  const stageRef = useRef<React.ComponentRef<typeof View>>(null);
+  const picksRef = useRef<React.ComponentRef<typeof View>>(null);
+  const infoRef = useRef<React.ComponentRef<typeof View>>(null);
+  const [tourDue, finishTour] = useTourState();
+  const tourTargets = useMemo(
+    () => ({ wheel: stageRef, picks: picksRef, info: infoRef }),
+    [],
+  );
+  const tourSteps = useMemo<TourStep[]>(
+    () => [
+      {
+        title: t("salihub.hub.tourWheelTitle"),
+        body: t("salihub.hub.tourWheelBody"),
+        target: "wheel",
+        square: true,
+      },
+      {
+        title: t("salihub.hub.tourPicksTitle"),
+        body: t("salihub.hub.tourPicksBody"),
+        target: "picks",
+      },
+      {
+        title: t("salihub.hub.tourInfoTitle"),
+        body: t("salihub.hub.tourInfoBody"),
+        target: "info",
+        round: true,
+      },
+      {
+        title: t("salihub.hub.tourMoreTitle"),
+        body: t("salihub.hub.tourMoreBody"),
+      },
+    ],
+    [t],
+  );
+
   const locked = wheelLock != null;
   useEffect(() => {
-    if (!ready || !locked) return;
+    if (!ready || !locked || !minPassed) return;
     Animated.timing(reveal, {
       toValue: 1,
       duration: 260,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
-  }, [ready, locked, reveal]);
+  }, [ready, locked, minPassed, reveal]);
 
   const picks = picksApi.picks;
   const slotCount = picksApi.slotCount;
@@ -373,6 +435,7 @@ export default function SalihubScreen() {
   const celebrate = useCallback(
     (g: SaliGame) => {
       setConfettiAccent(g.accent);
+      playPickSound(g.slug);
       setFlashSlug(g.slug);
       later(() => setFlashSlug(null), 2200);
     },
@@ -522,6 +585,7 @@ export default function SalihubScreen() {
           onPress={() => setInfoOpen(true)}
           label={t("salihub.hub.a11yInfo")}
           testID="salihub-info-open"
+          buttonRef={infoRef}
           tint={TIER_PALETTES[effTier].brandTertiary}
           glyph={TIER_PALETTES[effTier].brand}
         />
@@ -590,6 +654,7 @@ export default function SalihubScreen() {
             </View>
 
             <View
+              ref={stageRef}
               style={[styles.stage, short && { flex: 0, height: shortStageH }]}
               onLayout={onStage}
             >
@@ -622,20 +687,22 @@ export default function SalihubScreen() {
               passed={showPassed ? passedGames : []}
             />
 
-            <PicksBlock
-              slotCount={slotCount}
-              picks={picks}
-              games={SALIHUB_GAMES}
-              flashSlug={flashSlug}
-              nextTiers={nextTiers}
-              showTopUp={slotCount < SALIHUB_GAMES.length}
-              showNextRow={!compact}
-              compact={compact}
-              stats={stats.bySlug}
-              showHint={showPeekHint}
-              onOpen={playGame}
-              onHold={openPeek}
-            />
+            <View ref={picksRef} collapsable={false}>
+              <PicksBlock
+                slotCount={slotCount}
+                picks={picks}
+                games={SALIHUB_GAMES}
+                flashSlug={flashSlug}
+                nextTiers={nextTiers}
+                showTopUp={slotCount < SALIHUB_GAMES.length}
+                showNextRow={!compact}
+                compact={compact}
+                stats={stats.bySlug}
+                showHint={showPeekHint}
+                onOpen={playGame}
+                onHold={openPeek}
+              />
+            </View>
 
             {!compact ? (
               <EliteRow
@@ -739,6 +806,22 @@ export default function SalihubScreen() {
         steps={ladder}
         onClose={() => setInfoOpen(false)}
       />
+
+      <HubTour
+        steps={tourSteps}
+        targets={tourTargets}
+        visible={tourDue && !loaderMounted && ready && spinPhase === "idle"}
+        onDone={finishTour}
+      />
+
+      {loaderMounted ? (
+        <HubLoader
+          visible={!(ready && wheelLock != null && minPassed)}
+          fontsReady={fontsReady}
+          onGone={onLoaderGone}
+          onShown={onLoaderShown}
+        />
+      ) : null}
 
       {confettiAccent ? (
         <ConfettiBurst
