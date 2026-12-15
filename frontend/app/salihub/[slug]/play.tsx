@@ -27,7 +27,11 @@ import InnardsGame from "@/src/games/innards/innards";
 import HighSeasGame from "@/src/games/high-seas/high-seas";
 import UnderwaterGame from "@/src/games/underwater/underwater";
 import BonusGame from "@/src/games/bonus/bonus";
-import { PlayEntrance, sceneBase } from "@/src/games/salihub/transition/entrance";
+import {
+  PlayEntrance,
+  PlayExit,
+  sceneBase,
+} from "@/src/games/salihub/transition/entrance";
 import { useEntitlements } from "@/src/lib/entitlements";
 import type { Tier } from "@/src/lib/tier";
 import { tierMeets } from "@/src/lib/tier";
@@ -52,6 +56,7 @@ export default function SaliPlayScreen() {
   const game = gameBySlug(String(slug ?? ""));
 
   const [ctrl, setCtrl] = useState<MGCControlState | null>(null);
+  const [leaving, setLeaving] = useState(false);
   const gameRef = useRef<MGCGameRef>(null);
 
   // Bounce back to start screen only if the writer's tier doesn't
@@ -111,6 +116,7 @@ export default function SaliPlayScreen() {
                       : 9 /* Others cap at 9 */
         }
         onControlChange={setCtrl}
+        onBack={() => setLeaving(true)}
         throttleFloor={
           game.slug === "space" ? spaceThrottleFloor : undefined
         }
@@ -162,6 +168,13 @@ export default function SaliPlayScreen() {
         letter={game.letter}
         title={game.title}
       />
+      {leaving ? (
+        <PlayExit
+          slug={game.slug}
+          accent={game.accent}
+          onDone={() => router.dismissTo("/salihub" as never)}
+        />
+      ) : null}
     </>
   );
 }

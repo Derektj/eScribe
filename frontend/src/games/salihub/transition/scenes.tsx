@@ -15,6 +15,10 @@
 //   underwater  water rises with a soft wave, bubbles and light rays
 //   bonus       bubbles bloom out from the centre
 //
+// At rest (p = 1) every scene is ONE flat colour: decorations fade
+// with `amb`, so the turn to landscape happens over a screen that
+// looks identical either way up.
+//
 // ONE value `p` drives each scene (0 = nothing drawn, 1 = screen
 // fully covered). Only transform and opacity animate, on the native
 // driver. No shadows, no skew, no transform-origin tricks: those are
@@ -52,6 +56,8 @@ export function sceneBase(slug: string, accent: string): string {
       return "#0B0A24";
     case "land":
       return "#1C2620";
+    case "air":
+      return accent;
     default:
       return shade(accent, -0.35);
   }
@@ -74,18 +80,22 @@ function rng(seed: number) {
   };
 }
 
+type Amb = Animated.Value | Animated.AnimatedInterpolation<number>;
+
 type SceneProps = {
   slug: string;
   accent: string;
   p: Animated.Value;
+  /** 0..1 strength of the decorations (0 = flat colour only) */
+  amb: Amb;
   /** ambient motion runs only while the scene is on screen */
   live: boolean;
 };
 
-export function GameScene({ slug, accent, p, live }: SceneProps) {
+export function GameScene({ slug, accent, p, amb, live }: SceneProps) {
   const { width: W, height: H } = useWindowDimensions();
   const M = Math.max(W, H);
-  const props = { W, H, M, p, accent, live };
+  const props = { W, H, M, p, amb, accent, live };
   let body: React.ReactNode;
   switch (slug) {
     case "space":
@@ -124,6 +134,7 @@ type Part = {
   H: number;
   M: number;
   p: Animated.Value;
+  amb: Amb;
   accent: string;
   live: boolean;
 };
@@ -138,12 +149,15 @@ function wavePath(width: number, amp: number, period: number, h: number) {
   return `${d} L${width} ${h} Z`;
 }
 
-function Water({ W, H, M, p, accent, live, kind }: Part & { kind: "sea" | "deep" }) {
+function Water({ W, H, M, p, amb, accent, live, kind }: Part & { kind: "sea" | "deep" }) {
   const sea = kind === "sea";
   const WAVE = sea ? 46 : 34;
   const period = sea ? 220 : 160;
   const stripW = M + period * 2;
   const top = shade(accent, sea ? 0.18 : 0.12);
+  // depth of the coloured band under the wave; below it the water is
+  // the flat base colour, and at rest only that flat part is on screen
+  const BAND = 280;
   const deep = sceneBase(kind === "sea" ? "high-seas" : "underwater", accent);
 
   const roll = useLoop(sea ? 2600 : 3400, live);
@@ -153,7 +167,7 @@ function Water({ W, H, M, p, accent, live, kind }: Part & { kind: "sea" | "deep"
   // Body rises from below the screen to above its top edge.
   const rise = p.interpolate({
     inputRange: [0, 1],
-    outputRange: [H + WAVE + 10, -WAVE - 12],
+    outputRange: [H + WAVE + 10, -WAVE - BAND - 12],
   });
   const shiftA = roll.interpolate({ inputRange: [0, 1], outputRange: [0, -period] });
   const shiftB = roll2.interpolate({ inputRange: [0, 1], outputRange: [-period, 0] });
@@ -180,7 +194,7 @@ function Water({ W, H, M, p, accent, live, kind }: Part & { kind: "sea" | "deep"
           left: -60,
           width: W + 120,
           top: 0,
-          height: M + WAVE * 2 + 120,
+          height: M + WAVE + BAND + 160,
           transform: [{ translateY: rise }, { rotate: sea ? tilt : "0deg" }],
         },
       ]}
@@ -211,32 +225,17 @@ function Water({ W, H, M, p, accent, live, kind }: Part & { kind: "sea" | "deep"
       </Animated.View>
       <LinearGradient
         colors={[top, accent, deep]}
-        locations={[0, 0.35, 1]}
-        style={[styles.abs, { left: 0, right: 0, top: WAVE, bottom: 0 }]}
+        locations={[0, 0.4, 1]}
+        style={[styles.abs, { left: 0, right: 0, top: WAVE, height: BAND }]}
       />
-      {/* light rays (deep water only) */}
-      {!sea
-        ? [0.22, 0.48, 0.74].map((x, i) => (
-            <View
-              key={i}
-              style={[
-                styles.abs,
-                {
-                  left: (W + 120) * x,
-                  top: WAVE,
-                  width: 60 + i * 18,
-                  height: M * 0.9,
-                  opacity: 0.08,
-                  backgroundColor: "#FFFFFF",
-                  transform: [{ rotate: `${12 - i * 6}deg` }],
-                },
-              ]}
-            />
-          ))
-        : null}
-      {bubbles.map((b, i) => (
-        <Bubble key={i} {...b} W={W + 120} H={M} top={WAVE} live={live} />
-      ))}
+      <View
+        style={[styles.abs, { left: 0, right: 0, top: WAVE + BAND - 1, bottom: 0, backgroundColor: deep }]}
+      />
+      <Animated.View style={[StyleSheet.absoluteFill, { opacity: amb }]}>
+        {bubbles.map((b, i) => (
+          <Bubble key={i} {...b} W={W + 120} H={M + BAND} top={WAVE + BAND} live={live} />
+        ))}
+      </Animated.View>
     </Animated.View>
   );
 }
@@ -284,7 +283,7 @@ function Bubble({
 }
 
 // ================================================================ space
-function Space({ W, H, M, p, live }: Part) {
+function Space({ W, H, M, p, amb, live }: Part) {
   const D = Math.hypot(M, M) * 1.15;
   const grow = seg(p, 0, 0.75, 0.02, 1);
   const warp = seg(p, 0, 1, 0.15, 1);
@@ -341,7 +340,7 @@ function Space({ W, H, M, p, live }: Part) {
             height: D * 0.6,
             borderRadius: D * 0.3,
             backgroundColor: "#1E1B4B",
-            opacity: seg(p, 0.4, 1, 0, 0.7),
+            opacity: Animated.multiply(seg(p, 0.4, 1, 0, 0.7), amb),
           },
         ]}
       />
@@ -378,7 +377,7 @@ function Space({ W, H, M, p, live }: Part) {
             top: H / 2,
             width: 0,
             height: 0,
-            opacity: starOp,
+            opacity: Animated.multiply(starOp, amb),
             transform: [{ rotate: spin }],
           },
         ]}
@@ -408,7 +407,7 @@ function Space({ W, H, M, p, live }: Part) {
 }
 
 // ================================================================ air
-function Air({ W, H, M, p, accent, live }: Part) {
+function Air({ W, H, M, p, amb, accent, live }: Part) {
   const skyOp = seg(p, 0.15, 0.7, 0, 1);
   const drift = useLoop(9000, live, { pingpong: true });
   const banks = useMemo(() => {
@@ -427,12 +426,16 @@ function Air({ W, H, M, p, accent, live }: Part) {
   const lines = [0.24, 0.36, 0.58, 0.7, 0.88];
   return (
     <>
-      <Animated.View style={[StyleSheet.absoluteFill, { opacity: skyOp }]}>
+      <Animated.View
+        style={[styles.abs, { left: 0, top: 0, width: M, height: M, backgroundColor: accent, opacity: skyOp }]}
+      />
+      <Animated.View style={[StyleSheet.absoluteFill, { opacity: Animated.multiply(skyOp, amb) }]}>
         <LinearGradient
-          colors={[shade(accent, -0.35), accent, shade(accent, 0.45)]}
-          style={[styles.abs, { left: 0, top: 0, width: M, height: M }]}
+          colors={[shade(accent, -0.3), accent, shade(accent, 0.35)]}
+          style={StyleSheet.absoluteFill}
         />
       </Animated.View>
+      <Animated.View style={[StyleSheet.absoluteFill, { opacity: amb }]}>
       {banks.map((b, bi) => {
         const tx = seg(p, bi * 0.08, 0.7 + bi * 0.08, b.dir * (M + 200), 0);
         const sway = drift.interpolate({
@@ -494,12 +497,13 @@ function Air({ W, H, M, p, accent, live }: Part) {
           ]}
         />
       ))}
+      </Animated.View>
     </>
   );
 }
 
 // ================================================================ land
-function Land({ W, M, p, live }: Part) {
+function Land({ W, M, p, amb, live }: Part) {
   const SQ = 14;
   const cols = Math.ceil((M + 40) / SQ);
   const drop = seg(p, 0, 1, -M - SQ * 2 - 10, 0);
@@ -526,15 +530,12 @@ function Land({ W, M, p, live }: Part) {
         { left: -20, top: 0, width: M + 40, height: M + SQ * 2, transform: [{ translateY: drop }] },
       ]}
     >
-      <LinearGradient
-        colors={["#26332A", "#1C2620"]}
-        style={[styles.abs, { left: 0, right: 0, top: 0, height: M }]}
-      />
+      <View style={[styles.abs, { left: 0, right: 0, top: 0, height: M, backgroundColor: "#1C2620" }]} />
       {/* centre lane dashes, scrolling toward the viewer */}
       <Animated.View
         style={[
           styles.abs,
-          { left: W / 2 + 20 - 3, top: -80, transform: [{ translateY: laneY }] },
+          { left: W / 2 + 20 - 3, top: -80, opacity: amb, transform: [{ translateY: laneY }] },
         ]}
       >
         {Array.from({ length: Math.ceil(M / 80) + 2 }, (_, i) => (
@@ -553,7 +554,7 @@ function Land({ W, M, p, live }: Part) {
 }
 
 // ================================================================ innards
-function Innards({ W, H, M, p, accent, live }: Part) {
+function Innards({ W, H, M, p, amb, accent, live }: Part) {
   const D = Math.hypot(M, M) * 1.1;
   // lub-dub: two swells with a small settle between, then full.
   const beat = p.interpolate({
@@ -615,7 +616,7 @@ function Innards({ W, H, M, p, accent, live }: Part) {
             height: D * 0.56,
             borderRadius: D * 0.28,
             backgroundColor: accent,
-            opacity: Animated.multiply(tint, 0.55),
+            opacity: Animated.multiply(Animated.multiply(tint, 0.55), amb),
             transform: [{ scale: beat }],
           },
         ]}
@@ -626,7 +627,7 @@ function Innards({ W, H, M, p, accent, live }: Part) {
           {
             left: 0,
             top: H / 2 + Math.min(W, H) * 0.24,
-            opacity: seg(p, 0.6, 1, 0, 0.75),
+            opacity: Animated.multiply(seg(p, 0.6, 1, 0, 0.75), amb),
             transform: [{ translateX: scroll }],
           },
         ]}
@@ -646,7 +647,7 @@ function Innards({ W, H, M, p, accent, live }: Part) {
 }
 
 // ================================================================ bonus
-function Bubbles({ W, H, M, p, accent }: Part) {
+function Bubbles({ W, H, M, p, amb, accent }: Part) {
   const cells = useMemo(() => {
     const r = rng(7);
     const step = 96;
@@ -685,6 +686,7 @@ function Bubbles({ W, H, M, p, accent }: Part) {
           },
         ]}
       />
+      <Animated.View style={[StyleSheet.absoluteFill, { opacity: amb }]}>
       {cells.map((c, i) => {
         const s = c.d * 0.45;
         const sc = p.interpolate({
@@ -721,6 +723,7 @@ function Bubbles({ W, H, M, p, accent }: Part) {
           </Animated.View>
         );
       })}
+      </Animated.View>
     </>
   );
 }

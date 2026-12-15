@@ -90,6 +90,8 @@ export type MGCConsoleProps = {
   maxLevel: number;
   /** Starting level (default 1). */
   initialLevel?: number;
+  /** Back to SaliHub. When set, a back button sits beside pause. */
+  onBack?: () => void;
   /** Starting handedness (default "right"). */
   initialHandedness?: Handedness;
   /** Fired every time any control value changes. Debounce / sample
@@ -626,6 +628,7 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
     initialHandedness = "right",
     onControlChange,
     throttleFloor,
+    onBack,
     children,
   },
   ref,
@@ -976,6 +979,19 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
   const [clusterA, clusterB] =
     handedness === "right" ? [leftCluster, rightCluster] : [rightCluster, leftCluster];
 
+  const backBtn = onBack ? (
+    <TouchableOpacity
+      onPress={onBack}
+      style={styles.hudPause}
+      testID="mgc-back"
+      accessibilityRole="button"
+      accessibilityLabel="Back to SaliHub"
+      hitSlop={8}
+    >
+      <Feather name="chevron-left" size={18} color={colors.onSurface} />
+    </TouchableOpacity>
+  ) : null;
+
   return (
     <MGCContext.Provider value={ctxValue}>
       <SafeAreaView
@@ -989,6 +1005,8 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
             swap below. */}
         <View style={styles.hud}>
           {handedness === "right" ? (
+            <View style={styles.hudLeftRow}>
+            {backBtn}
             <TouchableOpacity
               onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -1004,6 +1022,7 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
                 color={colors.onSurface}
               />
             </TouchableOpacity>
+            </View>
           ) : (
             <View style={styles.hudRight}>
               {/* Games push into these via `ref.setHud({...})` */}
@@ -1048,6 +1067,7 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
               </Animated.Text>
             </View>
           ) : (
+            <View style={styles.hudLeftRow}>
             <TouchableOpacity
               onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -1063,6 +1083,8 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
                 color={colors.onSurface}
               />
             </TouchableOpacity>
+            {backBtn}
+            </View>
           )}
         </View>
 
@@ -1129,6 +1151,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
   },
+  hudLeftRow: { flexDirection: "row", gap: 8 },
   hudCenter: {
     flex: 1,
     alignItems: "center",

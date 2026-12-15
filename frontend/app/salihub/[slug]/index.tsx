@@ -413,7 +413,7 @@ export default function SalihubGameScreen() {
 
   // Soft 7-second theme, once per entry from the hub.
   useGameIntro(game?.slug);
-  const doors = usePlayDoors();
+  const doors = usePlayDoors(game?.slug ?? "", game?.accent ?? "#000000");
 
   const [barH, setBarH] = useState(0);
   const onBarLayout = useCallback((e: LayoutChangeEvent) => {
@@ -893,6 +893,7 @@ export default function SalihubGameScreen() {
         slug={game.slug}
         accent={game.accent}
         p={doors.p}
+        amb={doors.amb}
         busy={doors.busy}
       />
     </View>

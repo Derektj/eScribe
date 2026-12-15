@@ -15,6 +15,8 @@
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect } from "expo-router";
+import * as ScreenOrientation from "expo-screen-orientation";
+import * as SystemUI from "expo-system-ui";
 import {
   useCallback,
   useEffect,
@@ -71,9 +73,37 @@ export function useEntranceActive(): boolean {
 /** Same key the throttle brief uses: first visit shows the brief. */
 const BRIEF_KEY = "mee.brief.throttle-floor.v1.";
 
+// ---------------------------------------------------------------- root colour
+// While the phone turns, iOS and Android show the app's ROOT view in
+// the corners (black by default). Paint it the scene's colour for the
+// whole hand-off, and put the old colour back afterwards.
+let savedRoot: string | null | undefined;
+function paintRoot(color: string) {
+  if (savedRoot === undefined) {
+    savedRoot = null;
+    SystemUI.getBackgroundColorAsync()
+      .then((c) => {
+        savedRoot = typeof c === "string" ? c : null;
+      })
+      .catch(() => {});
+  }
+  SystemUI.setBackgroundColorAsync(color).catch(() => {});
+}
+function restoreRoot() {
+  if (savedRoot === undefined) return;
+  const c = savedRoot;
+  savedRoot = undefined;
+  SystemUI.setBackgroundColorAsync(c ?? "#000000").catch(() => {});
+}
+
 // ---------------------------------------------------------------- start page
-export function usePlayDoors() {
+export function usePlayDoors(slug: string, accent: string) {
   const [p] = useState(() => new Animated.Value(0));
+  // decorations fade out over the last fifth, so the screen is one
+  // flat colour by the time the play screen (and the turn) arrives
+  const [amb] = useState(() =>
+    p.interpolate({ inputRange: [0, 0.8, 1], outputRange: [1, 1, 0] }),
+  );
   const [busy, setBusy] = useState(false);
   const closedRef = useRef(false);
   const reduce = useReduceMotion();
@@ -84,6 +114,7 @@ export function usePlayDoors() {
       closedRef.current = true;
       setBusy(true);
       feel("commit");
+      paintRoot(sceneBase(slug, accent));
       Animated.timing(p, {
         toValue: 1,
         duration: reduce ? 250 : IN_MS,
@@ -91,8 +122,11 @@ export function usePlayDoors() {
         useNativeDriver: true,
       }).start(() => go());
     },
-    [p, reduce],
+    [p, reduce, slug, accent],
   );
+
+  // Leaving the start page for good (e.g. back to the hub from a game).
+  useEffect(() => () => restoreRoot(), []);
 
   useFocusEffect(
     useCallback(() => {
@@ -108,36 +142,39 @@ export function usePlayDoors() {
         }).start(() => {
           closedRef.current = false;
           setBusy(false);
+          restoreRoot();
         });
-      }, 380);
+      }, 450);
       return () => clearTimeout(t);
     }, [p, reduce]),
   );
 
-  return { p, close, busy };
+  return { p, amb, close, busy };
 }
 
 export function StartDoors({
   slug,
   accent,
   p,
+  amb,
   busy,
 }: {
   slug: string;
   accent: string;
   p: Animated.Value;
+  amb: Animated.AnimatedInterpolation<number>;
   busy: boolean;
 }) {
   if (!busy) return null;
   return (
     <View pointerEvents="auto" style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
-      <GameScene slug={slug} accent={accent} p={p} live />
+      <GameScene slug={slug} accent={accent} p={p} amb={amb} live />
     </View>
   );
 }
 
 // ---------------------------------------------------------------- play screen
-type Stage = "hold" | "count" | "reveal" | "done";
+type Stage = "hold" | "intro" | "count" | "reveal" | "done";
 
 export function PlayEntrance({
   slug,
@@ -155,6 +192,7 @@ export function PlayEntrance({
   const [p] = useState(() => new Animated.Value(1));
   const [badge] = useState(() => new Animated.Value(0));
   const [beat] = useState(() => new Animated.Value(0));
+  const [amb] = useState(() => new Animated.Value(0));
   const [stage, setStage] = useState<Stage>("hold");
   const [num, setNum] = useState(3);
   const [briefSeen, setBriefSeen] = useState(true);
@@ -162,6 +200,7 @@ export function PlayEntrance({
 
   useEffect(() => {
     setEntering(true);
+    paintRoot(sceneBase(slug, accent));
     let alive = true;
     AsyncStorage.getItem(BRIEF_KEY + slug)
       .then((v) => {
@@ -172,32 +211,43 @@ export function PlayEntrance({
       alive = false;
       setEntering(false);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
 
   useEffect(() => {
     if (stage === "done") setEntering(false);
   }, [stage]);
 
-  // The letter badge settles in while the phone turns.
-  useEffect(() => {
-    Animated.timing(badge, {
-      toValue: 1,
-      duration: 420,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [badge]);
-
-  // Wait for the turn to land (web and tablets may never turn).
+  // Hold on the flat colour until the turn has landed (web and
+  // tablets may never turn). Nothing on screen moves meanwhile, so the
+  // turn itself is invisible.
   useEffect(() => {
     if (stage !== "hold") return;
     const settled = landscape || Platform.OS === "web";
-    const t = setTimeout(
-      () => setStage(briefSeen ? "count" : "reveal"),
-      settled ? 650 : 1500,
-    );
+    const t = setTimeout(() => setStage("intro"), settled ? 380 : 1500);
     return () => clearTimeout(t);
-  }, [stage, landscape, briefSeen]);
+  }, [stage, landscape]);
+
+  // The world comes back in around the game's letter.
+  useEffect(() => {
+    if (stage !== "intro") return;
+    Animated.parallel([
+      Animated.timing(amb, {
+        toValue: 1,
+        duration: 520,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(badge, {
+        toValue: 1,
+        duration: 460,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+    const t = setTimeout(() => setStage(briefSeen ? "count" : "reveal"), 900);
+    return () => clearTimeout(t);
+  }, [stage, amb, badge, briefSeen]);
 
   useEffect(() => {
     if (stage !== "count") return;
@@ -270,7 +320,7 @@ export function PlayEntrance({
           },
         ]}
       />
-      <GameScene slug={slug} accent={accent} p={p} live />
+      <GameScene slug={slug} accent={accent} p={p} amb={amb} live />
 
       <Animated.View
         pointerEvents="none"
@@ -310,6 +360,60 @@ export function PlayEntrance({
           {title.toUpperCase()}
         </Text>
       </Animated.View>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------- exit
+/**
+ * Back to SaliHub from a game: the scene fills in, the phone turns
+ * back to portrait behind the flat colour, then `onDone` navigates.
+ */
+export function PlayExit({
+  slug,
+  accent,
+  onDone,
+}: {
+  slug: string;
+  accent: string;
+  onDone: () => void;
+}) {
+  const reduce = useReduceMotion();
+  const [p] = useState(() => new Animated.Value(0));
+  const [amb] = useState(() =>
+    p.interpolate({ inputRange: [0, 0.8, 1], outputRange: [1, 1, 0] }),
+  );
+  const doneRef = useRef(onDone);
+  useEffect(() => {
+    doneRef.current = onDone;
+  }, [onDone]);
+  useEffect(() => {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    feel("tap");
+    paintRoot(sceneBase(slug, accent));
+    Animated.timing(p, {
+      toValue: 1,
+      duration: reduce ? 250 : 850,
+      easing: SCENE_EASE,
+      useNativeDriver: true,
+    }).start(() => {
+      if (Platform.OS === "web") {
+        doneRef.current();
+        return;
+      }
+      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP)
+        .catch(() => {})
+        .finally(() => {
+          t = setTimeout(() => doneRef.current(), 450);
+        });
+    });
+    return () => {
+      if (t) clearTimeout(t);
+    };
+  }, [p, reduce, slug, accent]);
+  return (
+    <View pointerEvents="auto" style={[StyleSheet.absoluteFill, styles.layer]}>
+      <GameScene slug={slug} accent={accent} p={p} amb={amb} live />
     </View>
   );
 }
