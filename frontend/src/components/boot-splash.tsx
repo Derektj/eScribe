@@ -31,9 +31,9 @@ import { useEntitlements } from "@/src/lib/entitlements";
 import { TIER_INFO } from "@/src/lib/iap";
 import { tierVersion } from "@/src/lib/tier";
 
-const MIN_MS = 1300;
-const MAX_MS = 3200;
-const FADE_MS = 420;
+const MIN_MS = 700;
+const MAX_MS = 2400;
+const FADE_MS = 320;
 // Same staleTime the Drive tab uses for ["templates"].
 const TEMPLATE_STALE_MS = 30 * 60 * 1000;
 
@@ -53,6 +53,29 @@ const STATUS: Record<Phase, string> = {
   ready: "Ready",
   offline: "Starting offline",
 };
+
+// Lets screens under the splash (the Start page's typewriter logo)
+// begin their entrance the moment the splash starts fading, instead of
+// animating unseen beneath it.
+let exited = false;
+const exitListeners = new Set<() => void>();
+function markExited() {
+  if (exited) return;
+  exited = true;
+  exitListeners.forEach((l) => l());
+  exitListeners.clear();
+}
+export function hasBootSplashExited() {
+  return exited;
+}
+export function onBootSplashExit(cb: () => void): () => void {
+  if (exited) {
+    cb();
+    return () => {};
+  }
+  exitListeners.add(cb);
+  return () => exitListeners.delete(cb);
+}
 
 interface Props {
   onDone: () => void;
@@ -175,6 +198,7 @@ export function BootSplash({ onDone }: Props) {
         useNativeDriver: false,
       }).start(() => {
         if (cancelled) return;
+        markExited();
         Animated.parallel([
           Animated.timing(overlay, {
             toValue: 0,
@@ -201,6 +225,7 @@ export function BootSplash({ onDone }: Props) {
 
     return () => {
       cancelled = true;
+      markExited();
       clearTimeout(statusTimer);
       glowLoop.stop();
       nibLoop.stop();

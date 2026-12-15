@@ -53,7 +53,7 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { LogoWithTm } from "@/src/components/logo-with-tm";
+import { TypewriterMark } from "@/src/components/typewriter-mark";
 import { LanguageProfilePicker } from "@/src/components/language-profile-picker";
 import { TIER_INFO } from "@/src/lib/iap";
 import { useLicense } from "@/src/lib/license";
@@ -239,10 +239,7 @@ export default function StartScreen() {
       testID="start-screen"
     >
       <View style={styles.content}>
-        <View style={styles.logoBox}>
-          <LogoWithTm width={240} height={50} scale="md" />
-        </View>
-        <Text style={styles.name}>{t("start.title")}</Text>
+        <TypewriterMark title={t("start.title")} titleStyle={styles.name} />
         <Text style={styles.tagline}>{t("start.tagline")}</Text>
 
         {/* Owned-tier chip — only shown for licensed writers so they
