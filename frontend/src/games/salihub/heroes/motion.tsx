@@ -6,7 +6,12 @@
 // is true and stop when it turns false (the screen lost focus), and
 // nothing moves at all when the phone has Reduce Motion switched on.
 
-import { useEffect, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import {
   AccessibilityInfo,
   Animated,
@@ -16,25 +21,38 @@ import {
   type ViewStyle,
 } from "react-native";
 
+// One shared Reduce Motion subscription for every loop on screen.
+let reduceNow = false;
+let reduceStarted = false;
+const reduceListeners = new Set<() => void>();
+function startReduceWatch() {
+  if (reduceStarted) return;
+  reduceStarted = true;
+  const set = (v: boolean) => {
+    if (v === reduceNow) return;
+    reduceNow = v;
+    reduceListeners.forEach((l) => l());
+  };
+  AccessibilityInfo.isReduceMotionEnabled()
+    .then(set)
+    .catch(() => {});
+  AccessibilityInfo.addEventListener("reduceMotionChanged", set);
+}
+function subscribeReduce(l: () => void) {
+  startReduceWatch();
+  reduceListeners.add(l);
+  return () => {
+    reduceListeners.delete(l);
+  };
+}
+
 /** True when the OS asks for reduced motion. */
 export function useReduceMotion(): boolean {
-  const [reduce, setReduce] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    AccessibilityInfo.isReduceMotionEnabled()
-      .then((v) => {
-        if (alive) setReduce(v);
-      })
-      .catch(() => {});
-    const sub = AccessibilityInfo.addEventListener("reduceMotionChanged", (v) =>
-      setReduce(v),
-    );
-    return () => {
-      alive = false;
-      sub.remove();
-    };
-  }, []);
-  return reduce;
+  return useSyncExternalStore(
+    subscribeReduce,
+    () => reduceNow,
+    () => false,
+  );
 }
 
 /**
@@ -55,8 +73,10 @@ export function useLoop(
 ): Animated.Value {
   const [v] = useState(() => new Animated.Value(0));
   const { pingpong = false, delay = 0, easing } = opts;
+  const reduce = useReduceMotion();
+  const run_ = active && !reduce;
   useEffect(() => {
-    if (!active) {
+    if (!run_) {
       v.stopAnimation();
       return undefined;
     }
@@ -90,7 +110,7 @@ export function useLoop(
       clearTimeout(timer);
       loop.stop();
     };
-  }, [v, duration, active, pingpong, delay, easing]);
+  }, [v, duration, run_, pingpong, delay, easing]);
   return v;
 }
 

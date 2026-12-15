@@ -8,8 +8,8 @@
 // and a small drift, with wingtip vapour trails and a pulsing
 // afterburner.
 //
-// `tilt` (optional, -1..1) banks the jet further; the start page
-// feeds it from the phone's motion sensor when that is available.
+// Tilting the phone left or right banks the jet further and slides
+// it a little that way (see tilt.ts).
 //
 // The jet is a refined redraw of src/games/air/jet-hero.tsx (same
 // swept delta, accent winglets, teardrop fuselage, bubble canopy,
@@ -31,6 +31,7 @@ import Svg, {
 
 import { shade } from "./color";
 import { useLoop, type SceneProps } from "./motion";
+import { useTilt } from "./tilt";
 
 const VW = 320;
 const VH = 200;
@@ -272,8 +273,9 @@ export default function AirScene({
   bottomCover: B,
   accent,
   active,
-  tilt,
-}: SceneProps & { tilt?: Animated.Value }) {
+}: SceneProps) {
+  // Phone tilt banks the jet (0 when unavailable).
+  const tilt = useTilt(active);
   const art = H - B - T;
   const horizon = T + art * 0.66;
   const vpX = W / 2;
@@ -294,20 +296,16 @@ export default function AirScene({
     inputRange: [0, 1],
     outputRange: [-3.5, 3.5],
   });
-  const bank = tilt
-    ? Animated.add(idleRoll, Animated.multiply(tilt, 14))
-    : idleRoll;
+  const bank = Animated.add(idleRoll, Animated.multiply(tilt, 14));
   const rotate = bank.interpolate({
     inputRange: [-30, 30],
     outputRange: ["-30deg", "30deg"],
     extrapolate: "clamp",
   });
-  const slide = tilt
-    ? Animated.add(
-        drift.interpolate({ inputRange: [0, 1], outputRange: [-4, 4] }),
-        Animated.multiply(tilt, 16),
-      )
-    : drift.interpolate({ inputRange: [0, 1], outputRange: [-4, 4] });
+  const slide = Animated.add(
+    drift.interpolate({ inputRange: [0, 1], outputRange: [-4, 4] }),
+    Animated.multiply(tilt, 16),
+  );
 
   const k = jetW / VW;
   const trailW = 30 * k;
