@@ -31,6 +31,93 @@ const R_OUT = 138;
 const R_IN = 46;
 const R_LABEL = 94;
 
+/** Extra height below the wheel taken by its stand, as a share of
+ *  the wheel size. Callers budget for size * (1 + WHEEL_STAND). */
+export const WHEEL_STAND = 0.1;
+
+// Stand artwork lives in a 200×46 box drawn 0.7× the wheel wide.
+const ST_W = 200;
+const ST_H = 46;
+const ST_SCALE = 0.7;
+
+function WheelStand({ size }: { size: number }) {
+  const w = size * ST_SCALE;
+  const h = (w * ST_H) / ST_W;
+  return (
+    <Svg
+      pointerEvents="none"
+      width={w}
+      height={h}
+      viewBox={`0 0 ${ST_W} ${ST_H}`}
+      style={{
+        position: "absolute",
+        left: (size - w) / 2,
+        top: size * (1 + WHEEL_STAND) - h,
+      }}
+    >
+      <Defs>
+        <RadialGradient id="shFloor" cx="50%" cy="50%" rx="50%" ry="50%">
+          <Stop offset="0" stopColor="#5A3216" stopOpacity="0.34" />
+          <Stop offset="0.55" stopColor="#5A3216" stopOpacity="0.14" />
+          <Stop offset="1" stopColor="#5A3216" stopOpacity="0" />
+        </RadialGradient>
+        {/* Horizontal shading reads as a turned brass cylinder. */}
+        <LinearGradient id="shBrassSide" x1="0" y1="0" x2="1" y2="0">
+          <Stop offset="0" stopColor="#9C6526" />
+          <Stop offset="0.3" stopColor="#D9A04E" />
+          <Stop offset="0.5" stopColor="#F3CE85" />
+          <Stop offset="0.72" stopColor="#C98C3A" />
+          <Stop offset="1" stopColor="#8A5620" />
+        </LinearGradient>
+        <LinearGradient id="shBrassTop" x1="0" y1="0" x2="0" y2="1">
+          <Stop offset="0" stopColor="#FBE3AE" />
+          <Stop offset="1" stopColor="#E3AE5E" />
+        </LinearGradient>
+      </Defs>
+      {/* Floor shadow */}
+      <Ellipse cx={100} cy={39} rx={98} ry={7} fill="url(#shFloor)" />
+      {/* Neck rising into the wheel (mostly hidden behind it) */}
+      <Path d="M86 0 H114 L120 27 H80 Z" fill="url(#shBrassSide)" />
+      {/* Plinth: side band, then the top face */}
+      <Path
+        d="M28 27 A72 8 0 0 0 172 27 V34 A72 8 0 0 1 28 34 Z"
+        fill="url(#shBrassSide)"
+      />
+      <Ellipse cx={100} cy={27} rx={72} ry={8} fill="url(#shBrassTop)" />
+      <Ellipse
+        cx={100}
+        cy={27}
+        rx={72}
+        ry={8}
+        fill="none"
+        stroke="#FFF4DA"
+        strokeOpacity={0.8}
+        strokeWidth={0.8}
+      />
+      {/* Engraved inlay ring and the neck's collar */}
+      <Ellipse
+        cx={100}
+        cy={27.4}
+        rx={54}
+        ry={5.2}
+        fill="none"
+        stroke="#7A4A1E"
+        strokeOpacity={0.28}
+        strokeWidth={0.9}
+      />
+      <Ellipse cx={100} cy={26.6} rx={22} ry={2.6} fill="#B97A33" />
+      {/* A darker bottom edge grounds the plinth */}
+      <Path
+        d="M28 34 A72 8 0 0 0 172 34"
+        fill="none"
+        stroke="#6E4318"
+        strokeOpacity={0.55}
+        strokeWidth={1}
+      />
+    </Svg>
+  );
+}
+
 function pt(r: number, deg: number) {
   const a = (deg * Math.PI) / 180;
   return { x: C + r * Math.sin(a), y: C - r * Math.cos(a) };
@@ -106,37 +193,13 @@ export default function Wheel({
   const hubD = size * 0.31;
 
   return (
-    <View style={{ width: size, height: size }} testID="salihub-wheel">
-      {/* Pedestal glow under the wheel */}
-      <Svg
-        pointerEvents="none"
-        width={size * 1.12}
-        height={size * 0.26}
-        style={{
-          position: "absolute",
-          left: -size * 0.06,
-          bottom: -size * 0.1,
-        }}
-      >
-        <Defs>
-          <RadialGradient id="shPedestal" cx="50%" cy="50%" rx="50%" ry="50%">
-            <Stop offset="0" stopColor="#F6D9A8" stopOpacity="1" />
-            <Stop offset="0.6" stopColor="#EFC488" stopOpacity="0.7" />
-            <Stop offset="1" stopColor="#EFC488" stopOpacity="0" />
-          </RadialGradient>
-        </Defs>
-        <Ellipse cx="50%" cy="50%" rx="50%" ry="50%" fill="url(#shPedestal)" />
-        <Ellipse
-          cx="50%"
-          cy="58%"
-          rx="42%"
-          ry="26%"
-          fill="none"
-          stroke="#E2A75E"
-          strokeOpacity={0.55}
-          strokeWidth={2}
-        />
-      </Svg>
+    <View
+      style={{ width: size, height: size * (1 + WHEEL_STAND) }}
+      testID="salihub-wheel"
+    >
+      {/* The stand: a brass plinth the wheel sits on, with a soft
+          floor shadow. Drawn first so the wheel covers its neck. */}
+      <WheelStand size={size} />
 
       {/* Rotating layer: slices, rim, pegs and labels */}
       <Animated.View

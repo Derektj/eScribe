@@ -62,7 +62,8 @@ import {
   type LadderStep,
 } from "@/src/games/salihub/hub/sections";
 import { font, hub, useHubFonts } from "@/src/games/salihub/hub/theme";
-import Wheel from "@/src/games/salihub/hub/wheel";
+import Wheel, { WHEEL_STAND } from "@/src/games/salihub/hub/wheel";
+import SaliWordmark from "@/src/games/salihub/hub/wordmark";
 import { useSalihubSounds } from "@/src/games/salihub/sounds";
 import { useT } from "@/src/i18n";
 import { useElu } from "@/src/lib/elu";
@@ -111,7 +112,11 @@ export default function SalihubScreen() {
   const wheelSize = Math.floor(
     Math.max(
       180,
-      Math.min(contentW - 44, (stageH > 0 ? stageH : 320) - 34, 460),
+      Math.min(
+        contentW - 44,
+        ((stageH > 0 ? stageH : 320) - 24) / (1 + WHEEL_STAND),
+        460,
+      ),
     ),
   );
   const onViewport = useCallback((e: LayoutChangeEvent) => {
@@ -398,6 +403,8 @@ export default function SalihubScreen() {
   const screenOptions = {
     headerShown: true,
     title: "SALIHUB",
+    headerTitle: () => <SaliWordmark size={26} fontsReady={fontsReady} />,
+    headerBackButtonDisplayMode: "minimal" as const,
     headerShadowVisible: false,
     headerStyle: { backgroundColor: hub.ground },
     headerTintColor: hub.ink,
