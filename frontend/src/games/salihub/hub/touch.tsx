@@ -631,7 +631,7 @@ export function JumpBackIn({
 // ---------------------------------------------------------------
 
 const POSTER_GAP = 12;
-const POSTER_ART_H = 168;
+const POSTER_H = 340;
 
 export function PosterCarousel({
   games,
@@ -804,7 +804,9 @@ export function PosterCarousel({
                   { transform: [{ scale: pressed ? 0.98 : 1 }] },
                 ]}
               >
-                <View style={styles.posterArt}>
+                <View
+                  style={[StyleSheet.absoluteFill, { backgroundColor: ink }]}
+                >
                   <Animated.View
                     style={{
                       position: "absolute",
@@ -816,10 +818,24 @@ export function PosterCarousel({
                     <ArtStage
                       game={g}
                       width={cardW + 60}
-                      height={POSTER_ART_H + 16}
+                      height={
+                        HERO[g.slug]?.kind === "scene"
+                          ? POSTER_H + 16
+                          : Math.round(POSTER_H * 0.74)
+                      }
                       fit={0.8}
                     />
                   </Animated.View>
+                  {/* The picture melts into the game's own deep colour,
+                      so the words sit on calm ground. */}
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={[`${ink}00`, `${ink}B8`, `${ink}F7`]}
+                    locations={[0, 0.42, 1]}
+                    style={styles.posterScrim}
+                  />
+                </View>
+                <View style={styles.posterTop}>
                   <View style={styles.posterPill}>
                     <Text
                       style={[
@@ -834,7 +850,7 @@ export function PosterCarousel({
                   </View>
                 </View>
                 <View style={styles.posterBody}>
-                  <Text style={[styles.posterEyebrow, { color: ink }]}>
+                  <Text style={styles.posterEyebrow}>
                     {t("salihub.hub.gameN", { n: i + 1, total: games.length })}
                   </Text>
                   <Text style={styles.posterTitle} numberOfLines={1}>
@@ -849,7 +865,7 @@ export function PosterCarousel({
                         ? t("salihub.hub.bestShort", { score: best })
                         : t("salihub.hub.noRuns")}
                     </Text>
-                    <Text style={[styles.posterCta, { color: ink }]}>
+                    <Text style={styles.posterCta}>
                       {picked
                         ? t("salihub.hub.playArrow")
                         : t("salihub.hub.detailsArrow")}
@@ -1606,36 +1622,44 @@ const styles = StyleSheet.create({
   },
 
   poster: {
+    height: POSTER_H,
     borderRadius: 24,
     overflow: "hidden",
-    backgroundColor: hub.card,
-    borderWidth: 1,
-    borderColor: hub.line,
-    boxShadow: "0px 10px 24px rgba(120,60,30,0.10)",
+    justifyContent: "flex-end",
+    boxShadow: "0px 12px 28px rgba(60,30,15,0.18)",
   },
-  posterArt: { height: POSTER_ART_H, overflow: "hidden" },
-  posterPill: {
+  posterScrim: {
     position: "absolute",
-    top: 12,
-    right: 12,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 210,
+  },
+  posterTop: { position: "absolute", top: 12, right: 12 },
+  posterPill: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
     backgroundColor: "rgba(255,255,255,0.94)",
   },
   posterPillText: { ...font.bodyHeavy, fontSize: 12 },
-  posterBody: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 16 },
-  posterEyebrow: { ...font.bodyHeavy, fontSize: 11, letterSpacing: 1.2 },
+  posterBody: { paddingHorizontal: 18, paddingBottom: 16 },
+  posterEyebrow: {
+    ...font.bodyHeavy,
+    fontSize: 11,
+    letterSpacing: 1.2,
+    color: "rgba(255,255,255,0.78)",
+  },
   posterTitle: {
     ...font.displaySemi,
-    fontSize: 20,
-    color: hub.ink,
+    fontSize: 24,
+    color: "#FFFFFF",
     marginTop: 3,
   },
   posterTag: {
     ...font.bodyBold,
     fontSize: 14,
-    color: hub.inkMuted,
+    color: "rgba(255,255,255,0.86)",
     marginTop: 1,
   },
   posterFoot: {
@@ -1645,10 +1669,18 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: "#F1E6D8",
+    borderTopColor: "rgba(255,255,255,0.22)",
   },
-  posterBest: { ...font.bodyBold, fontSize: 13, color: hub.inkFaint },
-  posterCta: { ...font.bodyHeavy, fontSize: 14 },
+  posterBest: {
+    ...font.bodyBold,
+    fontSize: 13,
+    color: "rgba(255,255,255,0.78)",
+  },
+  posterCta: {
+    ...font.bodyHeavy,
+    fontSize: 14,
+    color: "#FFFFFF",
+  },
   dots: { alignItems: "center", paddingTop: 6, paddingBottom: 14 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#E2D3C2" },
   dotPill: {
