@@ -47,6 +47,7 @@ import { LIVING_HEROES } from "@/src/games/salihub/heroes";
 import { feel, withFeel } from "@/src/games/salihub/feel";
 import { markEnteringGame, useGameIntro } from "@/src/games/salihub/intro";
 import { HERO, HeroArt } from "@/src/games/salihub/art";
+import { StartDoors, usePlayDoors } from "@/src/games/salihub/transition/entrance";
 import { getRuns as getSpaceRuns } from "@/src/games/space/highscores";
 import { getRuns as getAirRuns } from "@/src/games/air/highscores";
 import { getRuns as getLandRuns } from "@/src/games/land/highscores";
@@ -412,6 +413,7 @@ export default function SalihubGameScreen() {
 
   // Soft 7-second theme, once per entry from the hub.
   useGameIntro(game?.slug);
+  const doors = usePlayDoors();
 
   const [barH, setBarH] = useState(0);
   const onBarLayout = useCallback((e: LayoutChangeEvent) => {
@@ -799,9 +801,10 @@ export default function SalihubGameScreen() {
           {state === "play" ? (
             <Pressable
               onPress={() => {
-                feel("commit");
                 markEnteringGame(game.slug);
-                router.push(`/salihub/${game.slug}/play` as never);
+                doors.close(() =>
+                  router.push(`/salihub/${game.slug}/play` as never),
+                );
               }}
               accessibilityRole="button"
               accessibilityLabel={t(`${P}.a11yPlay`, { title: game.title })}
@@ -831,9 +834,10 @@ export default function SalihubGameScreen() {
                 </View>
                 <Pressable
                   onPress={() => {
-                    feel("tap");
                     markEnteringGame(game.slug);
-                    router.push(`/salihub/${game.slug}/play` as never);
+                    doors.close(() =>
+                      router.push(`/salihub/${game.slug}/play` as never),
+                    );
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={t(`${P}.a11yPreview`)}
@@ -885,6 +889,12 @@ export default function SalihubGameScreen() {
           )}
         </View>
       </View>
+      <StartDoors
+        slug={game.slug}
+        accent={game.accent}
+        p={doors.p}
+        busy={doors.busy}
+      />
     </View>
   );
 }

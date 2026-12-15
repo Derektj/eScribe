@@ -23,6 +23,8 @@ import {
   View,
 } from "react-native";
 
+import { useEntranceActive } from "@/src/games/salihub/transition/entrance";
+
 const STORAGE_PREFIX = "mee.brief.throttle-floor.v1.";
 
 type Props = {
@@ -51,6 +53,8 @@ export default function ThrottleFloorBrief({
   // null = still loading storage, false = render overlay, true = hidden
   const [hidden, setHidden] = useState<boolean | null>(null);
   const { height: winH } = useWindowDimensions();
+  // Wait for the SaliHub Play doors to open before appearing.
+  const entering = useEntranceActive();
 
   useEffect(() => {
     let alive = true;
@@ -76,7 +80,7 @@ export default function ThrottleFloorBrief({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slug]);
 
-  if (hidden !== false) return null;
+  if (hidden !== false || entering) return null;
 
   const dismiss = async () => {
     setHidden(true);

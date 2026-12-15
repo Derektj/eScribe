@@ -27,6 +27,7 @@ import InnardsGame from "@/src/games/innards/innards";
 import HighSeasGame from "@/src/games/high-seas/high-seas";
 import UnderwaterGame from "@/src/games/underwater/underwater";
 import BonusGame from "@/src/games/bonus/bonus";
+import { PlayEntrance } from "@/src/games/salihub/transition/entrance";
 import { useEntitlements } from "@/src/lib/entitlements";
 import type { Tier } from "@/src/lib/tier";
 import { tierMeets } from "@/src/lib/tier";
@@ -84,6 +85,8 @@ export default function SaliPlayScreen() {
           headerShown: false,
           title: game.title,
           orientation: "landscape",
+          // The start page's doors cover the hand-off, so no slide.
+          animation: "none",
         }}
       />
       <MGCConsole
@@ -151,6 +154,12 @@ export default function SaliPlayScreen() {
           <DebugSurface game={game} state={ctrl} />
         )}
       </MGCConsole>
+      <PlayEntrance
+        slug={game.slug}
+        accent={game.accent}
+        letter={game.letter}
+        title={game.title}
+      />
     </>
   );
 }
