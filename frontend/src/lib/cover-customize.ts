@@ -163,13 +163,10 @@ export function customiseCoverHtml(html: string, config: CoverConfig): string {
 
   // 4. Add orientation meta and mark section with a class so print CSS
   //    can flip the aspect ratio in preview.
-  //    Landscape also gets a class so the document editor can draw the
-  //    cover as a landscape page (see cover-page-fit.ts).
-  const optionClass =
-    config.orientation === "landscape"
-      ? "mee-cover mee-cover-option mee-cover-landscape"
-      : "mee-cover mee-cover-option";
-  out = out.replace(/<section class="mee-cover"/i, `<section class="${optionClass}"`);
+  out = out.replace(
+    /<section class="mee-cover"/i,
+    '<section class="mee-cover mee-cover-option"',
+  );
   const meta = ORIENTATION_META[config.orientation] ?? "";
   return meta + out;
 }

@@ -44,7 +44,6 @@ import { FontPickerModal } from "@/src/components/editor/font-picker-modal";
 import { NumberingMenu, RotationMenu } from "@/src/components/editor/command-menus";
 import { HandwritingModal } from "@/src/components/editor/handwriting-modal";
 import { CreateCoverModal } from "@/src/components/editor/modals/create-cover-modal";
-import { COVER_FIT_CSS, COVER_FIT_SCRIPT } from "@/src/lib/cover-page-fit";
 import { ImportTextModal } from "@/src/components/editor/modals/import-text-modal";
 import { MoreOptionsModal, type MoreOptionsToggle } from "@/src/components/editor/modals/more-options-modal";
 import { PlannerControls } from "@/src/components/editor/planner-controls";
@@ -1738,19 +1737,12 @@ export default function EditorScreen() {
                       try {
                         editorRef.current?.injectJavascript?.(TAP_BRIDGE_SCRIPT);
                       } catch {}
-                      // Scale cover pages to the paper width (see cover-page-fit).
-                      try {
-                        editorRef.current?.injectJavascript?.(COVER_FIT_SCRIPT);
-                      } catch {}
                     }}
                     editorStyle={{
                       backgroundColor: themeSpec.bg,
                       color: themeSpec.text,
                       placeholderColor: "#827F76",
                       contentCSSText: initialCss,
-                      // Top-level stylesheet (contentCSSText is nested inside
-                      // .pell-content), so cover page rules always apply.
-                      cssText: COVER_FIT_CSS,
                     }}
                     style={styles.richEditor}
                   />
