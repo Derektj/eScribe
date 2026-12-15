@@ -1118,6 +1118,7 @@ export default function DriveScreen() {
                 }}
                 hint={t("home.monogramHint")}
                 bottomPad={bottomPad}
+                pinned={!short}
                 tileW={Math.floor((contentW - SIDE * 2 - 20) / 3)}
               />
             </Animated.View>
@@ -1893,7 +1894,9 @@ function PaperPanel({
   hint,
   bottomPad,
   tileW,
+  pinned,
 }: {
+  pinned: boolean;
   tileW: number;
   colors: ThemeColors;
   styles: ReturnType<typeof stylesFor>;
@@ -1903,70 +1906,223 @@ function PaperPanel({
   hint: string;
   bottomPad: number;
 }) {
+  const preview = (
+    <PaperPreview
+      colors={colors}
+      paper={papers.find((p) => p.id === pickedId) ?? null}
+      onClear={pickedId ? () => onPick(pickedId) : undefined}
+    />
+  );
   return (
-    <ScrollView
-      contentContainerStyle={{ paddingBottom: bottomPad }}
-      showsVerticalScrollIndicator={false}
-      testID="home-monogram-papers"
-    >
-      <View style={styles.paperIntro}>
-        <Feather name="droplet" size={16} color={colors.brandPrimary} />
-        <Text style={styles.paperIntroText}>
-          Decorative paper that sits under your template. Pick one and it&apos;s
-          added when you tap Start writing. Tap it again to remove it.
-        </Text>
-      </View>
-      <View style={styles.paperGrid}>
-        {papers.map((mp) => {
-          const on = pickedId === mp.id;
-          return (
-            <Squish
-              key={mp.id}
-              onPress={() => onPick(mp.id)}
-              style={[
-                local.paperTile,
-                { width: tileW, height: Math.min(tileW, 120) },
-                { borderColor: on ? colors.brandPrimary : "rgba(0,0,0,0.05)" },
-                on && local.cardOn,
-              ]}
-              testID={`home-monogram-${mp.id}`}
-              accessibilityLabel={`${mp.name}${on ? " (selected)" : ""}`}
-            >
-              <View
+    <View style={{ flex: 1 }}>
+      {pinned ? <View style={{ paddingBottom: 8 }}>{preview}</View> : null}
+      <ScrollView
+        contentContainerStyle={{ paddingBottom: bottomPad }}
+        showsVerticalScrollIndicator={false}
+        testID="home-monogram-papers"
+      >
+        {pinned ? null : preview}
+        <View style={styles.paperGrid}>
+          {papers.map((mp) => {
+            const on = pickedId === mp.id;
+            return (
+              <Squish
+                key={mp.id}
+                onPress={() => onPick(mp.id)}
                 style={[
-                  local.paperTileIcon,
+                  local.paperTile,
+                  { width: tileW, height: Math.min(tileW, 96) },
                   {
-                    backgroundColor: on
-                      ? colors.brandPrimary
-                      : colors.brandTertiary,
+                    borderColor: on ? colors.brandPrimary : "rgba(0,0,0,0.05)",
                   },
+                  on && local.cardOn,
                 ]}
+                testID={`home-monogram-${mp.id}`}
+                accessibilityLabel={`${mp.name}${on ? " (selected)" : ""}`}
               >
-                <Feather
-                  name={(mp.icon as any) ?? "droplet"}
-                  size={16}
-                  color={on ? "#fff" : colors.brandPrimary}
-                />
-              </View>
-              <Text style={local.paperTileName} numberOfLines={2}>
-                {mp.name.replace(/^Monogram · /, "")}
-              </Text>
-              {on ? (
                 <View
                   style={[
-                    local.paperTick,
-                    { backgroundColor: colors.brandPrimary },
+                    local.paperTileIcon,
+                    {
+                      backgroundColor: on
+                        ? colors.brandPrimary
+                        : colors.brandTertiary,
+                    },
                   ]}
                 >
-                  <Feather name="check" size={10} color="#fff" />
+                  <Feather
+                    name={(mp.icon as any) ?? "droplet"}
+                    size={16}
+                    color={on ? "#fff" : colors.brandPrimary}
+                  />
                 </View>
-              ) : null}
-            </Squish>
-          );
-        })}
+                <Text style={local.paperTileName} numberOfLines={2}>
+                  {mp.name.replace(/^Monogram · /, "")}
+                </Text>
+                {on ? (
+                  <View
+                    style={[
+                      local.paperTick,
+                      { backgroundColor: colors.brandPrimary },
+                    ]}
+                  >
+                    <Feather name="check" size={10} color="#fff" />
+                  </View>
+                ) : null}
+              </Squish>
+            );
+          })}
+        </View>
+        <Text style={styles.footNote}>{hint}</Text>
+      </ScrollView>
+    </View>
+  );
+}
+
+// react-native-webview has no web build; load it on native only.
+let WebViewImpl: any = null;
+if (Platform.OS !== "web") {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    WebViewImpl = require("react-native-webview").WebView;
+  } catch {
+    WebViewImpl = null;
+  }
+}
+
+const PAGE_W = 816; // letter @ 96dpi, same page size the papers are drawn for
+const PAGE_H = 1056;
+const PREVIEW_W = 104;
+const PREVIEW_H = Math.round((PREVIEW_W * PAGE_H) / PAGE_W);
+
+/** Draws a paper at full page size, scaled down, with grey "text" lines
+ *  so it reads as a page you'd write on. */
+function paperPageHtml(paperHtml: string) {
+  const lines = Array.from({ length: 14 })
+    .map(
+      (_, i) =>
+        `<div style="height:18px;margin:0 0 22px;border-radius:9px;background:rgba(0,0,0,0.13);width:${i % 4 === 3 ? 55 : 92 - (i % 3) * 6}%"></div>`,
+    )
+    .join("");
+  const k = (PREVIEW_W / PAGE_W).toFixed(4);
+  // Scale with CSS (not the viewport tag) so the WebView on iOS and the
+  // iframe on web draw it the same way.
+  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"><style>html,body{margin:0;padding:0;width:${PREVIEW_W}px;height:${PREVIEW_H}px;overflow:hidden;background:#fff}.wrap{position:relative;width:${PAGE_W}px;height:${PAGE_H}px;overflow:hidden;transform:scale(${k});transform-origin:0 0}.wrap>section{min-height:${PAGE_H}px!important;height:${PAGE_H}px;box-sizing:border-box}.lines{position:absolute;left:96px;right:96px;top:150px}.title{height:40px;width:50%;border-radius:12px;background:rgba(0,0,0,0.22);margin-bottom:46px}</style></head><body><div class="wrap">${paperHtml}<div class="lines"><div class="title"></div>${lines}</div></div></body></html>`;
+}
+
+function cleanPaperBlurb(d: string | undefined) {
+  return (d ?? "")
+    .replace(/^Paper motif:\s*/i, "")
+    .replace(/\s*Decoration only[^.]*\.?/i, "")
+    .trim()
+    .replace(/^./, (c) => c.toUpperCase());
+}
+
+function PaperPreview({
+  colors,
+  paper,
+  onClear,
+}: {
+  colors: ThemeColors;
+  paper: TemplateItem | null;
+  onClear?: () => void;
+}) {
+  const { data } = useQuery({
+    ...templateQuery(paper?.id ?? ""),
+    enabled: !!paper && isFetchableTemplateId(paper.id),
+  });
+  const html = paper && data?.html ? paperPageHtml(data.html) : null;
+  const name = paper ? paper.name.replace(/^Monogram · /, "") : "Plain paper";
+  const blurb = paper
+    ? cleanPaperBlurb(paper.description) ||
+      "A decorated background for every page."
+    : "No design behind your writing. Tap a paper below to see it here.";
+
+  return (
+    <View
+      style={[local.ppCard, { borderColor: colors.brandTertiary }]}
+      testID="home-paper-preview"
+    >
+      <View style={local.ppPage}>
+        {html && WebViewImpl ? (
+          <WebViewImpl
+            key={paper?.id}
+            originWhitelist={["*"]}
+            source={{ html }}
+            style={{
+              width: PREVIEW_W,
+              height: PREVIEW_H,
+              backgroundColor: "#fff",
+            }}
+            scrollEnabled={false}
+            pointerEvents="none"
+            showsVerticalScrollIndicator={false}
+            showsHorizontalScrollIndicator={false}
+          />
+        ) : html && Platform.OS === "web" ? (
+          <iframe
+            key={paper?.id}
+            srcDoc={html}
+            title={name}
+            width={PREVIEW_W}
+            height={PREVIEW_H}
+            style={
+              { border: 0, display: "block", pointerEvents: "none" } as any
+            }
+          />
+        ) : paper ? (
+          <View style={local.ppLoading}>
+            <ActivityIndicator color={colors.brandPrimary} />
+          </View>
+        ) : (
+          <View style={local.ppPlain}>
+            {[0, 1, 2, 3, 4, 5, 6].map((i) => (
+              <View
+                key={i}
+                style={[
+                  local.ppLine,
+                  { width: i === 0 ? "50%" : i % 3 === 2 ? "60%" : "88%" },
+                  i === 0 && { height: 5, marginBottom: 8 },
+                ]}
+              />
+            ))}
+          </View>
+        )}
       </View>
-      <Text style={styles.footNote}>{hint}</Text>
-    </ScrollView>
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={[local.ppEyebrow, { color: colors.brandPrimary }]}>
+          WHAT IS PAPER?
+        </Text>
+        <Text style={local.ppBody}>
+          The design printed behind your writing, on every page. Your text goes
+          on top.
+        </Text>
+        <View style={[local.ppNow, { backgroundColor: colors.brandTertiary }]}>
+          <Text style={[local.ppNowLabel, { color: colors.onBrandTertiary }]}>
+            {paper ? "ON YOUR NEXT DOCUMENT" : "RIGHT NOW"}
+          </Text>
+          <Text style={local.ppName} numberOfLines={1}>
+            {name}
+          </Text>
+          <Text style={local.ppBlurb} numberOfLines={2}>
+            {blurb}
+          </Text>
+        </View>
+        {onClear ? (
+          <Pressable
+            onPress={onClear}
+            hitSlop={8}
+            style={local.ppClear}
+            testID="home-paper-clear"
+          >
+            <Feather name="x" size={13} color={colors.brandPrimary} />
+            <Text style={[local.ppClearText, { color: colors.brandPrimary }]}>
+              Use plain paper
+            </Text>
+          </Pressable>
+        ) : null}
+      </View>
+    </View>
   );
 }
 
@@ -2724,14 +2880,56 @@ const local = StyleSheet.create({
   },
 
   // Paper tiles
+  ppCard: {
+    flexDirection: "row",
+    gap: 14,
+    marginHorizontal: SIDE,
+    marginTop: 4,
+    padding: 12,
+    borderRadius: 20,
+    borderWidth: 1,
+    backgroundColor: CARD_BG,
+    ...SHADOW,
+  },
+  ppPage: {
+    width: PREVIEW_W,
+    height: PREVIEW_H,
+    borderRadius: 6,
+    overflow: "hidden",
+    backgroundColor: "#fff",
+    borderWidth: 1,
+    borderColor: "rgba(0,0,0,0.08)",
+  },
+  ppLoading: { flex: 1, alignItems: "center", justifyContent: "center" },
+  ppPlain: { flex: 1, paddingHorizontal: 12, paddingTop: 18, gap: 5 },
+  ppLine: { height: 3, borderRadius: 2, backgroundColor: "rgba(0,0,0,0.13)" },
+  ppEyebrow: { fontSize: 10, fontWeight: "800", letterSpacing: 1.2 },
+  ppBody: { color: "#57534E", fontSize: 12.5, lineHeight: 17, marginTop: 3 },
+  ppNow: {
+    marginTop: 8,
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  ppNowLabel: { fontSize: 9, fontWeight: "800", letterSpacing: 1 },
+  ppName: { color: INK, fontSize: 15, fontWeight: "800", marginTop: 2 },
+  ppBlurb: { color: "#78716C", fontSize: 11.5, lineHeight: 15, marginTop: 1 },
+  ppClear: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginTop: 8,
+    alignSelf: "flex-start",
+  },
+  ppClearText: { fontSize: 12.5, fontWeight: "800" },
   paperTile: {
     width: 104,
     height: 104,
     padding: 10,
+    justifyContent: "space-between",
     borderRadius: 18,
     borderWidth: 1,
     backgroundColor: CARD_BG,
-    justifyContent: "space-between",
     ...SHADOW,
   },
   paperTileIcon: {
