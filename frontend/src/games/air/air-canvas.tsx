@@ -51,6 +51,7 @@ import CockpitView from "./cockpit-view";
 import JetHero from "./jet-hero";
 import ThrottleFloorBrief from "@/src/games/common/throttle-floor-brief";
 import { useAirVoice } from "./voice";
+import { feel } from "@/src/games/salihub/feel";
 
 // ----------------------------------------------------------------- //
 // Tunables                                                          //
@@ -2002,10 +2003,10 @@ export default function AirCanvas({ state }: Props) {
         <View style={styles.coordPrompt} testID="air-coord-prompt">
           <Text style={styles.coordPromptText}>{atcPrompt ?? ""}</Text>
           <View style={styles.coordBtnRow}>
-            <TouchableOpacity style={styles.coordYes} onPress={onCoordYes} testID="air-coord-yes">
+            <TouchableOpacity style={styles.coordYes} onPress={() => { feel("tap"); onCoordYes(); }} testID="air-coord-yes">
               <Text style={styles.coordBtnText}>YES</Text>
             </TouchableOpacity>
-            <TouchableOpacity style={styles.coordNo} onPress={onCoordNo} testID="air-coord-no">
+            <TouchableOpacity style={styles.coordNo} onPress={() => { feel("tap"); onCoordNo(); }} testID="air-coord-no">
               <Text style={styles.coordBtnText}>NO</Text>
             </TouchableOpacity>
           </View>
@@ -2020,14 +2021,14 @@ export default function AirCanvas({ state }: Props) {
           <View style={styles.coordBtnRow}>
             <TouchableOpacity
               style={styles.coordYes}
-              onPress={onMaydayAccept}
+              onPress={() => { feel("tap"); onMaydayAccept(); }}
               testID="air-mayday-accept"
             >
               <Text style={styles.coordBtnText}>ACCEPT</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.coordNo}
-              onPress={onMaydayDecline}
+              onPress={() => { feel("tap"); onMaydayDecline(); }}
               testID="air-mayday-decline"
             >
               <Text style={styles.coordBtnText}>DECLINE</Text>
@@ -2145,7 +2146,7 @@ export default function AirCanvas({ state }: Props) {
           </Text>
           <TouchableOpacity
             style={styles.restartBtn}
-            onPress={onEngineRestart}
+            onPress={() => { feel("commit"); onEngineRestart(); }}
             testID="air-restart-btn"
           >
             <Text style={styles.restartBtnText}>RELIGHT</Text>
@@ -2214,21 +2215,21 @@ export default function AirCanvas({ state }: Props) {
             </Text>
             <View style={styles.coordBtnsWrap}>
               <TouchableOpacity
-                onPress={() => confirmL12Branch(true)}
+                onPress={() => { feel("tap"); confirmL12Branch(true); }}
                 style={[styles.coordBtn, styles.coordBtnLock]}
                 testID="air-l12-locked"
               >
                 <Text style={styles.coordBtnText}>CLEAN CORRIDOR</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                onPress={() => confirmL12Branch(false)}
+                onPress={() => { feel("tap"); confirmL12Branch(false); }}
                 style={[styles.coordBtn, styles.coordBtnGhost]}
                 testID="air-l12-unlocked"
               >
                 <Text style={[styles.coordBtnText, { color: "#FDE68A" }]}>SEARCH &amp; FIND</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                onPress={() => confirmL12Branch(null)}
+                onPress={() => { feel("tap"); confirmL12Branch(null); }}
                 style={[styles.coordBtn, styles.coordBtnGhost]}
                 testID="air-l12-real"
               >
@@ -2245,7 +2246,7 @@ export default function AirCanvas({ state }: Props) {
       {/* View toggle button */}
       <Pressable
         style={styles.viewToggle}
-        onPress={() => setExteriorView((v) => !v)}
+        onPress={() => { feel("select"); setExteriorView((v) => !v); }}
         hitSlop={8}
         testID="air-view-toggle"
       >

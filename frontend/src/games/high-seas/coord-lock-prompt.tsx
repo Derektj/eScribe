@@ -18,6 +18,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { feel } from "@/src/games/salihub/feel";
 
 type Props = {
   // How long the writer has to decide. Default 5s.
@@ -91,7 +92,7 @@ export default function CoordLockPrompt({
 
         <TouchableOpacity
           style={styles.cta}
-          onPress={handleLock}
+          onPress={() => { feel("commit"); handleLock(); }}
           testID="hs-coord-lock"
           accessibilityRole="button"
         >

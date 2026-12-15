@@ -13,6 +13,7 @@ import {
 } from "react-native";
 
 import { AIR_LEVELS } from "./levels";
+import { feel, useFeelOnShow } from "@/src/games/salihub/feel";
 
 export type AirLevelStat = {
   level: number;
@@ -63,6 +64,7 @@ export default function AirGameOverCard({
   onReplay,
   onExit,
 }: Props) {
+  useFeelOnShow(!!reason, "alert");
   if (!reason) return null;
   const maxH = Math.max(220, Math.floor(viewportH * 0.9));
   const rank = recap?.rank ?? null;
@@ -142,11 +144,11 @@ export default function AirGameOverCard({
           ) : null}
 
           <View style={styles.btnRow}>
-            <TouchableOpacity testID="air-replay" style={styles.replayBtn} onPress={onReplay}>
+            <TouchableOpacity testID="air-replay" style={styles.replayBtn} onPress={() => { feel("tap"); onReplay(); }}>
               <Text style={styles.replayBtnText}>REPLAY</Text>
             </TouchableOpacity>
             {onExit ? (
-              <TouchableOpacity testID="air-exit" style={styles.exitBtn} onPress={onExit}>
+              <TouchableOpacity testID="air-exit" style={styles.exitBtn} onPress={() => { feel("tap"); onExit(); }}>
                 <Text style={styles.exitBtnText}>EXIT</Text>
               </TouchableOpacity>
             ) : null}

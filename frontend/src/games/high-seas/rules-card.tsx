@@ -6,6 +6,7 @@
 // knows what matters before the first throttle push.
 
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { feel } from "@/src/games/salihub/feel";
 
 type Props = {
   onReady: () => void;
@@ -80,7 +81,7 @@ export default function RulesCard({ onReady }: Props) {
 
         <TouchableOpacity
           style={styles.cta}
-          onPress={onReady}
+          onPress={() => { feel("commit"); onReady(); }}
           testID="hs-rules-ok"
           accessibilityRole="button"
         >

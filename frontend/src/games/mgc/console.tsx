@@ -471,7 +471,10 @@ function MGCRoundButton({
   // events: none so the button stays clickable either way.
   const button = (
     <TouchableOpacity
-      onPress={onPress}
+      onPress={() => {
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+        onPress();
+      }}
       style={[
         styles.roundBtn,
         { backgroundColor: bg, borderColor: tint ?? colors.border },
@@ -828,13 +831,19 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
           <MGCRoundButton
             icon="plus"
             label="Increase level"
-            onPress={() => setLevel((l) => Math.min(maxLevel, l + 1))}
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              setLevel((l) => Math.min(maxLevel, l + 1));
+            }}
             testID="mgc-level-up"
           />
           <MGCRoundButton
             icon="minus"
             label="Decrease level"
-            onPress={() => setLevel((l) => Math.max(1, l - 1))}
+            onPress={() => {
+              Haptics.selectionAsync().catch(() => {});
+              setLevel((l) => Math.max(1, l - 1));
+            }}
             testID="mgc-level-down"
           />
         </View>
@@ -873,7 +882,10 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
               right thumb is already there, so stopping the game
               never asks the writer to reach across the device. */}
           <TouchableOpacity
-            onPress={() => setPaused((p) => !p)}
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              setPaused((p) => !p);
+            }}
             style={styles.throttlePauseBtn}
             testID="mgc-pause-throttle"
             accessibilityLabel={paused ? "Resume" : "Pause"}
@@ -978,7 +990,10 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
         <View style={styles.hud}>
           {handedness === "right" ? (
             <TouchableOpacity
-              onPress={() => setPaused((p) => !p)}
+              onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              setPaused((p) => !p);
+            }}
               style={styles.hudPause}
               testID="mgc-pause"
               accessibilityLabel={paused ? "Resume" : "Pause"}
@@ -1034,7 +1049,10 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
             </View>
           ) : (
             <TouchableOpacity
-              onPress={() => setPaused((p) => !p)}
+              onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              setPaused((p) => !p);
+            }}
               style={styles.hudPause}
               testID="mgc-pause"
               accessibilityLabel={paused ? "Resume" : "Pause"}

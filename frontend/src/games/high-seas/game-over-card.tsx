@@ -18,6 +18,7 @@ import { renameRun } from "./highscores";
 import { SEA_LEVELS } from "./levels";
 import VictoryRibbon from "./victory-ribbon";
 import type { HSFinalStanding } from "./high-seas-canvas";
+import { feel, useFeelOnShow } from "@/src/games/salihub/feel";
 
 export type SeaLevelStat = {
   level: number;
@@ -102,6 +103,7 @@ export default function SeaGameOverCard({
   onReplay,
   onExit,
 }: Props) {
+  useFeelOnShow(!!reason, "alert");
   // Name-this-run form state. Scoped to the debrief card, which
   // unmounts on replay, so a fresh race starts with an empty draft.
   // We reset whenever the backing endedAt id changes (e.g. a replay
@@ -355,7 +357,7 @@ export default function SeaGameOverCard({
         <View style={styles.footer}>
           <TouchableOpacity
             style={[styles.btn, styles.btnPrimary]}
-            onPress={onReplay}
+            onPress={() => { feel("tap"); onReplay(); }}
             testID="hs-replay"
           >
             <Text style={styles.btnPrimaryText}>REPLAY</Text>
@@ -363,7 +365,7 @@ export default function SeaGameOverCard({
           {onExit ? (
             <TouchableOpacity
               style={[styles.btn, styles.btnGhost]}
-              onPress={onExit}
+              onPress={() => { feel("tap"); onExit(); }}
               testID="hs-exit"
             >
               <Text style={styles.btnGhostText}>EXIT</Text>

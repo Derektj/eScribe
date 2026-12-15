@@ -87,22 +87,31 @@ export type SalihubPicksApi = {
 
 import { useSlotUnlock } from "./slot-unlock";
 
+// Last known picks, kept for the app session so coming back to the
+// hub draws the real picks at once instead of an empty grid first.
+let sessionPicks: string[] | null = null;
+
 export function useSalihubPicks(effectiveTier: Tier): SalihubPicksApi {
-  const [picks, setPicks] = useState<string[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const { extraCount } = useSlotUnlock();
+  const [picks, setPicks] = useState<string[]>(() => sessionPicks ?? []);
+  const [diskLoaded, setDiskLoaded] = useState(sessionPicks != null);
+  const { extraCount, loaded: extraLoaded } = useSlotUnlock();
 
   useEffect(() => {
     let alive = true;
     loadFromDisk().then((p) => {
       if (!alive) return;
+      sessionPicks = p;
       setPicks(p);
-      setLoaded(true);
+      setDiskLoaded(true);
     });
     return () => {
       alive = false;
     };
   }, []);
+
+  // Ready only once both the picks and any bought extra slots are
+  // known, so the slot count never jumps after the first draw.
+  const loaded = diskLoaded && extraLoaded;
 
   // Effective cap = tier baseline + extra slots the writer bought
   // through the SALIHUB Slot Unlock add-on, hard-capped at 7 slugs
@@ -131,6 +140,7 @@ export function useSalihubPicks(effectiveTier: Tier): SalihubPicksApi {
       if (picks.includes(slug)) return;
       if (picks.length >= slotCount) return;
       const next = [...picks, slug];
+      sessionPicks = next;
       setPicks(next);
       await saveToDisk(next);
     },

@@ -62,6 +62,7 @@ import UWGameOverCard, {
 import UWInteriorView from "./interior-view";
 import ThrottleFloorBrief from "@/src/games/common/throttle-floor-brief";
 import { useSubSounds } from "./sounds";
+import { feel } from "@/src/games/salihub/feel";
 
 // ----------------------------------------------------------------- //
 // Tunables                                                          //
@@ -1000,7 +1001,7 @@ export default function UnderwaterCanvas({ state }: Props) {
           </Text>
           <TouchableOpacity
             style={styles.beaconBtn}
-            onPress={onLockBeacon}
+            onPress={() => { feel("commit"); onLockBeacon(); }}
             testID="uw-beacon-lock"
           >
             <Text style={styles.beaconBtnText}>LOCK</Text>
@@ -1033,7 +1034,7 @@ export default function UnderwaterCanvas({ state }: Props) {
           <Text style={styles.pullBarLabel}>NET PULL</Text>
           <TouchableOpacity
             style={styles.torchBtn}
-            onPress={onTorch}
+            onPress={() => { feel("tap"); onTorch(); }}
             testID="uw-torch-btn"
           >
             <Text style={styles.torchBtnText}>BURN</Text>

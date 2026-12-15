@@ -83,6 +83,7 @@ import {
 } from "./championship";
 import PitStopModal from "./pit-stop-modal";
 import StandingsOverlay from "./standings-overlay";
+import { feel } from "@/src/games/salihub/feel";
 
 // ----------------------------------------------------------------- //
 // Tunables                                                          //
@@ -2207,7 +2208,7 @@ export default function LandCanvas({ state }: Props) {
       {!gameOverReason ? (
         <Pressable
           style={styles.viewToggle}
-          onPress={() => setExteriorView((v) => !v)}
+          onPress={() => { feel("select"); setExteriorView((v) => !v); }}
           hitSlop={12}
           testID="land-view-toggle"
         >

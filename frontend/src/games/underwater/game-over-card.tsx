@@ -9,6 +9,7 @@ import Feather from "@react-native-vector-icons/feather";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 
 import { colors } from "@/src/theme";
+import { feel, useFeelOnShow } from "@/src/games/salihub/feel";
 
 export type UWLevelStat = {
   level: number;
@@ -64,6 +65,7 @@ export default function UWGameOverCard({
   onReplay,
   onExit,
 }: Props) {
+  useFeelOnShow(!!reason, "alert");
   if (!reason) return null;
 
   const usingRecap = recap !== null;
@@ -178,7 +180,7 @@ export default function UWGameOverCard({
         <View style={styles.actionRow}>
           <TouchableOpacity
             style={[styles.btn, styles.btnPrimary]}
-            onPress={onReplay}
+            onPress={() => { feel("tap"); onReplay(); }}
             testID="uw-replay"
           >
             <Feather name="rotate-ccw" size={14} color="#0F172A" />
@@ -186,7 +188,7 @@ export default function UWGameOverCard({
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.btn, styles.btnGhost]}
-            onPress={onExit}
+            onPress={() => { feel("tap"); onExit(); }}
             testID="uw-exit"
           >
             <Feather name="log-out" size={14} color="#BAE6FD" />

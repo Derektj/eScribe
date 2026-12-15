@@ -13,6 +13,7 @@ import {
   TouchableOpacity,
   View,
 } from "react-native";
+import { feel, useFeelOnShow } from "@/src/games/salihub/feel";
 
 export type InnardsLocalRank = {
   slot: number | null;
@@ -63,6 +64,7 @@ export default function InnardsGameOverCard({
   onInstantRematch,
   onExit,
 }: Props) {
+  useFeelOnShow(!!reason, "alert");
   if (!reason) return null;
   const maxH = Math.max(220, Math.floor(viewportH * 0.92));
   const compact = viewportH < 440;
@@ -164,7 +166,7 @@ export default function InnardsGameOverCard({
         <View style={styles.footer}>
           <TouchableOpacity
             style={[styles.rematchBtn, { backgroundColor: accent }]}
-            onPress={rematch}
+            onPress={() => { feel("tap"); rematch(); }}
             testID="innards-gameover-rematch"
             accessibilityLabel="Instant rematch"
           >
@@ -172,7 +174,7 @@ export default function InnardsGameOverCard({
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.secondaryBtn}
-            onPress={onReplay}
+            onPress={() => { feel("tap"); onReplay(); }}
             testID="innards-gameover-replay"
             accessibilityLabel="Replay"
           >
@@ -181,7 +183,7 @@ export default function InnardsGameOverCard({
           {onExit ? (
             <TouchableOpacity
               style={styles.secondaryBtn}
-              onPress={onExit}
+              onPress={() => { feel("tap"); onExit(); }}
               testID="innards-gameover-exit"
               accessibilityLabel="Exit expedition"
             >
