@@ -46,7 +46,6 @@ import { font, hub } from "./theme";
 
 const SPRING = { damping: 18, stiffness: 220, mass: 0.8 } as const;
 const EASE = Easing.bezier(0.2, 0.8, 0.2, 1);
-const TILT_DEG = 7;
 
 const washOf = (slug: string) => HERO[slug]?.wash ?? hub.wash;
 const inkOf = (slug: string, fallback: string) => HERO[slug]?.ink ?? fallback;
@@ -227,13 +226,18 @@ export function PickTile({
     ]).start();
   };
 
-  const rotateX = v.rx.interpolate({
+  // The lean is drawn in 2D only: a 3D tilt (perspective + rotate)
+  // puts the tile in its own 3D space on iOS, and while the page
+  // scrolls that layer can slice across and hide the rest of the
+  // screen. A small nudge toward the finger, the art drifting the
+  // other way and the soft light give the same feel safely.
+  const nudgeX = v.ry.interpolate({
     inputRange: [-1, 1],
-    outputRange: [`-${TILT_DEG}deg`, `${TILT_DEG}deg`],
+    outputRange: [-1.5, 1.5],
   });
-  const rotateY = v.ry.interpolate({
+  const nudgeY = v.rx.interpolate({
     inputRange: [-1, 1],
-    outputRange: [`-${TILT_DEG}deg`, `${TILT_DEG}deg`],
+    outputRange: [1.5, -1.5],
   });
   const scale = v.press.interpolate({
     inputRange: [0, 1],
@@ -258,7 +262,7 @@ export function PickTile({
       }
       style={{
         height,
-        transform: [{ perspective: 500 }, { rotateX }, { rotateY }, { scale }],
+        transform: [{ translateX: nudgeX }, { translateY: nudgeY }, { scale }],
       }}
     >
       <Pressable
