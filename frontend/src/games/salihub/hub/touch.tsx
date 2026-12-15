@@ -310,7 +310,10 @@ export function PickTile({
           },
         ]}
       >
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        {/* Its own clipping layer: on iOS a moving child can escape a
+            rounded parent's clip, so the art and its colour wash are
+            cut to exactly the same rounded shape here. */}
+        <View pointerEvents="none" style={styles.tileClip}>
           {w > 0 ? (
             <Animated.View
               style={{
@@ -1504,6 +1507,15 @@ const styles = StyleSheet.create({
   body: { ...font.body, fontSize: 15, lineHeight: 22, color: "#5A4034" },
 
   tile: { borderRadius: 18, borderWidth: 2, overflow: "hidden" },
+  tileClip: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 16,
+    overflow: "hidden",
+  },
   sheen: { position: "absolute", top: -10, bottom: -10 },
   tileText: {
     position: "absolute",

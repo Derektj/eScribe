@@ -145,7 +145,7 @@ export default function SalihubScreen() {
   const [stageH, setStageH] = useState(0);
   const contentW = Math.min(winW, MAX_CONTENT_W);
   const compact = viewportH > 0 && viewportH < COMPACT_BELOW;
-  const wheelSize = Math.floor(
+  const fitWheel = Math.floor(
     Math.max(
       180,
       Math.min(
@@ -189,16 +189,33 @@ export default function SalihubScreen() {
     const id = setTimeout(() => setReady(true), 1500);
     return () => clearTimeout(id);
   }, [ready]);
+  // The wheel's size is fixed the moment the hub is revealed. Small
+  // late layout nudges (header, safe area, a hint row) must never make
+  // it visibly grow or shrink; only a real change of screen (rotation,
+  // split view) sizes it again.
+  const [wheelLock, setWheelLock] = useState<{
+    size: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const screenChanged =
+    wheelLock != null &&
+    (wheelLock.w !== winW || Math.abs(wheelLock.h - viewportH) > 80);
+  if (ready && layoutSettled && (wheelLock == null || screenChanged)) {
+    setWheelLock({ size: fitWheel, w: winW, h: viewportH });
+  }
+  const wheelSize = wheelLock?.size ?? fitWheel;
   const [reveal] = useState(() => new Animated.Value(0));
+  const locked = wheelLock != null;
   useEffect(() => {
-    if (!ready) return;
+    if (!ready || !locked) return;
     Animated.timing(reveal, {
       toValue: 1,
       duration: 260,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
-  }, [ready, reveal]);
+  }, [ready, locked, reveal]);
 
   const picks = picksApi.picks;
   const slotCount = picksApi.slotCount;
