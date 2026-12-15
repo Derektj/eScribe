@@ -105,6 +105,8 @@ const MAX_CONTENT_W = 520;
 // Below this first-screen height the Elite row moves into the header
 // (ribbon icon) so the wheel keeps its size on small phones.
 const COMPACT_BELOW = 640;
+const SHORT_BELOW = 560;
+const SHORT_WHEEL = 280;
 
 const TIER_NAMES: Record<Tier, string> = {
   blueprint: "Blueprint",
@@ -145,6 +147,11 @@ export default function SalihubScreen() {
   const [stageH, setStageH] = useState(0);
   const contentW = Math.min(winW, MAX_CONTENT_W);
   const compact = viewportH > 0 && viewportH < COMPACT_BELOW;
+  // Landscape phones are too short to fit wheel, spin and picks on one
+  // screen. There the first screen grows past the viewport (you scroll
+  // to your picks) and the wheel gets a fixed, comfortable stage.
+  const short = viewportH > 0 && viewportH < SHORT_BELOW;
+  const shortStageH = Math.round(SHORT_WHEEL * (1 + WHEEL_STAND) + 24);
   const fitWheel = Math.floor(
     Math.max(
       180,
@@ -571,12 +578,21 @@ export default function SalihubScreen() {
       >
         <View style={[styles.column, { width: contentW }]}>
           {/* ===== First screen ===== */}
-          <View style={[styles.first, viewportH > 0 && { height: viewportH }]}>
+          <View
+            style={[
+              styles.first,
+              viewportH > 0 &&
+                (short ? { minHeight: viewportH } : { height: viewportH }),
+            ]}
+          >
             <View style={styles.chipRow}>
               <TierChip tierName={chipTier} slots={slotCount} />
             </View>
 
-            <View style={styles.stage} onLayout={onStage}>
+            <View
+              style={[styles.stage, short && { flex: 0, height: shortStageH }]}
+              onLayout={onStage}
+            >
               <View style={{ marginTop: 10 }}>
                 <Wheel
                   games={SALIHUB_GAMES}
