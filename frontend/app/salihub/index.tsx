@@ -5,8 +5,11 @@
 //   tier chip → prize wheel → Spin button (+ hint / "passed on")
 //   → Your picks (+ "more slots" ladder) → Elite Debrief row
 //   → "All games · forgiveness · rules" scroll cue.
-// Below the fold: Forgiveness for all games, the seven-game
-// carousel, and How picks work.
+// Below the fold, one section rhythm (eyebrow, title, line, 40 pt):
+// Jump back in (last game played), the seven-game poster carousel,
+// Forgiveness for all games, and How picks work. The touch pieces
+// (tiles that lean and peek, the carousel, the switch and the tier
+// path) live in src/games/salihub/hub/touch.tsx.
 //
 // Flow (unchanged from the previous hub):
 //   • Spin → the wheel lands on a random unpicked game → result card
@@ -35,6 +38,7 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
+  Text,
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
@@ -46,13 +50,10 @@ import { EliteDebriefModal } from "@/src/components/elite-debrief-modal";
 import { SALIHUB_GAMES, type SaliGame } from "@/src/games/registry";
 import {
   EliteRow,
-  ForgivenessCard,
   GameSheet,
-  GamesCarousel,
   HeaderIconButton,
   InfoIcon,
   InfoSheet,
-  PickRulesCard,
   PicksBlock,
   RibbonIcon,
   ScrollCue,
@@ -65,13 +66,27 @@ import { font, hub, useHubFonts } from "@/src/games/salihub/hub/theme";
 import Wheel, { WHEEL_STAND } from "@/src/games/salihub/hub/wheel";
 import SaliWordmark from "@/src/games/salihub/hub/wordmark";
 import { useSalihubSounds } from "@/src/games/salihub/sounds";
+import {
+  agoLabel,
+  bestLabel,
+  useHubStats,
+} from "@/src/games/salihub/hub/stats";
+import {
+  ForgivenessSwitch,
+  JumpBackIn,
+  PeekCard,
+  PosterCarousel,
+  SectionHead,
+  TierPath,
+  usePeekHint,
+} from "@/src/games/salihub/hub/touch";
 import { useT } from "@/src/i18n";
 import { useElu } from "@/src/lib/elu";
 import { useEntitlements } from "@/src/lib/entitlements";
 import { useGlobalForgiveness } from "@/src/lib/forgiveness";
 import { useSalihubPicks } from "@/src/lib/salihub-picks";
 import { TIER_ORDER, type Tier } from "@/src/lib/tier";
-import { warmIntros } from "@/src/games/salihub/intro";
+import { markEnteringGame, warmIntros } from "@/src/games/salihub/intro";
 
 const ALL_SLUGS: readonly string[] = SALIHUB_GAMES.map((g) => g.slug);
 const PER_SLICE = 360 / SALIHUB_GAMES.length;
@@ -115,6 +130,40 @@ export default function SalihubScreen() {
     warmIntros();
   }, []);
 
+  const stats = useHubStats();
+  const [showPeekHint, markPeekHintSeen] = usePeekHint();
+
+  // Draw the hub only once the picks, the tier, the forgiveness
+  // setting and your scores are all known. Before this, the screen briefly showed
+  // the defaults ("2/2", empty slots) and then redrew twice as each
+  // value arrived. Once ready it stays ready, so a background
+  // refresh of the tier never blanks the screen.
+  const [ready, setReady] = useState(false);
+  const dataReady =
+    fontsReady &&
+    picksApi.loaded &&
+    !ent.loading &&
+    forgivenessApi.loaded &&
+    stats.loaded;
+  if (dataReady && !ready) setReady(true);
+  // Safety net: never hold the hub back for more than 1.5 s, even if
+  // a store is slow to answer.
+  useEffect(() => {
+    if (ready) return;
+    const id = setTimeout(() => setReady(true), 1500);
+    return () => clearTimeout(id);
+  }, [ready]);
+  const [reveal] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (!ready) return;
+    Animated.timing(reveal, {
+      toValue: 1,
+      duration: 260,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [ready, reveal]);
+
   const picks = picksApi.picks;
   const slotCount = picksApi.slotCount;
   const slotsLeft = Math.max(0, slotCount - picks.length);
@@ -146,6 +195,7 @@ export default function SalihubScreen() {
 
   // ---- UI state -----------------------------------------------------------
   const [sheetSlug, setSheetSlug] = useState<string | null>(null);
+  const [peekSlug, setPeekSlug] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [debriefOpen, setDebriefOpen] = useState(false);
   const [flashSlug, setFlashSlug] = useState<string | null>(null);
@@ -327,8 +377,23 @@ export default function SalihubScreen() {
   }, []);
   const playGame = useCallback((g: SaliGame) => {
     setSheetSlug(null);
+    setPeekSlug(null);
     router.push(`/salihub/${g.slug}` as never);
   }, []);
+  // Straight into a run (hold-to-peek "Play now", "Jump back in").
+  const playNow = useCallback((g: SaliGame) => {
+    setPeekSlug(null);
+    markEnteringGame(g.slug);
+    router.push(`/salihub/${g.slug}/play` as never);
+  }, []);
+  const openPeek = useCallback(
+    (g: SaliGame) => {
+      if (spinPhaseRef.current !== "idle") return;
+      markPeekHintSeen();
+      setPeekSlug(g.slug);
+    },
+    [markPeekHintSeen],
+  );
   const lockFromSheet = useCallback(
     (g: SaliGame) => {
       if (!picksApi.canPick(g.slug)) return;
@@ -434,7 +499,14 @@ export default function SalihubScreen() {
     headerRight,
   };
 
-  if (!fontsReady) {
+  const peekGame = peekSlug
+    ? (SALIHUB_GAMES.find((g) => g.slug === peekSlug) ?? null)
+    : null;
+  const lastGame = stats.last
+    ? (SALIHUB_GAMES.find((g) => g.slug === stats.last?.slug) ?? null)
+    : null;
+
+  if (!ready) {
     return (
       <SafeAreaView style={styles.screen} edges={["bottom"]}>
         <Stack.Screen options={screenOptions} />
@@ -448,9 +520,9 @@ export default function SalihubScreen() {
   return (
     <SafeAreaView style={styles.screen} edges={["bottom"]}>
       <Stack.Screen options={screenOptions} />
-      <ScrollView
+      <Animated.ScrollView
         ref={scrollRef}
-        style={styles.scroll}
+        style={[styles.scroll, { opacity: reveal }]}
         onLayout={onViewport}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
@@ -501,7 +573,11 @@ export default function SalihubScreen() {
               nextTiers={nextTiers}
               showTopUp={slotCount < SALIHUB_GAMES.length}
               showNextRow={!compact}
+              compact={compact}
+              stats={stats.bySlug}
+              showHint={showPeekHint}
               onOpen={playGame}
+              onHold={openPeek}
             />
 
             {!compact ? (
@@ -517,19 +593,54 @@ export default function SalihubScreen() {
 
           {/* ===== Below the fold ===== */}
           <View style={styles.more}>
-            <ForgivenessCard
-              mode={forgivenessApi.mode}
-              onSet={(m) => void forgivenessApi.setAll(m)}
-            />
-            <GamesCarousel
-              games={SALIHUB_GAMES}
-              picks={picks}
-              onOpen={openSheet}
-            />
-            <PickRulesCard steps={ladder} />
+            {lastGame && stats.last ? (
+              <JumpBackIn
+                game={lastGame}
+                level={stats.last.level}
+                best={bestLabel(stats.bySlug[lastGame.slug])}
+                ago={agoLabel(stats.last.at)}
+                onPress={() => playNow(lastGame)}
+              />
+            ) : null}
+
+            <View>
+              <SectionHead
+                eyebrow={t("salihub.heroEyebrow")}
+                title={t("salihub.heroTitle")}
+                body={t("salihub.hub.gamesBody")}
+              />
+              <PosterCarousel
+                games={SALIHUB_GAMES}
+                picks={picks}
+                stats={stats.bySlug}
+                width={contentW}
+                onOpen={openSheet}
+              />
+            </View>
+
+            <View style={styles.block}>
+              <SectionHead
+                eyebrow={t("salihub.hub.forgEyebrow")}
+                title={t("salihub.hub.forgTitle")}
+                body={t("salihub.hub.forgBody")}
+              />
+              <ForgivenessSwitch
+                mode={forgivenessApi.mode}
+                onSet={(m) => void forgivenessApi.setAll(m)}
+              />
+            </View>
+
+            <View style={styles.block}>
+              <SectionHead
+                eyebrow={t("salihub.hub.rulesEyebrow")}
+                title={t("salihub.rulesHeader")}
+              />
+              <TierPath steps={ladder} />
+              <Text style={styles.rulesLine}>{t("salihub.hub.rulesLine")}</Text>
+            </View>
           </View>
         </View>
-      </ScrollView>
+      </Animated.ScrollView>
 
       <SpinResult
         game={landedGame}
@@ -545,6 +656,7 @@ export default function SalihubScreen() {
 
       <GameSheet
         game={sheetGame}
+        stat={sheetGame ? stats.bySlug[sheetGame.slug] : undefined}
         picked={sheetGame ? picks.includes(sheetGame.slug) : false}
         slotsLeft={slotsLeft}
         nextSlot={picks.length + 1}
@@ -552,6 +664,16 @@ export default function SalihubScreen() {
         onClose={() => setSheetSlug(null)}
         onPlay={playGame}
         onLock={lockFromSheet}
+      />
+
+      <PeekCard
+        game={peekGame}
+        index={peekGame ? SALIHUB_GAMES.indexOf(peekGame) : 0}
+        total={SALIHUB_GAMES.length}
+        stat={peekGame ? stats.bySlug[peekGame.slug] : undefined}
+        onClose={() => setPeekSlug(null)}
+        onPlay={playNow}
+        onPage={playGame}
       />
 
       <InfoSheet
@@ -599,5 +721,13 @@ const styles = StyleSheet.create({
     gap: 8,
     marginRight: Platform.OS === "web" ? 12 : 0,
   },
-  more: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32, gap: 24 },
+  // One rhythm below the fold: the same 40 pt between every section.
+  more: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 48, gap: 40 },
+  block: { gap: 16 },
+  rulesLine: {
+    ...font.body,
+    fontSize: 13,
+    lineHeight: 19,
+    color: hub.inkFaint,
+  },
 });

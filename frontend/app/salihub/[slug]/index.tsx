@@ -41,18 +41,12 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Svg, { Circle, Path, Rect } from "react-native-svg";
 
-import { SALIHUB_GAMES, gameBySlug, type SaliGame } from "@/src/games/registry";
+import { SALIHUB_GAMES, gameBySlug } from "@/src/games/registry";
 import { font, hub, useHubFonts } from "@/src/games/salihub/hub/theme";
 import { LIVING_HEROES } from "@/src/games/salihub/heroes";
 import { feel, withFeel } from "@/src/games/salihub/feel";
 import { markEnteringGame, useGameIntro } from "@/src/games/salihub/intro";
-import ShipLaunchpad from "@/src/games/space/ship-launchpad";
-import JetHero from "@/src/games/air/jet-hero";
-import RacecarHero from "@/src/games/land/racecar-hero";
-import SubmersibleHero from "@/src/games/innards/submersible-hero";
-import BoatHero from "@/src/games/high-seas/boat-hero";
-import SubHeroExterior from "@/src/games/underwater/sub-hero-exterior";
-import BabyHero from "@/src/games/bonus/baby-hero";
+import { HERO, HeroArt } from "@/src/games/salihub/art";
 import { getRuns as getSpaceRuns } from "@/src/games/space/highscores";
 import { getRuns as getAirRuns } from "@/src/games/air/highscores";
 import { getRuns as getLandRuns } from "@/src/games/land/highscores";
@@ -130,131 +124,6 @@ const RUN_LOADERS: Record<string, () => Promise<Run[]>> = {
   underwater: getUnderwaterRuns as () => Promise<Run[]>,
   bonus: getBonusRuns as () => Promise<Run[]>,
 };
-
-// ---- Hero art -------------------------------------------------------------
-// "scene" art is a full picture (sky, sea, room) and covers the hero.
-// "object" art is a vehicle on its own; it floats on a soft stage
-// gradient tinted to the game's world.
-type HeroSpec = {
-  kind: "scene" | "object";
-  /** viewBox aspect (w / h) of the art component. */
-  aspect: number;
-  /** Colour behind the status bar / at the art's top edge. */
-  top: string;
-  /** Light status-bar text over dark art. */
-  dark?: boolean;
-  /** Object art only: stage gradient and size. */
-  stage?: [string, string, string];
-  scale?: number;
-  nudge?: number;
-  /** Per-game accents for the sheet. */
-  iconTop: string;
-  ink: string;
-  wash: string;
-};
-
-const HERO: Record<string, HeroSpec> = {
-  space: {
-    kind: "scene",
-    aspect: 280 / 220,
-    top: "#06020F",
-    dark: true,
-    iconTop: "#4B46A8",
-    ink: "#3B358F",
-    wash: "#E6E5F5",
-  },
-  air: {
-    kind: "object",
-    aspect: 320 / 200,
-    top: "#BFE1F7",
-    stage: ["#BFE1F7", "#DDEFFA", "#F4F1EA"],
-    scale: 0.92,
-    nudge: 0,
-    iconTop: "#38A3DA",
-    ink: "#0369A1",
-    wash: "#E0F0FA",
-  },
-  land: {
-    kind: "object",
-    aspect: 1000 / 560,
-    top: "#DCEEDD",
-    stage: ["#DCEEDD", "#ECF3E3", "#F3EEE2"],
-    scale: 1.12,
-    nudge: 0,
-    iconTop: "#4CB36E",
-    ink: "#15803D",
-    wash: "#E2F3E7",
-  },
-  innards: {
-    kind: "object",
-    aspect: 280 / 160,
-    top: "#F8DEC0",
-    stage: ["#F8DEC0", "#FAE9D4", "#F6EEE3"],
-    scale: 0.9,
-    nudge: 0,
-    iconTop: "#E08A3C",
-    ink: "#A44D08",
-    wash: "#FBEBD8",
-  },
-  "high-seas": {
-    kind: "scene",
-    aspect: 280 / 160,
-    top: "#DFF2FE",
-    iconTop: "#3AA89E",
-    ink: "#0F766E",
-    wash: "#DDF3F0",
-  },
-  underwater: {
-    kind: "scene",
-    aspect: 280 / 160,
-    top: "#5FA4F9",
-    dark: true,
-    iconTop: "#5B8CF0",
-    ink: "#1D4ED8",
-    wash: "#E1E9FB",
-  },
-  bonus: {
-    kind: "scene",
-    aspect: 280 / 160,
-    top: "#FEF3C6",
-    iconTop: "#A879F5",
-    ink: "#6D28D9",
-    wash: "#EFE7FD",
-  },
-};
-
-function HeroArt({
-  game,
-  width,
-  height,
-}: {
-  game: SaliGame;
-  width: number;
-  height: number;
-}) {
-  switch (game.slug) {
-    case "space":
-      return <ShipLaunchpad width={width} height={height} igniting />;
-    case "air":
-      return <JetHero width={width} height={height} accent={game.accent} />;
-    case "land":
-      return <RacecarHero width={width} height={height} accent={game.accent} />;
-    case "innards":
-      return (
-        <SubmersibleHero width={width} height={height} accent={game.accent} />
-      );
-    case "high-seas":
-      return <BoatHero width={width} height={height} accent={game.accent} />;
-    case "underwater":
-      return (
-        <SubHeroExterior width={width} height={height} accent={game.accent} />
-      );
-    case "bonus":
-      return <BabyHero width={width} height={height} accent={game.accent} />;
-    default:
-      return null;
-  }
-}
 
 /** Gentle idle float for object art; off when Reduce Motion is on. */
 function useFloat(): Animated.Value {

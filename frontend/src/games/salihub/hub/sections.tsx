@@ -8,7 +8,6 @@ import {
   Easing,
   Modal,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -18,30 +17,16 @@ import Svg, { Circle, Path, Rect } from "react-native-svg";
 import type { SaliGame } from "@/src/games/registry";
 import { useT } from "@/src/i18n";
 import GameIcon from "./game-icon";
+import { ArtStage } from "../art";
 import { withFeel } from "../feel";
 import HubSheet from "./sheet";
+import { bestLabel, type GameStat } from "./stats";
+import { PickTile } from "./touch";
 import { font, hub, liftShadow, softShadow } from "./theme";
 
 // ---------------------------------------------------------------
 // Shared bits
 // ---------------------------------------------------------------
-
-function HeartIcon({
-  size = 13,
-  color = hub.heart,
-}: {
-  size?: number;
-  color?: string;
-}) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24">
-      <Path
-        d="M12 21s-7.5-4.6-9.5-9.3C1.1 8.3 3.3 5 6.7 5c2 0 3.5 1.1 5.3 3 1.8-1.9 3.3-3 5.3-3 3.4 0 5.6 3.3 4.2 6.7C19.5 16.4 12 21 12 21z"
-        fill={color}
-      />
-    </Svg>
-  );
-}
 
 export function RibbonIcon({
   size = 20,
@@ -336,7 +321,11 @@ export function PicksBlock({
   nextTiers,
   showTopUp,
   showNextRow,
+  compact,
+  stats,
+  showHint,
   onOpen,
+  onHold,
 }: {
   slotCount: number;
   picks: readonly string[];
@@ -345,12 +334,22 @@ export function PicksBlock({
   nextTiers: readonly string[];
   showTopUp: boolean;
   showNextRow: boolean;
+  compact: boolean;
+  stats: Record<string, GameStat>;
+  showHint: boolean;
   onOpen: (g: SaliGame) => void;
+  onHold: (g: SaliGame) => void;
 }) {
   const t = useT();
   const done = picks.length >= slotCount;
   const cols = slotCount <= 5 ? slotCount : 4;
-  const showTitles = cols <= 3;
+  const tileH = compact ? 60 : 78;
+  const more =
+    nextTiers.length > 0
+      ? t("salihub.hub.moreSlotsNext", { tier: nextTiers[0] })
+      : showTopUp
+        ? t("salihub.hub.moreSlotsElite")
+        : null;
   return (
     <View style={styles.picks} testID="salihub-slots">
       <View style={styles.picksHead}>
@@ -373,40 +372,27 @@ export function PicksBlock({
           return (
             <View key={`slot-${i}`} style={[styles.slotCell, { width: basis }]}>
               {g ? (
-                <Pressable
-                  onPress={withFeel(() => onOpen(g))}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Play ${g.title}`}
+                <PickTile
+                  game={g}
+                  best={bestLabel(stats[g.slug])}
+                  height={tileH}
+                  showBest={!compact}
+                  showTitle={cols <= 3}
+                  flash={flashSlug === g.slug}
+                  sheenDelay={i * 1300}
+                  onTap={() => onOpen(g)}
+                  onHold={() => onHold(g)}
                   testID={`salihub-slot-${i}`}
-                  style={({ pressed }) => [
-                    styles.slotFilled,
-                    {
-                      backgroundColor: g.accent,
-                      justifyContent: showTitles ? "flex-start" : "center",
-                      borderColor:
-                        flashSlug === g.slug ? hub.gold : "transparent",
-                    },
-                    pressed && styles.pressedDown,
-                  ]}
-                >
-                  <Text style={styles.slotLetter}>{g.letter}</Text>
-                  {showTitles ? (
-                    <View style={styles.slotTexts}>
-                      <Text style={styles.slotTitle} numberOfLines={1}>
-                        {g.title}
-                      </Text>
-                      <Text style={styles.slotPlay}>
-                        {t("salihub.hub.playArrow")}
-                      </Text>
-                    </View>
-                  ) : null}
-                </Pressable>
+                />
               ) : (
-                <View style={styles.slotEmpty} testID={`salihub-slot-${i}`}>
+                <View
+                  style={[styles.slotEmpty, { height: tileH }]}
+                  testID={`salihub-slot-${i}`}
+                >
                   <Text style={styles.slotEmptyTitle}>
                     {t("salihub.hub.slotN", { n: i + 1 })}
                   </Text>
-                  {showTitles ? (
+                  {cols <= 3 ? (
                     <Text style={styles.slotEmptySub}>
                       {t("salihub.hub.spinToFill")}
                     </Text>
@@ -417,21 +403,16 @@ export function PicksBlock({
           );
         })}
       </View>
-      {showNextRow && (nextTiers.length > 0 || showTopUp) ? (
+      {showNextRow ? (
         <View style={styles.nextRow}>
-          <LockIcon />
-          <Text style={styles.nextLabel}>{t("salihub.hub.moreSlots")}</Text>
-          {nextTiers.map((name) => (
-            <View key={name} style={styles.nextChip}>
-              <Text style={styles.nextChipText} numberOfLines={1}>
-                +1 {name}
-              </Text>
-            </View>
-          ))}
-          {nextTiers.length === 0 && showTopUp ? (
-            <View style={styles.nextChip}>
-              <Text style={styles.nextChipText}>
-                {t("salihub.hub.topUpChip")}
+          <Text style={styles.nextLabel} numberOfLines={1}>
+            {showHint && picks.length > 0 ? t("salihub.hub.peekHint") : ""}
+          </Text>
+          {more ? (
+            <View style={styles.nextMore}>
+              <LockIcon />
+              <Text style={styles.nextLabel} numberOfLines={1}>
+                {more}
               </Text>
             </View>
           ) : null}
@@ -559,163 +540,6 @@ export function ScrollCue({ onPress }: { onPress: () => void }) {
 }
 
 // ---------------------------------------------------------------
-// Forgiveness
-// ---------------------------------------------------------------
-
-export function ForgivenessCard({
-  mode,
-  onSet,
-}: {
-  mode: "high" | "low" | "mixed";
-  onSet: (m: "high" | "low") => void;
-}) {
-  const t = useT();
-  const option = (m: "high" | "low") => {
-    const on = mode === m;
-    return (
-      <Pressable
-        key={m}
-        onPress={withFeel(() => onSet(m), "select")}
-        accessibilityRole="radio"
-        accessibilityState={{ selected: on }}
-        testID={`salihub-forgiveness-${m}`}
-        style={({ pressed }) => [
-          styles.forgOpt,
-          {
-            borderColor: on ? hub.brand : hub.line,
-            backgroundColor: on ? hub.brandTint : hub.card,
-          },
-          pressed && styles.pressedDown,
-        ]}
-      >
-        <View style={styles.forgOptHead}>
-          <Text style={styles.forgOptTitle}>
-            {m === "high"
-              ? t("salihub.hub.forgHigh")
-              : t("salihub.hub.forgLow")}
-          </Text>
-          <View style={styles.hearts}>
-            {Array.from({ length: m === "high" ? 3 : 1 }).map((_, i) => (
-              <HeartIcon key={i} />
-            ))}
-          </View>
-        </View>
-        <Text style={styles.forgOptBody}>
-          {m === "high"
-            ? t("salihub.hub.forgHighBody")
-            : t("salihub.hub.forgLowBody")}
-        </Text>
-      </Pressable>
-    );
-  };
-  return (
-    <View style={styles.card} testID="salihub-forgiveness">
-      <View style={styles.cardHead}>
-        <View style={styles.cardHeadLeft}>
-          <HeartIcon size={18} color={hub.brand} />
-          <Text style={styles.cardTitle} accessibilityRole="header">
-            {t("salihub.hub.forgTitle")}
-          </Text>
-        </View>
-        <Text style={styles.cardKicker}>{t("salihub.hub.forgAll")}</Text>
-      </View>
-      <View style={styles.forgRow} accessibilityRole="radiogroup">
-        {option("high")}
-        {option("low")}
-      </View>
-      {mode === "mixed" ? (
-        <View style={styles.mixed}>
-          <Text style={styles.mixedText}>{t("salihub.hub.forgMixed")}</Text>
-        </View>
-      ) : null}
-      <Text style={styles.cardNote}>{t("salihub.hub.forgTip")}</Text>
-    </View>
-  );
-}
-
-// ---------------------------------------------------------------
-// Seven games carousel
-// ---------------------------------------------------------------
-
-const GAME_CARD_W = 148;
-const GAME_CARD_GAP = 12;
-
-export function GamesCarousel({
-  games,
-  picks,
-  onOpen,
-}: {
-  games: readonly SaliGame[];
-  picks: readonly string[];
-  onOpen: (g: SaliGame) => void;
-}) {
-  const t = useT();
-  return (
-    <View style={styles.section} testID="salihub-legend">
-      <Text style={styles.eyebrow}>{t("salihub.heroEyebrow")}</Text>
-      <Text style={styles.sectionTitle} accessibilityRole="header">
-        {t("salihub.heroTitle")}
-      </Text>
-      <Text style={styles.sectionBody}>{t("salihub.hub.gamesBody")}</Text>
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        snapToInterval={GAME_CARD_W + GAME_CARD_GAP}
-        decelerationRate="fast"
-        style={styles.carousel}
-        contentContainerStyle={styles.carouselContent}
-      >
-        {games.map((g) => {
-          const picked = picks.includes(g.slug);
-          return (
-            <Pressable
-              key={g.slug}
-              onPress={withFeel(() => onOpen(g))}
-              accessibilityRole="button"
-              accessibilityLabel={`${g.title}. ${g.tagline}. ${picked ? "Picked" : "Available"}`}
-              testID={`salihub-game-card-${g.slug}`}
-              style={({ pressed }) => [
-                styles.gameCard,
-                pressed && styles.pressedDown,
-              ]}
-            >
-              <View style={styles.gameCardTop}>
-                <View style={[styles.gameTile, { backgroundColor: g.accent }]}>
-                  <Text style={styles.gameTileLetter}>{g.letter}</Text>
-                </View>
-                <View
-                  style={[
-                    styles.gameChip,
-                    { backgroundColor: picked ? g.accentSoft : "#F5EEE6" },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.gameChipText,
-                      { color: picked ? g.accent : hub.inkMuted },
-                    ]}
-                  >
-                    {picked
-                      ? t("salihub.hub.chipPicked")
-                      : t("salihub.hub.chipAvailable")}
-                  </Text>
-                </View>
-              </View>
-              <Text style={styles.gameTitle} numberOfLines={1}>
-                {g.title}
-              </Text>
-              <Text style={styles.gameTag} numberOfLines={2}>
-                {g.tagline}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
-    </View>
-  );
-}
-
-// ---------------------------------------------------------------
 // How picks work (tier track) — used inline and in the info sheet
 // ---------------------------------------------------------------
 
@@ -762,19 +586,6 @@ export function TierTrack({ steps }: { steps: readonly LadderStep[] }) {
           </Text>
         </View>
       ))}
-    </View>
-  );
-}
-
-export function PickRulesCard({ steps }: { steps: readonly LadderStep[] }) {
-  const t = useT();
-  return (
-    <View style={styles.card}>
-      <Text style={styles.cardTitle} accessibilityRole="header">
-        {t("salihub.rulesHeader")}
-      </Text>
-      <TierTrack steps={steps} />
-      <Text style={styles.cardBody}>{t("salihub.hub.rulesLine")}</Text>
     </View>
   );
 }
@@ -879,11 +690,13 @@ export function GameSheet({
   slotsLeft,
   nextSlot,
   totalSlots,
+  stat,
   onClose,
   onPlay,
   onLock,
 }: {
   game: SaliGame | null;
+  stat?: GameStat;
   picked: boolean;
   slotsLeft: number;
   nextSlot: number;
@@ -908,6 +721,7 @@ export function GameSheet({
           slotsLeft={slotsLeft}
           nextSlot={nextSlot}
           totalSlots={totalSlots}
+          stat={stat}
           onPlay={onPlay}
           onLock={onLock}
         />
@@ -922,6 +736,7 @@ function GameSheetBody({
   slotsLeft,
   nextSlot,
   totalSlots,
+  stat,
   onPlay,
   onLock,
 }: {
@@ -930,13 +745,24 @@ function GameSheetBody({
   slotsLeft: number;
   nextSlot: number;
   totalSlots: number;
+  stat?: GameStat;
   onPlay: (g: SaliGame) => void;
   onLock: (g: SaliGame) => void;
 }) {
   const t = useT();
   const [confirming, setConfirming] = useState(false);
+  const [artW, setArtW] = useState(0);
+  const best = bestLabel(stat);
   return (
     <View style={styles.sheetBody}>
+      <View
+        style={styles.sheetArt}
+        onLayout={(e) => setArtW(Math.round(e.nativeEvent.layout.width))}
+      >
+        {artW > 0 ? (
+          <ArtStage game={game} width={artW} height={150} fit={0.72} />
+        ) : null}
+      </View>
       <View style={styles.gameHead}>
         <View style={[styles.gameHeadTile, { backgroundColor: game.accent }]}>
           <Text style={styles.gameHeadLetter}>{game.letter}</Text>
@@ -948,6 +774,22 @@ function GameSheetBody({
         <GameIcon slug={game.slug} size={26} color={game.accent} />
       </View>
       <Text style={styles.sheetText}>{game.hero}</Text>
+      {stat && stat.best != null ? (
+        <View style={styles.sheetStats}>
+          <View style={styles.sheetStat}>
+            <Text style={styles.sheetStatLabel}>
+              {t("salihub.hub.sheetBest")}
+            </Text>
+            <Text style={styles.sheetStatValue}>{best}</Text>
+          </View>
+          <View style={styles.sheetStat}>
+            <Text style={styles.sheetStatLabel}>
+              {t("salihub.hub.sheetTop")}
+            </Text>
+            <Text style={styles.sheetStatValue}>{stat.topLevel}</Text>
+          </View>
+        </View>
+      ) : null}
       {picked ? (
         <PrimaryButton
           label={`${t("salihub.play")} ${game.title}`}
@@ -1240,26 +1082,6 @@ const styles = StyleSheet.create({
   picksCount: { ...font.bodyBold, fontSize: 13, color: hub.inkMuted },
   slotGrid: { flexDirection: "row", flexWrap: "wrap", marginHorizontal: -4 },
   slotCell: { padding: 4 },
-  slotFilled: {
-    height: 60,
-    borderRadius: 16,
-    borderWidth: 3,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 10,
-    overflow: "hidden",
-    boxShadow: "0px 3px 0px rgba(0, 0, 0, 0.18)",
-  },
-  slotLetter: {
-    ...font.display,
-    fontSize: 26,
-    lineHeight: 30,
-    color: "#FFFFFF",
-  },
-  slotTexts: { flexShrink: 1, minWidth: 0 },
-  slotTitle: { ...font.bodyHeavy, fontSize: 14, color: "#FFFFFF" },
-  slotPlay: { ...font.bodyBold, fontSize: 12, color: "rgba(255,255,255,0.9)" },
   slotEmpty: {
     height: 60,
     borderRadius: 16,
@@ -1275,21 +1097,17 @@ const styles = StyleSheet.create({
   nextRow: {
     flexDirection: "row",
     alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    marginTop: 8,
+  },
+  nextMore: {
+    flexDirection: "row",
+    alignItems: "center",
     gap: 6,
-    marginTop: 6,
-    flexWrap: "wrap",
+    flexShrink: 1,
   },
   nextLabel: { ...font.bodyBold, fontSize: 12, color: hub.inkFaint },
-  nextChip: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderStyle: "dashed",
-    borderColor: hub.lineDashed,
-    backgroundColor: "rgba(255,255,255,0.6)",
-  },
-  nextChipText: { ...font.bodyBold, fontSize: 12, color: hub.inkFaint },
 
   elite: {
     marginHorizontal: 20,
@@ -1357,28 +1175,6 @@ const styles = StyleSheet.create({
   },
   cardNote: { ...font.body, fontSize: 13, lineHeight: 19, color: hub.inkMuted },
   cardBody: { ...font.body, fontSize: 14, lineHeight: 21, color: hub.inkSoft },
-  forgRow: { flexDirection: "row", gap: 10 },
-  forgOpt: { flex: 1, borderRadius: 16, borderWidth: 2, padding: 12, gap: 6 },
-  forgOptHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  forgOptTitle: { ...font.bodyHeavy, fontSize: 15, color: hub.ink },
-  hearts: { flexDirection: "row", gap: 2 },
-  forgOptBody: { ...font.body, fontSize: 13, lineHeight: 18, color: "#5A4034" },
-  mixed: {
-    backgroundColor: hub.warnBg,
-    borderRadius: 12,
-    paddingVertical: 9,
-    paddingHorizontal: 12,
-  },
-  mixedText: {
-    ...font.bodyBold,
-    fontSize: 13,
-    lineHeight: 18,
-    color: hub.warnInk,
-  },
 
   section: { gap: 6 },
   eyebrow: {
@@ -1389,46 +1185,6 @@ const styles = StyleSheet.create({
   },
   sectionTitle: { ...font.displaySemi, fontSize: 22, color: hub.ink },
   sectionBody: { ...font.body, fontSize: 14, lineHeight: 21, color: "#5A4034" },
-  carousel: { marginHorizontal: -20, marginTop: 8 },
-  carouselContent: {
-    paddingHorizontal: 20,
-    paddingVertical: 6,
-    gap: GAME_CARD_GAP,
-  },
-  gameCard: {
-    width: GAME_CARD_W,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: hub.line,
-    backgroundColor: hub.card,
-    padding: 14,
-    gap: 6,
-    ...softShadow,
-  },
-  gameCardTop: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "flex-start",
-    marginBottom: 4,
-  },
-  gameTile: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  gameTileLetter: { ...font.display, fontSize: 26, color: "#FFFFFF" },
-  gameChip: { borderRadius: 999, paddingHorizontal: 8, paddingVertical: 2 },
-  gameChipText: { ...font.bodyHeavy, fontSize: 11 },
-  gameTitle: { ...font.bodyHeavy, fontSize: 15, color: hub.ink },
-  gameTag: {
-    ...font.body,
-    fontSize: 13,
-    lineHeight: 17,
-    color: hub.inkMuted,
-    minHeight: 34,
-  },
 
   track: { flexDirection: "row", gap: 6 },
   trackStep: {
@@ -1450,6 +1206,28 @@ const styles = StyleSheet.create({
   trackState: { ...font.bodyBold, fontSize: 11 },
 
   sheetBody: { gap: 14, paddingBottom: 4 },
+  sheetArt: { height: 150, borderRadius: 20, overflow: "hidden" },
+  sheetStats: { flexDirection: "row", gap: 10 },
+  sheetStat: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: hub.card,
+    borderWidth: 1,
+    borderColor: hub.line,
+  },
+  sheetStatLabel: {
+    ...font.bodyHeavy,
+    fontSize: 11,
+    letterSpacing: 1,
+    color: hub.inkFaint,
+  },
+  sheetStatValue: {
+    ...font.bodyHeavy,
+    fontSize: 17,
+    color: hub.ink,
+    marginTop: 2,
+  },
   sheetTitle: { ...font.display, fontSize: 22, color: hub.ink },
   sheetText: { ...font.body, fontSize: 15, lineHeight: 22, color: hub.inkSoft },
   sheetNote: {
