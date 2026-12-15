@@ -77,6 +77,8 @@ export function undoTableSplits(html: string): string {
  *   • `data-mee-density-tagged` markers from mid-doc density pills
  *   • `data-mee-edit-request` — transient pill edit requests
  *   • `mee-density-{compact,comfortable,roomy}` transient classes
+ *   • `data-mee-cell` / `data-mee-wide` — caret-cell and wide-table
+ *     marks from the writing surface
  */
 export function stripDocLegend(html: string): string {
   if (!html) return html;
@@ -91,7 +93,10 @@ export function stripDocLegend(html: string): string {
     .replace(/<div\s+[^>]*class="[^"]*mee-footnotes[^"]*"[^>]*>[\s\S]*?<\/div>\s*/gi, "")
     .replace(/\s+data-mee-split-(?:origin|continuation)="[^"]*"/gi, "")
     .replace(/\s+data-mee-density-tagged="[^"]*"/gi, "")
-    .replace(/\s+data-mee-edit-request="[^"]*"/gi, "");
+    .replace(/\s+data-mee-edit-request="[^"]*"/gi, "")
+    // Editor-only marks from writing-surface.ts: the table cell holding
+    // the caret, and tables that scroll sideways on a phone.
+    .replace(/\s+data-mee-(?:cell|wide)="[^"]*"/gi, "");
   // Also unwrap any density-tagged classes added as transient scopes
   // (they live on the writer's actual blocks, not injected siblings).
   out = out.replace(

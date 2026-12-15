@@ -3,19 +3,11 @@
 // visuals can evolve without touching the editor screen.
 
 export const PAGINATOR_CSS = `
-      /* ---------- Page width lock ----------
-         When on, clamps the editor body to the physical page width
-         (Letter 816 px, A4 794 px, etc.) and centres it in the WebView.
-         Lines wrap in the same places they will in print — true WYSIWYG. */
-      body.mee-width-lock {
-        max-width: var(--mee-page-w, 816px);
-        margin-left: auto;
-        margin-right: auto;
-        box-shadow: 0 0 0 1px rgba(185, 175, 151, 0.35),
-                    0 8px 24px rgba(0, 0, 0, 0.06);
-        padding-left: 48px;
-        padding-right: 48px;
-      }
+      /* Page width lock / page-frame body rules used to live here.
+         They were nested inside pell's .pell-content block, so they
+         never applied; now that this sheet is a real top-level style
+         they would paint the paper beige in every reading theme, so
+         they are gone. Page gaps are styled in writing-surface.ts. */
 
       /* ---------- App-wide "— page break —" divider ---------- */
       .mee-page-break-marker {
@@ -110,26 +102,10 @@ export const PAGINATOR_CSS = `
       .mee-density-comfortable { font-size: 1em; line-height: 1.6; }
       .mee-density-roomy { font-size: 1.1em; line-height: 1.8; }
 
-      /* ---------- Page frames ----------
-         Subtle horizontal rules at every page boundary and a faint
-         "paper" tint differentiation. Non-printing. */
-      body.mee-pages-on {
-        background:
-          repeating-linear-gradient(
-            to bottom,
-            rgba(255, 253, 247, 0) 0,
-            rgba(255, 253, 247, 0) calc(var(--mee-page-h, 912px) - 1px),
-            rgba(185, 175, 151, 0.08) calc(var(--mee-page-h, 912px) - 1px),
-            rgba(185, 175, 151, 0.08) var(--mee-page-h, 912px)
-          ),
-          #FDFCF8;
-      }
-
       @media print {
         .mee-page-break-marker { display: none !important; }
         .mee-running-header { display: none !important; }
         .mee-doc-legend { display: none !important; }
-        body.mee-pages-on { background: #FFFFFF !important; }
       }
 
       /* ---------- Doc-state legend chip ---------- */
