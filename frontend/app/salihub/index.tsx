@@ -140,36 +140,6 @@ export default function SalihubScreen() {
   // the defaults ("2/2", empty slots) and then redrew twice as each
   // value arrived. Once ready it stays ready, so a background
   // refresh of the tier never blanks the screen.
-  const [ready, setReady] = useState(false);
-  const dataReady =
-    fontsReady &&
-    picksApi.loaded &&
-    !ent.loading &&
-    forgivenessApi.loaded &&
-    stats.loaded;
-  if (dataReady && !ready) setReady(true);
-  // Safety net: never hold the hub back for more than 1.5 s, even if
-  // a store is slow to answer.
-  useEffect(() => {
-    if (ready) return;
-    const id = setTimeout(() => setReady(true), 1500);
-    return () => clearTimeout(id);
-  }, [ready]);
-  const [reveal] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    if (!ready) return;
-    Animated.timing(reveal, {
-      toValue: 1,
-      duration: 260,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [ready, reveal]);
-
-  const picks = picksApi.picks;
-  const slotCount = picksApi.slotCount;
-  const slotsLeft = Math.max(0, slotCount - picks.length);
-
   // ---- Layout measurement -------------------------------------------------
   const [viewportH, setViewportH] = useState(0);
   const [stageH, setStageH] = useState(0);
@@ -193,6 +163,47 @@ export default function SalihubScreen() {
     const h = Math.round(e.nativeEvent.layout.height);
     setStageH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
   }, []);
+  // Layout counts as settled once neither height has changed for a
+  // short beat (the header and safe area can nudge them once more).
+  const [layoutSettled, setLayoutSettled] = useState(false);
+  useEffect(() => {
+    if (layoutSettled || viewportH <= 0 || stageH <= 0) return;
+    const id = setTimeout(() => setLayoutSettled(true), 140);
+    return () => clearTimeout(id);
+  }, [layoutSettled, viewportH, stageH]);
+  const [ready, setReady] = useState(false);
+  const dataReady =
+    fontsReady &&
+    picksApi.loaded &&
+    !ent.loading &&
+    forgivenessApi.loaded &&
+    stats.loaded &&
+    // Wait for the first screen and the wheel's stage to be measured,
+    // or the wheel draws small and then grows into place.
+    layoutSettled;
+  if (dataReady && !ready) setReady(true);
+  // Safety net: never hold the hub back for more than 1.5 s, even if
+  // a store is slow to answer.
+  useEffect(() => {
+    if (ready) return;
+    const id = setTimeout(() => setReady(true), 1500);
+    return () => clearTimeout(id);
+  }, [ready]);
+  const [reveal] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    if (!ready) return;
+    Animated.timing(reveal, {
+      toValue: 1,
+      duration: 260,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [ready, reveal]);
+
+  const picks = picksApi.picks;
+  const slotCount = picksApi.slotCount;
+  const slotsLeft = Math.max(0, slotCount - picks.length);
+
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   // The lower blocks animate in once, the first time they come into view.
   const forgRef = useRef<React.ComponentRef<typeof View>>(null);
