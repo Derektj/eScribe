@@ -13,14 +13,31 @@
 import Feather from "@react-native-vector-icons/feather";
 import { useQuery } from "@tanstack/react-query";
 import { useBottomTabBarHeight } from "expo-router/build/react-navigation/bottom-tabs";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Modal, Platform, Pressable, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  useWindowDimensions,
+  View,
+} from "react-native";
+import { LinearGradient } from "expo-linear-gradient";
+import { TIER_INFO, type Tier } from "@/src/lib/iap";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/src/components/app-header";
 import { CoverArtStudio } from "@/src/components/cover-art-studio";
-import { CoverColourGrid, MoreColoursTile } from "@/src/components/cover-colour-grid";
+import {
+  CoverColourGrid,
+  MoreColoursTile,
+} from "@/src/components/cover-colour-grid";
 import { FontPreviewImage } from "@/src/components/font-preview-image";
 import { api } from "@/src/lib/api";
 import { useBackground } from "@/src/lib/background";
@@ -70,20 +87,231 @@ type CoverListItem = {
   icon: string;
   description: string;
   type?: string;
+  palette?: string | null;
 };
 
+// ─── Covers list (redesigned) ────────────────────────────────────────
+//
+// 34 covers are 8 kinds (Book, Report, Résumé…) each with colour
+// styles. Instead of one long list of near-identical rows, each kind is
+// one card: a live mini cover on the left, the kind's description, a
+// row of colour-style swatches, and "Customise & use". Nothing is
+// removed: every cover is still one tap away (swatch → preview →
+// Customise opens the same editor as before).
+
+const C_ORANGE = "#EA580C";
+const C_INK = "#1C1917";
+const C_MUTED = "#78716C";
+const C_CARD = "#FFFFFF";
+const C_TINT = "#FFEDD5";
+const C_SHADOW = {
+  shadowColor: "#7C2D12",
+  shadowOpacity: 0.07,
+  shadowRadius: 14,
+  shadowOffset: { width: 0, height: 6 },
+  elevation: 3,
+};
+
+// Palette names the generated cover styles use (backend PALETTES).
+const STYLE_SWATCH: Record<string, { bg: string; accent: string }> = {
+  "Ink & Fire": { bg: "#111111", accent: "#E63946" },
+  "Cobalt & Mustard": { bg: "#1E3A8A", accent: "#FBBF24" },
+  "Oxblood & Rose": { bg: "#7F1D1D", accent: "#F472B6" },
+  "Emerald & Brass": { bg: "#064E3B", accent: "#D4AF37" },
+  "Chalk & Magma": { bg: "#FFFFFF", accent: "#EA580C" },
+  "Peacock & Coral": { bg: "#164E63", accent: "#FB7185" },
+};
+const CLASSIC_SWATCH = { bg: "#FBF6EA", accent: "#3D2817" };
+
+const COVER_W = 940; // covers are drawn 940px wide
+const COVER_H = Math.round(COVER_W * 1.414);
+const THUMB_W = 108;
+const THUMB_H = Math.round(THUMB_W * 1.414);
+
+function coverThumbHtml(html: string) {
+  const k = (THUMB_W / COVER_W).toFixed(4);
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"><style>html,body{margin:0;padding:0;width:${THUMB_W}px;height:${THUMB_H}px;overflow:hidden;background:#fff}.wrap{width:${COVER_W}px;height:${COVER_H}px;overflow:hidden;transform:scale(${k});transform-origin:0 0}.wrap>section,.wrap>.mee-cover{min-height:${COVER_H}px!important;height:${COVER_H}px;box-sizing:border-box}</style></head><body><div class="wrap">${html}</div></body></html>`;
+}
+
+type CoverKind = {
+  key: string;
+  name: string;
+  icon: string;
+  description: string;
+  styles: CoverListItem[]; // classic first, then colour styles
+};
+
+function styleLabel(c: CoverListItem) {
+  if (c.palette) return c.palette;
+  const m = c.description?.match(/·\s*(.+)$/);
+  return m && /variant/i.test(c.description) ? m[1] : "Classic";
+}
+
+const CoverThumb = memo(function CoverThumb({ id }: { id: string }) {
+  const { data } = useQuery({
+    queryKey: ["template", id],
+    queryFn: () => api.getTemplate(id),
+    staleTime: 30 * 60 * 1000,
+    enabled: !!id,
+  });
+  const html = data?.html ? coverThumbHtml(data.html) : null;
+  if (!html) {
+    return (
+      <View style={cs.thumbLoading}>
+        <ActivityIndicator color={C_ORANGE} />
+      </View>
+    );
+  }
+  if (WebViewImpl) {
+    return (
+      <WebViewImpl
+        key={id}
+        originWhitelist={["*"]}
+        source={{ html }}
+        style={{ width: THUMB_W, height: THUMB_H, backgroundColor: "#fff" }}
+        scrollEnabled={false}
+        pointerEvents="none"
+        showsVerticalScrollIndicator={false}
+        showsHorizontalScrollIndicator={false}
+      />
+    );
+  }
+  return (
+    <iframe
+      key={id}
+      srcDoc={html}
+      title={id}
+      width={THUMB_W}
+      height={THUMB_H}
+      style={{ border: 0, display: "block", pointerEvents: "none" } as any}
+    />
+  );
+});
+
+function KindCard({
+  kind,
+  chosenId,
+  onOpen,
+}: {
+  kind: CoverKind;
+  chosenId: string;
+  onOpen: (id: string) => void;
+}) {
+  const chosenHere = kind.styles.find((s) => s.id === chosenId);
+  const [shownId, setShownId] = useState(chosenHere?.id ?? kind.styles[0].id);
+  // Follow the chosen cover when it changes from the editor.
+  const shown = kind.styles.find((s) => s.id === shownId) ?? kind.styles[0];
+  const inUse = !!chosenHere;
+  const tier = TIER_INFO[(shown.min_tier || "blueprint") as Tier]?.name ?? "";
+
+  return (
+    <View
+      style={[cs.kind, inUse && cs.kindInUse]}
+      testID={`cover-kind-${kind.key}`}
+    >
+      <Pressable
+        onPress={() => onOpen(shown.id)}
+        style={({ pressed }) => [cs.thumb, pressed && { opacity: 0.85 }]}
+        testID={`cover-option-${shown.id}`}
+        accessibilityLabel={`${kind.name}, ${styleLabel(shown)}. Customise`}
+      >
+        <CoverThumb id={shown.id} />
+      </Pressable>
+
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <View style={cs.kindTop}>
+          <Feather name={kind.icon as any} size={14} color={C_ORANGE} />
+          <Text style={cs.kindName} numberOfLines={1}>
+            {kind.name}
+          </Text>
+          {inUse ? (
+            <View style={cs.inUse}>
+              <Feather name="check" size={10} color="#fff" />
+              <Text style={cs.inUseText}>IN USE</Text>
+            </View>
+          ) : null}
+        </View>
+        <Text style={cs.kindDesc} numberOfLines={2}>
+          {kind.description}
+        </Text>
+
+        <View style={cs.swatchRow}>
+          {kind.styles.map((s) => {
+            const sw = s.palette
+              ? (STYLE_SWATCH[s.palette] ?? CLASSIC_SWATCH)
+              : CLASSIC_SWATCH;
+            const on = s.id === shown.id;
+            const picked = s.id === chosenId;
+            return (
+              <Pressable
+                key={s.id}
+                onPress={() => setShownId(s.id)}
+                hitSlop={4}
+                style={[cs.swatch, on && cs.swatchOn]}
+                testID={`cover-style-${s.id}`}
+                accessibilityLabel={`${kind.name} ${styleLabel(s)}`}
+              >
+                <View style={[cs.swatchFill, { backgroundColor: sw.bg }]}>
+                  <View
+                    style={[cs.swatchAccent, { backgroundColor: sw.accent }]}
+                  />
+                </View>
+                {picked ? (
+                  <View style={cs.swatchTick}>
+                    <Feather name="check" size={8} color="#fff" />
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={cs.styleName} numberOfLines={1}>
+          {styleLabel(shown)}
+          <Text style={cs.styleMeta}>
+            {"  ·  "}
+            {kind.styles.length} {kind.styles.length === 1 ? "style" : "styles"}
+            {tier ? `  ·  ${tier}` : ""}
+          </Text>
+        </Text>
+
+        <Pressable
+          onPress={() => onOpen(shown.id)}
+          style={({ pressed }) => [
+            cs.useBtn,
+            shown.id === chosenId && cs.useBtnGhost,
+            pressed && { opacity: 0.85 },
+          ]}
+          testID={`cover-use-${shown.id}`}
+        >
+          <Feather
+            name="sliders"
+            size={13}
+            color={shown.id === chosenId ? C_ORANGE : "#fff"}
+          />
+          <Text
+            style={[cs.useText, shown.id === chosenId && { color: C_ORANGE }]}
+          >
+            {shown.id === chosenId ? "Edit this cover" : "Customise & use"}
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 export default function CoverOptionsScreen() {
-  const styles = useStyles();
-  const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const tabBarHeight = useBottomTabBarHeight() ?? 0;
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
   const { bg } = useBackground();
   const prefs = useWriterPrefs();
+  const { width: winW, height: winH } = useWindowDimensions();
+  const short = winH < 500;
 
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [editingId, setEditingId] = useState<string>("");
   const [studioOpen, setStudioOpen] = useState(false);
+  const [kindFilter, setKindFilter] = useState<string>("all");
 
   const { data: templates, isLoading } = useQuery({
     queryKey: ["templates"],
@@ -94,11 +322,43 @@ export default function CoverOptionsScreen() {
     () =>
       (templates ?? [])
         .filter((t) => (t.type ?? "").toLowerCase() === "cover")
-        .map((t) => ({ ...t })),
+        .map((t) => ({ ...t }) as CoverListItem),
     [templates],
   );
 
+  const kinds = useMemo<CoverKind[]>(() => {
+    const map = new Map<string, CoverKind>();
+    for (const c of covers) {
+      const base = c.name.split(" · ")[0].trim();
+      const key = base.toLowerCase().replace(/[^a-z]+/g, "-");
+      let k = map.get(key);
+      if (!k) {
+        k = {
+          key,
+          name: base,
+          icon: c.icon,
+          description: c.description,
+          styles: [],
+        };
+        map.set(key, k);
+      }
+      const isClassic = !/ · v\d+$/i.test(c.name);
+      if (isClassic) {
+        k.icon = c.icon;
+        k.description = c.description;
+        k.styles.unshift(c);
+      } else {
+        k.styles.push(c);
+      }
+    }
+    return [...map.values()];
+  }, [covers]);
+
+  const shownKinds =
+    kindFilter === "all" ? kinds : kinds.filter((k) => k.key === kindFilter);
   const selectedCover = covers.find((c) => c.id === prefs.coverOptionId);
+  const photoCover = !!prefs.coverOptionId?.startsWith("coverart_");
+  const hasCover = !!selectedCover || photoCover;
 
   const openEditor = (id: string) => {
     setEditingId(id);
@@ -110,195 +370,182 @@ export default function CoverOptionsScreen() {
     await prefs.setCoverConfig(defaultCoverConfig());
   };
 
-  const renderCard = ({ item, index }: { item: CoverListItem; index: number }) => {
-    const selected = prefs.coverOptionId === item.id;
-    const letter = String.fromCharCode(65 + index); // A, B, C…
-    return (
-      <TouchableOpacity
-        style={[styles.card, selected && styles.cardSelected]}
-        onPress={() => openEditor(item.id)}
-        testID={`cover-option-${item.id}`}
-      >
-        <View style={styles.cardMeta}>
-          <View style={styles.cardLetter}>
-            <Text style={styles.cardLetterText}>{letter}</Text>
-          </View>
-          <View style={styles.cardIcon}>
+  const contentW = Math.min(winW - insets.left - insets.right, 760);
+
+  const header = (
+    <View>
+      <View style={cs.hero}>
+        <Text style={cs.eyebrow}>STEP 4 · OPTIONAL</Text>
+        <Text style={cs.title}>Covers</Text>
+        <Text style={[cs.lede, short && { display: "none" }]}>
+          A title page for the front of your next document. Every cover is free
+          and you can change its colours, font and text.
+        </Text>
+      </View>
+
+      {/* Your cover: what's in use, with edit / remove / skip */}
+      <View style={cs.current}>
+        <LinearGradient
+          colors={["#FB923C", "#EA580C", "#C2410C"]}
+          locations={[0, 0.6, 1]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+        <View style={cs.currentGloss} pointerEvents="none" />
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <Text style={cs.currentLabel}>YOUR COVER</Text>
+          <Text style={cs.currentName} numberOfLines={1}>
+            {selectedCover
+              ? selectedCover.name
+              : photoCover
+                ? "Custom photo cover"
+                : "No cover"}
+          </Text>
+          <Text style={cs.currentHint} numberOfLines={1}>
+            {hasCover
+              ? "Added to the front when you tap Start writing"
+              : prefs.coverStepDone
+                ? "Step done. Your document starts on page one"
+                : "Pick a style below, or carry on without one"}
+          </Text>
+        </View>
+        {selectedCover ? (
+          <Pressable
+            onPress={() => openEditor(selectedCover.id)}
+            style={cs.currentBtn}
+            testID="cover-current-edit"
+          >
+            <Feather name="sliders" size={14} color={C_ORANGE} />
+            <Text style={cs.currentBtnText}>Edit</Text>
+          </Pressable>
+        ) : null}
+        {hasCover ? (
+          <Pressable
+            onPress={() => {
+              skip();
+              // Clearing counts as an active choice of "none".
+              prefs.setCoverStepDone(true);
+            }}
+            style={cs.currentBtnGhost}
+            testID="cover-option-skip"
+            accessibilityLabel="Remove cover"
+          >
+            <Feather name="x" size={15} color="#fff" />
+          </Pressable>
+        ) : (
+          <Pressable
+            onPress={() => prefs.setCoverStepDone(true)}
+            disabled={prefs.coverStepDone}
+            style={[cs.currentBtn, prefs.coverStepDone && { opacity: 0.9 }]}
+            testID="cover-option-nocover-pill"
+            accessibilityLabel={
+              prefs.coverStepDone
+                ? "No cover, step done"
+                : "Continue without a cover"
+            }
+          >
             <Feather
-              name={item.icon as any}
-              size={16}
-              color={colors.brandPrimary}
+              name={prefs.coverStepDone ? "check-circle" : "skip-forward"}
+              size={14}
+              color={C_ORANGE}
             />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.cardName} numberOfLines={1}>
-              {item.name}
+            <Text style={cs.currentBtnText}>
+              {prefs.coverStepDone ? "Done" : "Skip"}
             </Text>
-            <Text style={styles.cardHint} numberOfLines={2}>
-              {item.description}
-            </Text>
-            <View style={styles.cardBadges}>
-              <View style={styles.freeBadge}>
-                <Text style={styles.freeBadgeText}>v1.00 · Blueprint</Text>
-              </View>
-              {selected ? (
-                <View style={styles.pickBadge}>
-                  <Feather
-                    name="check"
-                    size={10}
-                    color={colors.onBrandPrimary}
-                  />
-                  <Text style={styles.pickBadgeText}>Chosen</Text>
-                </View>
-              ) : null}
+          </Pressable>
+        )}
+      </View>
+
+      {/* Cover Art Studio: photo covers */}
+      <Pressable
+        style={({ pressed }) => [cs.studio, pressed && { opacity: 0.9 }]}
+        onPress={() => setStudioOpen(true)}
+        testID="cover-option-studio"
+      >
+        <View style={cs.studioIcon}>
+          <Feather name="camera" size={18} color="#fff" />
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text style={cs.studioTitle}>Cover Art Studio</Text>
+            <View style={cs.newBadge}>
+              <Text style={cs.newBadgeText}>NEW</Text>
             </View>
           </View>
-          <Feather
-            name="sliders"
-            size={18}
-            color={selected ? colors.brandPrimary : colors.muted}
-          />
+          <Text style={cs.studioHint} numberOfLines={2}>
+            Turn any photo into a full-page cover with your title.
+          </Text>
         </View>
-      </TouchableOpacity>
-    );
-  };
+        <Feather name="arrow-right" size={18} color="#FDBA74" />
+      </Pressable>
+
+      {/* Kind filter */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={cs.chipRow}
+        style={{ flexGrow: 0 }}
+        testID="cover-kind-chips"
+      >
+        {[
+          { key: "all", name: "All", n: covers.length },
+          ...kinds.map((k) => ({
+            key: k.key,
+            name: k.name,
+            n: k.styles.length,
+          })),
+        ].map((c) => {
+          const on = kindFilter === c.key;
+          return (
+            <Pressable
+              key={c.key}
+              onPress={() => setKindFilter(c.key)}
+              style={[cs.chip, on && cs.chipOn]}
+              testID={`cover-kind-chip-${c.key}`}
+            >
+              <Text style={[cs.chipText, on && cs.chipTextOn]}>{c.name}</Text>
+              <Text style={[cs.chipCount, on && cs.chipCountOn]}>{c.n}</Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+      <Text style={cs.sectionLabel}>
+        TAP A COLOUR TO PREVIEW · {kinds.length} KINDS · {covers.length} COVERS
+      </Text>
+    </View>
+  );
 
   return (
     <View
-      style={[
-        styles.container,
-        { backgroundColor: bg, paddingTop: insets.top },
-      ]}
+      style={[cs.container, { backgroundColor: bg, paddingTop: insets.top }]}
     >
       <AppHeader />
 
       {isLoading ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.brandPrimary} />
+        <View style={cs.center}>
+          <ActivityIndicator color={C_ORANGE} />
         </View>
       ) : (
         <FlatList
-          data={covers}
-          keyExtractor={(t) => t.id}
-          renderItem={renderCard}
+          data={shownKinds}
+          keyExtractor={(k) => k.key}
+          renderItem={({ item }) => (
+            <KindCard
+              kind={item}
+              chosenId={prefs.coverOptionId}
+              onOpen={openEditor}
+            />
+          )}
+          extraData={prefs.coverOptionId}
+          style={{ alignSelf: "center", width: contentW }}
           contentContainerStyle={{
             paddingBottom: 24 + tabBarHeight + bottomChrome,
           }}
-          ListHeaderComponent={
-            <View>
-              <View style={styles.hero}>
-                <Text style={styles.eyebrow}>STEP 4 · SKIPPABLE</Text>
-                <Text style={styles.title}>Pick a Cover Option</Text>
-                <Text style={styles.subtitle}>
-                  Eight optional cover pages you can slap on any document.
-                  Bundled from v1.00 forever — colours, fonts, text and
-                  orientation all customisable. Skip if you don&apos;t need one.
-                </Text>
-                <View style={styles.actionRow}>
-                  <TouchableOpacity
-                    style={[
-                      styles.currentPill,
-                      (selectedCover || prefs.coverStepDone) &&
-                        styles.currentPillActive,
-                    ]}
-                    onPress={() => {
-                      // Writer taps the pill to acknowledge "No
-                      // cover option" — step 4 is done, Home step 5
-                      // can light up. We don't change the picked
-                      // cover id (still ""), only the done flag.
-                      if (!selectedCover) {
-                        prefs.setCoverStepDone(true);
-                      }
-                    }}
-                    disabled={!!selectedCover}
-                    testID="cover-option-nocover-pill"
-                    accessibilityLabel={
-                      selectedCover
-                        ? `Current cover ${selectedCover.name}`
-                        : "No cover option — tap to acknowledge and advance"
-                    }
-                  >
-                    <Feather
-                      name={
-                        selectedCover || prefs.coverStepDone
-                          ? "check-circle"
-                          : "circle"
-                      }
-                      size={13}
-                      color={
-                        selectedCover || prefs.coverStepDone
-                          ? colors.onSuccess
-                          : colors.muted
-                      }
-                    />
-                    <Text
-                      style={[
-                        styles.currentPillText,
-                        (selectedCover || prefs.coverStepDone) &&
-                          styles.currentPillTextActive,
-                      ]}
-                    >
-                      {selectedCover
-                        ? `Using · ${selectedCover.name}`
-                        : prefs.coverOptionId?.startsWith("coverart_")
-                          ? "Using · Custom photo cover"
-                          : prefs.coverStepDone
-                            ? "No cover — step 4 done · Home ⑤ ready"
-                            : "No cover option · tap to skip"}
-                    </Text>
-                  </TouchableOpacity>
-                  {prefs.coverOptionId ? (
-                    <TouchableOpacity
-                      style={styles.skipBtn}
-                      onPress={() => {
-                        skip();
-                        // Clearing a cover still counts as
-                        // acknowledging step 4 — the writer made an
-                        // active choice to "none".
-                        prefs.setCoverStepDone(true);
-                      }}
-                      testID="cover-option-skip"
-                    >
-                      <Text style={styles.skipBtnText}>Skip / Clear</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              </View>
-
-              {/* Cover Art Studio entry — a photo-driven cover option
-                  that flows through this same tab like the 8 bundled. */}
-              <TouchableOpacity
-                style={styles.studioCard}
-                onPress={() => setStudioOpen(true)}
-                testID="cover-option-studio"
-              >
-                <View style={styles.studioIcon}>
-                  <Feather name="camera" size={22} color={colors.onBrandPrimary} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.studioTitle}>Cover Art Studio</Text>
-                  <Text style={styles.studioHint}>
-                    Turn any photo into a full-page cover with title, subtitle
-                    and typography.
-                  </Text>
-                  <View style={styles.studioBadges}>
-                    <View style={styles.newBadge}>
-                      <Text style={styles.newBadgeText}>NEW</Text>
-                    </View>
-                    <View style={styles.freeBadge}>
-                      <Text style={styles.freeBadgeText}>v1.00 · Blueprint</Text>
-                    </View>
-                  </View>
-                </View>
-                <Feather name="arrow-right" size={18} color={colors.brandPrimary} />
-              </TouchableOpacity>
-            </View>
-          }
+          ListHeaderComponent={header}
           ListEmptyComponent={
-            <View style={styles.center}>
-              <Text style={styles.subtitle}>
-                No cover options available right now.
-              </Text>
+            <View style={cs.center}>
+              <Text style={cs.lede}>No cover options available right now.</Text>
             </View>
           }
           testID="cover-options-list"
@@ -319,6 +566,238 @@ export default function CoverOptionsScreen() {
     </View>
   );
 }
+
+const cs = StyleSheet.create({
+  container: { flex: 1 },
+  center: { padding: 40, alignItems: "center", justifyContent: "center" },
+  hero: {
+    paddingLeft: 20,
+    paddingRight: 28,
+    paddingTop: 14,
+    paddingBottom: 12,
+  },
+  eyebrow: {
+    color: C_ORANGE,
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 2,
+  },
+  title: {
+    color: C_INK,
+    fontSize: 30,
+    fontWeight: "800",
+    letterSpacing: -0.8,
+    marginTop: 2,
+  },
+  lede: { color: C_MUTED, fontSize: 14, lineHeight: 20, marginTop: 4 },
+
+  current: {
+    marginLeft: 20,
+    marginRight: 28,
+    borderRadius: 22,
+    overflow: "hidden",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    paddingVertical: 14,
+    paddingLeft: 16,
+    paddingRight: 12,
+    shadowColor: C_ORANGE,
+    shadowOpacity: 0.3,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
+  },
+  currentGloss: {
+    position: "absolute",
+    top: -40,
+    right: -30,
+    width: 150,
+    height: 150,
+    borderRadius: 75,
+    backgroundColor: "rgba(255,255,255,0.12)",
+  },
+  currentLabel: {
+    color: "rgba(255,255,255,0.85)",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1.6,
+  },
+  currentName: { color: "#fff", fontSize: 19, fontWeight: "900", marginTop: 2 },
+  currentHint: { color: "rgba(255,255,255,0.85)", fontSize: 12, marginTop: 2 },
+  currentBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    height: 36,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    backgroundColor: "#fff",
+  },
+  currentBtnText: { color: C_ORANGE, fontSize: 13, fontWeight: "800" },
+  currentBtnGhost: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.2)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.35)",
+  },
+
+  studio: {
+    marginLeft: 20,
+    marginRight: 28,
+    marginTop: 12,
+    borderRadius: 18,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 12,
+    backgroundColor: C_INK,
+  },
+  studioIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: C_ORANGE,
+  },
+  studioTitle: { color: "#fff", fontSize: 15, fontWeight: "800" },
+  studioHint: { color: "rgba(255,255,255,0.65)", fontSize: 12, marginTop: 2 },
+  newBadge: {
+    backgroundColor: "#FDBA74",
+    borderRadius: 6,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  newBadgeText: {
+    color: C_INK,
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 0.8,
+  },
+
+  chipRow: { gap: 8, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 4 },
+  chip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    height: 34,
+    paddingHorizontal: 13,
+    borderRadius: 17,
+    backgroundColor: C_CARD,
+    borderWidth: 1,
+    borderColor: "rgba(28,25,23,0.08)",
+  },
+  chipOn: { backgroundColor: C_INK, borderColor: C_INK },
+  chipText: { color: C_INK, fontSize: 13, fontWeight: "700" },
+  chipTextOn: { color: "#fff" },
+  chipCount: { color: C_MUTED, fontSize: 12, fontWeight: "700" },
+  chipCountOn: { color: "#FDBA74" },
+  sectionLabel: {
+    color: C_MUTED,
+    fontSize: 10.5,
+    fontWeight: "800",
+    letterSpacing: 1.4,
+    paddingHorizontal: 20,
+    paddingTop: 14,
+    paddingBottom: 8,
+  },
+
+  kind: {
+    marginLeft: 20,
+    marginRight: 28,
+    marginBottom: 12,
+    padding: 12,
+    gap: 14,
+    flexDirection: "row",
+    borderRadius: 22,
+    backgroundColor: C_CARD,
+    borderWidth: 1.5,
+    borderColor: "rgba(28,25,23,0.05)",
+    ...C_SHADOW,
+  },
+  kindInUse: { borderColor: C_ORANGE, backgroundColor: "#FFFBF7" },
+  thumb: {
+    width: THUMB_W,
+    height: THUMB_H,
+    borderRadius: 8,
+    overflow: "hidden",
+    backgroundColor: "#F5F5F4",
+    borderWidth: 1,
+    borderColor: "rgba(0,0,0,0.08)",
+  },
+  thumbLoading: { flex: 1, alignItems: "center", justifyContent: "center" },
+  kindTop: { flexDirection: "row", alignItems: "center", gap: 6 },
+  kindName: { color: C_INK, fontSize: 17, fontWeight: "800", flexShrink: 1 },
+  inUse: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 3,
+    backgroundColor: C_ORANGE,
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    marginLeft: "auto",
+  },
+  inUseText: {
+    color: "#fff",
+    fontSize: 9,
+    fontWeight: "900",
+    letterSpacing: 0.8,
+  },
+  kindDesc: { color: C_MUTED, fontSize: 12.5, lineHeight: 17, marginTop: 3 },
+  swatchRow: { flexDirection: "row", flexWrap: "wrap", gap: 7, marginTop: 10 },
+  swatch: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    padding: 2,
+    borderWidth: 2,
+    borderColor: "transparent",
+  },
+  swatchOn: { borderColor: C_ORANGE },
+  swatchFill: {
+    flex: 1,
+    borderRadius: 12,
+    overflow: "hidden",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(0,0,0,0.2)",
+    alignItems: "flex-end",
+    justifyContent: "flex-end",
+  },
+  swatchAccent: { width: "50%", height: "50%" },
+  swatchTick: {
+    position: "absolute",
+    right: -4,
+    top: -4,
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: C_ORANGE,
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1.5,
+    borderColor: "#fff",
+  },
+  styleName: { color: C_INK, fontSize: 12.5, fontWeight: "800", marginTop: 8 },
+  styleMeta: { color: C_MUTED, fontWeight: "600" },
+  useBtn: {
+    marginTop: 10,
+    height: 36,
+    borderRadius: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    backgroundColor: C_ORANGE,
+  },
+  useBtnGhost: { backgroundColor: C_TINT },
+  useText: { color: "#fff", fontSize: 13, fontWeight: "800" },
+});
 
 // ---------------------------------------------------------------------
 // Cover editor modal — the customisation panel.
@@ -464,8 +943,15 @@ function CoverEditor({
   // show what is in use before the writer has changed anything.
   const baseColours = useMemo(() => {
     const grab = (name: string) =>
-      full?.html?.match(new RegExp(`--mee-${name}\\s*:\\s*([^;"']+)`, "i"))?.[1]?.trim() ?? "";
-    return { bg: grab("bg"), ink: grab("ink"), accent: grab("accent"), muted: grab("muted") };
+      full?.html
+        ?.match(new RegExp(`--mee-${name}\\s*:\\s*([^;"']+)`, "i"))?.[1]
+        ?.trim() ?? "";
+    return {
+      bg: grab("bg"),
+      ink: grab("ink"),
+      accent: grab("accent"),
+      muted: grab("muted"),
+    };
   }, [full?.html]);
 
   const hasCustomColours =
@@ -557,14 +1043,10 @@ function CoverEditor({
             <Text style={styles.groupLabel}>ORIENTATION</Text>
             {coverRepeatsOnEveryPage(coverId) ? (
               <View style={styles.repeatBanner} testID="cover-repeat-banner">
-                <Feather
-                  name="layers"
-                  size={12}
-                  color={colors.brandPrimary}
-                />
+                <Feather name="layers" size={12} color={colors.brandPrimary} />
                 <Text style={styles.repeatBannerText}>
-                  This cover&apos;s palette repeats as a subtle frame on
-                  every page — perfect for résumés and cover letters.
+                  This cover&apos;s palette repeats as a subtle frame on every
+                  page — perfect for résumés and cover letters.
                 </Text>
               </View>
             ) : null}
@@ -581,10 +1063,12 @@ function CoverEditor({
                     <Feather
                       name={o === "portrait" ? "smartphone" : "tablet"}
                       size={14}
-                      color={
-                        active ? colors.onBrandPrimary : colors.onSurface
+                      color={active ? colors.onBrandPrimary : colors.onSurface}
+                      style={
+                        o === "landscape"
+                          ? { transform: [{ rotate: "-90deg" }] }
+                          : undefined
                       }
-                      style={o === "landscape" ? { transform: [{ rotate: "-90deg" }] } : undefined}
                     />
                     <Text
                       style={[
@@ -623,10 +1107,7 @@ function CoverEditor({
                   >
                     <View style={[styles.swatchDot, { backgroundColor: p.bg }]}>
                       <View
-                        style={[
-                          styles.swatchInk,
-                          { backgroundColor: p.ink },
-                        ]}
+                        style={[styles.swatchInk, { backgroundColor: p.ink }]}
                       />
                       <View
                         style={[
@@ -681,7 +1162,9 @@ function CoverEditor({
                       height={24}
                       fontSize={16}
                       fg={active ? colors.onBrandPrimary : colors.onSurface}
-                      bg={active ? colors.brandPrimary : colors.surfaceSecondary}
+                      bg={
+                        active ? colors.brandPrimary : colors.surfaceSecondary
+                      }
                     />
                   </TouchableOpacity>
                 );
@@ -722,7 +1205,11 @@ function CoverEditor({
                   style={styles.savePresetBtn}
                   testID="cover-preset-open-save"
                 >
-                  <Feather name="studio" size={12} color={colors.brandPrimary} />
+                  <Feather
+                    name="studio"
+                    size={12}
+                    color={colors.brandPrimary}
+                  />
                   <Text style={styles.savePresetText}>Save current</Text>
                 </TouchableOpacity>
               )}
@@ -745,7 +1232,11 @@ function CoverEditor({
                   onPress={commitPreset}
                   testID="cover-preset-save"
                 >
-                  <Feather name="check" size={14} color={colors.onBrandPrimary} />
+                  <Feather
+                    name="check"
+                    size={14}
+                    color={colors.onBrandPrimary}
+                  />
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.presetCancelBtn}
@@ -778,15 +1269,11 @@ function CoverEditor({
                           {
                             backgroundColor:
                               p.config.bg || colors.surfaceSecondary,
-                            borderColor:
-                              p.config.accent || colors.border,
+                            borderColor: p.config.accent || colors.border,
                           },
                         ]}
                       />
-                      <Text
-                        style={styles.presetChipText}
-                        numberOfLines={1}
-                      >
+                      <Text style={styles.presetChipText} numberOfLines={1}>
                         {p.name}
                       </Text>
                     </TouchableOpacity>
@@ -873,9 +1360,10 @@ function WebPreview({
   const footer = values[2] || "";
   const fontFamily = config.fontFamily || "serif";
 
-  const cardStyle = orientation === "landscape"
-    ? { width: "78%" as const, aspectRatio: 1.414 }
-    : { width: "55%" as const, aspectRatio: 1 / 1.414 };
+  const cardStyle =
+    orientation === "landscape"
+      ? { width: "78%" as const, aspectRatio: 1.414 }
+      : { width: "55%" as const, aspectRatio: 1 / 1.414 };
 
   return (
     <View style={[styles.webPreviewWrap]}>
@@ -935,7 +1423,12 @@ function WebPreview({
 
 const useStyles = makeStyles((colors) => ({
   container: { flex: 1, backgroundColor: colors.surface },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", padding: spacing.xl },
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    padding: spacing.xl,
+  },
 
   hero: {
     paddingHorizontal: spacing.xl,
