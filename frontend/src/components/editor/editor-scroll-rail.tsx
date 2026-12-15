@@ -225,7 +225,10 @@ function EditorScrollRailBase({
         <Pressable
           onPress={() => {
             if (Platform.OS === "ios") Haptics.selectionAsync().catch(() => {});
-            (scrollRef as any).current?.scrollTo?.({ y: 0, animated: true });
+            // ScrollView has scrollTo; FlatList (Documents library) has scrollToOffset.
+            const r = (scrollRef as any).current;
+            if (r?.scrollTo) r.scrollTo({ y: 0, animated: true });
+            else r?.scrollToOffset?.({ offset: 0, animated: true });
           }}
           style={({ pressed }) => [
             styles.topBtn,
