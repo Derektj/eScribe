@@ -11,7 +11,7 @@ export const styles = StyleSheet.create({
     backgroundColor: "#050017",
   },
   rumbleHost: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   levelBanner: {
     position: "absolute",
@@ -65,7 +65,7 @@ export const styles = StyleSheet.create({
     textShadowRadius: 2,
   },
   lifeLossOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     zIndex: 70,
@@ -108,7 +108,7 @@ export const styles = StyleSheet.create({
     marginTop: 6,
   },
   countdown: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(5,0,23,0.0)",
@@ -212,7 +212,7 @@ export const styles = StyleSheet.create({
   // new level starts. Positioned above the play surface but under
   // any modal (coord-lock, evasive, etc.) because we gate on those.
   levelFlash: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     pointerEvents: "none",
@@ -227,7 +227,7 @@ export const styles = StyleSheet.create({
     textShadowRadius: 28,
   },
   coordModal: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(5,0,23,0.0)",
@@ -365,7 +365,7 @@ export const styles = StyleSheet.create({
 
   // L10 — Long Dark
   l10Dim: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "#EF4444",
     // Blend softly over the dark sky. Base alpha is applied inline.
     zIndex: 5,
@@ -507,7 +507,7 @@ export const styles = StyleSheet.create({
     borderRadius: 3,
   },
   plasmaVeil: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(249,115,22,0.88)",
     alignItems: "center",
     justifyContent: "center",
@@ -534,7 +534,7 @@ export const styles = StyleSheet.create({
   },
   // Touchdown Starfield Finale ------------------------------------
   touchdownVeil: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(2,0,20,0.72)",
     alignItems: "center",
     justifyContent: "center",

@@ -14,12 +14,26 @@
 
 import Feather from "@react-native-vector-icons/feather";
 import { Stack, router, useLocalSearchParams } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { gameBySlug, SaliGame } from "@/src/games/registry";
 import { MGCConsole, type MGCControlState, type MGCGameRef } from "@/src/games/mgc/console";
 import SpaceGame from "@/src/games/space/space";
+import type { MissionRun } from "@/src/games/space/space-canvas";
+import {
+  type Mission,
+  missionByN,
+  pad2,
+  progressNow,
+  requestMissionList,
+  saveOutcome,
+} from "@/src/games/space/missions";
+import {
+  MissionPause,
+  MissionResult,
+  type ResultData,
+} from "@/src/games/space/missions-ui";
 import { throttleFloor as spaceThrottleFloor } from "@/src/games/space/levels";
 import AirGame from "@/src/games/air/air";
 import LandGame from "@/src/games/land/land";
@@ -51,13 +65,73 @@ const SHIPPING_TIERS: ReadonlySet<string> = new Set([
 ]);
 
 export default function SaliPlayScreen() {
-  const { slug } = useLocalSearchParams<{ slug: string }>();
+  const { slug, mission: missionParam, coords } = useLocalSearchParams<{
+    slug: string;
+    mission?: string;
+    coords?: string;
+  }>();
   const ent = useEntitlements();
   const game = gameBySlug(String(slug ?? ""));
 
   const [ctrl, setCtrl] = useState<MGCControlState | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [leaveTo, setLeaveTo] = useState<"hub" | "missions">("hub");
   const gameRef = useRef<MGCGameRef>(null);
+
+  // Space runs one mission at a time. `key` remounts the console and
+  // the game for a restart or the next mission, so every run starts
+  // from a clean slate.
+  const [run, setRun] = useState<{
+    mission: Mission;
+    key: number;
+    coords: boolean | null;
+  }>(() => ({
+    mission: missionByN(Number(missionParam) || 1),
+    key: 0,
+    coords: coords === "1" ? true : coords === "0" ? false : null,
+  }));
+  const [result, setResult] = useState<ResultData | null>(null);
+
+  const onMissionEnd = useCallback(
+    (r: MissionRun) => {
+      const m = run.mission;
+      saveOutcome({
+        mission: m.n,
+        cleared: r.cleared,
+        score: r.score,
+        coordsLocked: r.coordsLocked,
+      }).then(({ newBest, best }) => {
+        setResult({
+          cleared: r.cleared,
+          reason: r.reason,
+          score: r.score,
+          levelsCleared: r.cleared
+            ? 3
+            : Math.max(0, Math.min(3, r.maxLevel - m.first)),
+          ink: r.ink,
+          best,
+          newBest,
+        });
+      });
+    },
+    [run.mission],
+  );
+
+  const startMission = useCallback((n: number) => {
+    setResult(null);
+    setCtrl(null);
+    setRun((prev) => ({
+      mission: missionByN(n),
+      key: prev.key + 1,
+      coords: progressNow()?.coordsLocked ?? prev.coords,
+    }));
+  }, []);
+
+  const toMissions = useCallback(() => {
+    requestMissionList();
+    setLeaveTo("missions");
+    setLeaving(true);
+  }, []);
 
   // Bounce back to start screen only if the writer's tier doesn't
   // own this game. Reserved-but-tier-owned games are allowed in so
@@ -71,6 +145,8 @@ export default function SaliPlayScreen() {
       router.replace(`/salihub/${game.slug}` as any);
     }
   }, [game, ent.effectiveTier, ent.loading]);
+
+  const isSpace = game?.slug === "space";
 
   if (!game) {
     return (
@@ -97,12 +173,35 @@ export default function SaliPlayScreen() {
         }}
       />
       <MGCConsole
+        key={isSpace ? `space-${run.key}` : "console"}
         ref={gameRef}
         title={game.title}
         letter={game.letter}
+        initialLevel={isSpace ? run.mission.first : 1}
+        minLevel={isSpace ? run.mission.first : 1}
+        levelLabel={
+          isSpace
+            ? (lvl) =>
+                `MISSION ${pad2(run.mission.n)} · LEVEL ${Math.min(3, Math.max(1, lvl - run.mission.first + 1))} OF 3`
+            : undefined
+        }
+        renderPause={
+          isSpace && !result
+            ? ({ resume, hud, level }) => (
+                <MissionPause
+                  mission={run.mission}
+                  level={level}
+                  hud={hud}
+                  onResume={resume}
+                  onRestart={() => startMission(run.mission.n)}
+                  onMissions={toMissions}
+                />
+              )
+            : undefined
+        }
         maxLevel={
           game.slug === "space"
-            ? 12 /* Space has Elite L10-L12 */
+            ? run.mission.last /* one mission: three of the twelve levels */
             : game.slug === "air"
               ? 12 /* Air Elite L10/L11/L12 shipped (L11 placeholder) */
               : game.slug === "land"
@@ -116,7 +215,10 @@ export default function SaliPlayScreen() {
                       : 9 /* Others cap at 9 */
         }
         onControlChange={setCtrl}
-        onBack={() => setLeaving(true)}
+        onBack={() => {
+          setLeaveTo("hub");
+          setLeaving(true);
+        }}
         throttleFloor={
           game.slug === "space" ? spaceThrottleFloor : undefined
         }
@@ -126,6 +228,9 @@ export default function SaliPlayScreen() {
           // src/games/space/space.tsx for what each control drives.
           <SpaceGame
             state={ctrl}
+            mission={run.mission}
+            coordsLocked={run.coords}
+            onMissionEnd={onMissionEnd}
             onExit={() => router.replace(`/salihub/${game.slug}` as any)}
           />
         ) : game.slug === "air" ? (
@@ -162,7 +267,17 @@ export default function SaliPlayScreen() {
           <DebugSurface game={game} state={ctrl} />
         )}
       </MGCConsole>
+      {isSpace && result ? (
+        <MissionResult
+          mission={run.mission}
+          data={result}
+          onNext={() => startMission(run.mission.n + 1)}
+          onReplay={() => startMission(run.mission.n)}
+          onMissions={toMissions}
+        />
+      ) : null}
       <PlayEntrance
+        key={`entrance-${run.key}`}
         slug={game.slug}
         accent={game.accent}
         letter={game.letter}
@@ -172,7 +287,11 @@ export default function SaliPlayScreen() {
         <PlayExit
           slug={game.slug}
           accent={game.accent}
-          onDone={() => router.dismissTo("/salihub" as never)}
+          onDone={() =>
+            router.dismissTo(
+              (leaveTo === "missions" ? `/salihub/${game.slug}` : "/salihub") as never,
+            )
+          }
         />
       ) : null}
     </>

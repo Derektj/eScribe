@@ -9,13 +9,8 @@
 //     so later SALIHUB doodles can still opt into it if they want.
 
 import SpaceCanvas from "./space-canvas";
-import type { MGCControlState } from "@/src/games/mgc/console";
+import type { SpaceCanvasProps } from "./space-canvas";
 
-type SpaceGameProps = {
-  state: MGCControlState | null;
-  onExit?: () => void;
-};
-
-export default function SpaceGame({ state, onExit }: SpaceGameProps) {
-  return <SpaceCanvas state={state} onExit={onExit} />;
+export default function SpaceGame(props: SpaceCanvasProps) {
+  return <SpaceCanvas {...props} />;
 }

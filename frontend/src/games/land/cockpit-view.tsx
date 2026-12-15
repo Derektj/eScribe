@@ -114,7 +114,7 @@ export default function CockpitView({
   const safeLap = Math.min(lap, safeTarget);
 
   return (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFillObject}>
+    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
         {/* ---- Dashboard cowl (bottom third) ---- */}
         <Path

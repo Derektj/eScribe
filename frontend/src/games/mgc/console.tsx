@@ -90,6 +90,18 @@ export type MGCConsoleProps = {
   maxLevel: number;
   /** Starting level (default 1). */
   initialLevel?: number;
+  /** Lowest level the +/- buttons reach (default 1). Space missions
+   *  keep the buttons inside the mission's three levels. */
+  minLevel?: number;
+  /** Replaces the "LEVEL n / max" line in the top strip. */
+  levelLabel?: (level: number) => string;
+  /** Replaces the small "Paused" overlay with a full-console view.
+   *  `resume` un-pauses; `hud` is the latest score and lives. */
+  renderPause?: (api: {
+    resume: () => void;
+    hud: { score: number; lives: number };
+    level: number;
+  }) => React.ReactNode;
   /** Back to SaliHub. When set, a back button sits beside pause. */
   onBack?: () => void;
   /** Starting handedness (default "right"). */
@@ -625,6 +637,9 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
     letter,
     maxLevel,
     initialLevel = 1,
+    minLevel = 1,
+    levelLabel,
+    renderPause,
     initialHandedness = "right",
     onControlChange,
     throttleFloor,
@@ -689,9 +704,9 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
     () => ({
       setHud: (partial) =>
         setHud((prev) => ({ ...prev, ...partial })),
-      setLevel: (n) => setLevel(Math.max(1, Math.min(maxLevel, Math.floor(n)))),
+      setLevel: (n) => setLevel(Math.max(minLevel, Math.min(maxLevel, Math.floor(n)))),
     }),
-    [maxLevel],
+    [maxLevel, minLevel],
   );
 
   // --- Bank tapper plumbing -----------------------------------------
@@ -805,9 +820,9 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
       paused,
       setHud: (p) => setHud((prev) => ({ ...prev, ...p })),
       setLevel: (n) =>
-        setLevel(Math.max(1, Math.min(maxLevel, Math.floor(n)))),
+        setLevel(Math.max(minLevel, Math.min(maxLevel, Math.floor(n)))),
     }),
-    [pitch, bank, throttle, direction, level, handedness, paused, maxLevel],
+    [pitch, bank, throttle, direction, level, handedness, paused, maxLevel, minLevel],
   );
 
   // Build the two clusters, then swap them on left-handed mode.
@@ -845,7 +860,7 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
             label="Decrease level"
             onPress={() => {
               Haptics.selectionAsync().catch(() => {});
-              setLevel((l) => Math.max(1, l - 1));
+              setLevel((l) => Math.max(minLevel, l - 1));
             }}
             testID="mgc-level-down"
           />
@@ -1046,9 +1061,15 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
               {"  "}
               {title}
             </Text>
-            <Text style={styles.hudLevel}>
-              LEVEL <Text style={styles.hudLevelNum}>{level}</Text> / {maxLevel}
-            </Text>
+            {levelLabel ? (
+              <Text style={styles.hudLevel} numberOfLines={1}>
+                {levelLabel(level)}
+              </Text>
+            ) : (
+              <Text style={styles.hudLevel}>
+                LEVEL <Text style={styles.hudLevelNum}>{level}</Text> / {maxLevel}
+              </Text>
+            )}
           </View>
           {handedness === "right" ? (
             <View style={styles.hudRight}>
@@ -1092,7 +1113,7 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
         <View style={styles.body}>
           {clusterA}
           <View style={styles.playSurface} testID="mgc-play-surface">
-            {paused ? (
+            {paused && !renderPause ? (
               <View style={styles.pauseOverlay}>
                 <Feather name="pause" size={34} color={colors.onSurface} />
                 <Text style={styles.pauseText}>Paused</Text>
@@ -1117,6 +1138,9 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
             <Text style={styles.flasherText}>CONTROLS INVERTED</Text>
           </Animated.View>
         ) : null}
+        {paused && renderPause
+          ? renderPause({ resume: () => setPaused(false), hud, level })
+          : null}
       </SafeAreaView>
     </MGCContext.Provider>
   );
@@ -1393,7 +1417,7 @@ const styles = StyleSheet.create({
     overflow: "hidden",
   },
   pauseOverlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(0,0,0,0.35)",
     alignItems: "center",
     justifyContent: "center",

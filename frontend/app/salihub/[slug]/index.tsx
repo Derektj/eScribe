@@ -49,6 +49,8 @@ import { markEnteringGame, useGameIntro } from "@/src/games/salihub/intro";
 import { HERO, HeroArt } from "@/src/games/salihub/art";
 import { StartDoors, usePlayDoors } from "@/src/games/salihub/transition/entrance";
 import { getRuns as getSpaceRuns } from "@/src/games/space/highscores";
+import { takeMissionListRequest } from "@/src/games/space/missions";
+import { MissionSheet } from "@/src/games/space/missions-ui";
 import { getRuns as getAirRuns } from "@/src/games/air/highscores";
 import { getRuns as getLandRuns } from "@/src/games/land/highscores";
 import { getRuns as getInnardsRuns } from "@/src/games/innards/highscores";
@@ -363,6 +365,15 @@ export default function SalihubGameScreen() {
   const { width: winW, height: winH } = useWindowDimensions();
   const fontsReady = useHubFonts();
   const float = useFloat();
+
+  // Space: Play opens the mission list first. The play screen's
+  // "Missions" buttons come back here and reopen it.
+  const [missions, setMissions] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (takeMissionListRequest()) setMissions(true);
+    }, []),
+  );
 
   // Per-game forgiveness. Safe to call before `game` resolves.
   const forgiveness = useForgiveness(String(slug ?? ""));
@@ -801,6 +812,11 @@ export default function SalihubGameScreen() {
           {state === "play" ? (
             <Pressable
               onPress={() => {
+                if (game.slug === "space") {
+                  feel("select");
+                  setMissions(true);
+                  return;
+                }
                 markEnteringGame(game.slug);
                 doors.close(() =>
                   router.push(`/salihub/${game.slug}/play` as never),
@@ -889,6 +905,22 @@ export default function SalihubGameScreen() {
           )}
         </View>
       </View>
+      {missions && game.slug === "space" ? (
+        <MissionSheet
+          onClose={() => setMissions(false)}
+          onStart={(m, coords) => {
+            markEnteringGame(game.slug);
+            doors.close(() => {
+              setMissions(false);
+              router.push(
+                `/salihub/${game.slug}/play?mission=${m.n}&coords=${
+                  coords === true ? "1" : coords === false ? "0" : ""
+                }` as never,
+              );
+            });
+          }}
+        />
+      ) : null}
       <StartDoors
         slug={game.slug}
         accent={game.accent}

@@ -224,7 +224,7 @@ export default function GameOverCard({
 
 const styles = StyleSheet.create({
   gameOver: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(5,0,23,0.6)",

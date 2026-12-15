@@ -2579,7 +2579,7 @@ const styles = StyleSheet.create({
   },
   // L12 branch-picker modal
   coordModal: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: "center",
     justifyContent: "center",
     backgroundColor: "rgba(5,0,23,0.4)",

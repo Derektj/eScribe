@@ -344,7 +344,7 @@ export default function LandGameOverCard({
 
 const styles = StyleSheet.create({
   overlay: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     backgroundColor: "rgba(2,6,23,0.6)",
     alignItems: "center",
     justifyContent: "center",
