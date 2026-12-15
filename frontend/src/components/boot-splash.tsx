@@ -1,166 +1,447 @@
-// Boot splash. Shown once per app launch — displays the large MEE
-// wordmark, the app name and the version pulled from expo-constants.
-// Fades out after a beat so the writer sees the wizard fresh.
+// Boot splash: the loading screen shown once per app launch, above
+// every route (rendered from the root layout).
 //
-// Rendered at the ROOT layout level so it sits above the (tabs)
-// navigator and hides tabs/status until the writer is ready.
+// It does real work while it's up: it preloads the template list into
+// react-query (same key the Drive tab reads), so Drive opens instantly
+// instead of showing its own spinner. A pen-stroke progress line and a
+// short status tell the writer what's happening.
+//
+//   • Starts on the same cream (#FBF6E9) as the native splash image so
+//     the hand-off from the OS splash is seamless.
+//   • Shows for at least MIN_MS (so it never flashes) and never longer
+//     than MAX_MS (a slow or offline server never traps the writer).
+//   • Exits with a soft lift + fade into the Start page.
 
-import Constants from "expo-constants";
+import { LinearGradient } from "expo-linear-gradient";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { Animated, Platform, StyleSheet, Text, View } from "react-native";
+import {
+  Animated,
+  Easing,
+  Platform,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from "react-native";
 
 import { LogoWithTm } from "@/src/components/logo-with-tm";
-import { colors } from "@/src/theme";
+import { api } from "@/src/lib/api";
+import { useEntitlements } from "@/src/lib/entitlements";
+import { TIER_INFO } from "@/src/lib/iap";
+import { tierVersion } from "@/src/lib/tier";
 
-// Total time the splash is visible, including the fade. Feels punchy
-// without being annoying (~1.6 s content + 0.4 s fade).
-const HOLD_MS = 1600;
-const FADE_MS = 400;
+const MIN_MS = 1300;
+const MAX_MS = 3200;
+const FADE_MS = 420;
+// Same staleTime the Drive tab uses for ["templates"].
+const TEMPLATE_STALE_MS = 30 * 60 * 1000;
+
+const CREAM = "#FBF6E9";
+const ORANGE = "#EA580C";
+const ORANGE_LIGHT = "#FB923C";
+const INK = "#1C1917";
+const MUTED = "#78716C";
+
+const TRACK_W = 200;
+
+type Phase = "start" | "templates" | "ready" | "offline";
+
+const STATUS: Record<Phase, string> = {
+  start: "Opening your writing desk…",
+  templates: "Laying out your templates…",
+  ready: "Ready",
+  offline: "Starting offline",
+};
 
 interface Props {
   onDone: () => void;
 }
 
 export function BootSplash({ onDone }: Props) {
-  const opacity = useRef(new Animated.Value(1)).current;
-  const logoOpacity = useRef(new Animated.Value(0)).current;
-  const logoScale = useRef(new Animated.Value(0.92)).current;
+  const qc = useQueryClient();
+  const ent = useEntitlements();
+  const { height: screenH } = useWindowDimensions();
+  const short = screenH < 500;
+
+  const [phase, setPhase] = useState<Phase>("start");
   const [done, setDone] = useState(false);
 
-  const version =
-    (Constants.expoConfig?.version ??
-      // @ts-expect-error Constants.manifest is loose typed
-      Constants.manifest?.version ??
-      "1.0.0") as string;
+  const useNative = Platform.OS !== "web";
+  const overlay = useState(() => new Animated.Value(1))[0];
+  const lift = useState(() => new Animated.Value(0))[0];
+  const logoIn = useState(() => new Animated.Value(0))[0];
+  const contentIn = useState(() => new Animated.Value(0))[0];
+  const progress = useState(() => new Animated.Value(0))[0]; // 0..1, JS driver (width)
+  const glow = useState(() => new Animated.Value(0))[0];
+  const nib = useState(() => new Animated.Value(0))[0];
+
+  // Keep the latest onDone without restarting the boot sequence.
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  }, [onDone]);
 
   useEffect(() => {
-    // Driver has to be JS on web — RCTAnimation isn't available
-    // there, so native driver falls back with a noisy warning.
-    const useNative = Platform.OS !== "web";
-    // Punch the logo in immediately for a snappy feel.
-    Animated.parallel([
-      Animated.timing(logoOpacity, {
+    let cancelled = false;
+    const t0 = Date.now();
+
+    // Entrance: logo settles first, then the words and the line.
+    Animated.sequence([
+      Animated.spring(logoIn, {
         toValue: 1,
-        duration: 260,
-        useNativeDriver: useNative,
-      }),
-      Animated.spring(logoScale, {
-        toValue: 1,
-        friction: 6,
-        tension: 60,
+        friction: 7,
+        tension: 70,
         useNativeDriver: useNative,
       }),
     ]).start();
+    Animated.timing(contentIn, {
+      toValue: 1,
+      duration: 380,
+      delay: 160,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: useNative,
+    }).start();
 
-    // Then fade the whole overlay out after HOLD_MS, and let the parent
-    // unmount us once the fade completes.
-    const t = setTimeout(() => {
-      Animated.timing(opacity, {
-        toValue: 0,
-        duration: FADE_MS,
-        useNativeDriver: useNative,
-      }).start(({ finished }) => {
-        if (finished) {
+    // Slow breathing glow + blinking pen nib for life while we wait.
+    const glowLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(glow, {
+          toValue: 1,
+          duration: 1600,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: useNative,
+        }),
+        Animated.timing(glow, {
+          toValue: 0,
+          duration: 1600,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: useNative,
+        }),
+      ]),
+    );
+    const nibLoop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(nib, {
+          toValue: 1,
+          duration: 420,
+          useNativeDriver: useNative,
+        }),
+        Animated.timing(nib, {
+          toValue: 0,
+          duration: 420,
+          useNativeDriver: useNative,
+        }),
+      ]),
+    );
+    glowLoop.start();
+    nibLoop.start();
+
+    // The line creeps towards 80% while work runs, so it never stalls.
+    Animated.timing(progress, {
+      toValue: 0.8,
+      duration: MAX_MS - 400,
+      easing: Easing.out(Easing.quad),
+      useNativeDriver: false,
+    }).start();
+
+    const statusTimer = setTimeout(() => {
+      if (!cancelled) setPhase((p) => (p === "start" ? "templates" : p));
+    }, 450);
+
+    // Real work: warm the Drive template list.
+    const work = qc
+      .prefetchQuery({
+        queryKey: ["templates"],
+        queryFn: () => api.listTemplates(),
+        staleTime: TEMPLATE_STALE_MS,
+      })
+      .then(() => (qc.getQueryData(["templates"]) ? "ready" : "offline"))
+      .catch(() => "offline" as const);
+    const cap = new Promise<"offline">((r) =>
+      setTimeout(() => r("offline"), MAX_MS),
+    );
+
+    void Promise.race([work, cap]).then(async (result) => {
+      const wait = MIN_MS - (Date.now() - t0);
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      if (cancelled) return;
+      setPhase(result as Phase);
+      progress.stopAnimation();
+      Animated.timing(progress, {
+        toValue: 1,
+        duration: 260,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: false,
+      }).start(() => {
+        if (cancelled) return;
+        Animated.parallel([
+          Animated.timing(overlay, {
+            toValue: 0,
+            duration: FADE_MS,
+            delay: 120,
+            easing: Easing.in(Easing.quad),
+            useNativeDriver: useNative,
+          }),
+          Animated.timing(lift, {
+            toValue: 1,
+            duration: FADE_MS + 120,
+            easing: Easing.in(Easing.cubic),
+            useNativeDriver: useNative,
+          }),
+        ]).start(({ finished }) => {
+          if (!finished || cancelled) return;
+          glowLoop.stop();
+          nibLoop.stop();
           setDone(true);
-          onDone();
-        }
+          onDoneRef.current();
+        });
       });
-    }, HOLD_MS);
-    return () => clearTimeout(t);
-  }, [onDone, opacity, logoOpacity, logoScale]);
+    });
+
+    return () => {
+      cancelled = true;
+      clearTimeout(statusTimer);
+      glowLoop.stop();
+      nibLoop.stop();
+    };
+    // Boot runs once per launch.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (done) return null;
 
+  const version = tierVersion(ent.effectiveTier).replace(/^v/i, "");
+  const tierName = TIER_INFO[ent.effectiveTier]?.name ?? "";
+
+  const fillW = progress.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, TRACK_W],
+  });
+  const rise = contentIn.interpolate({
+    inputRange: [0, 1],
+    outputRange: [10, 0],
+  });
+
   return (
-    <Animated.View style={[styles.wrap, { opacity }]} pointerEvents="none">
-      <View style={styles.content}>
-        <Animated.View
-          style={[
-            styles.logoBox,
-            {
-              opacity: logoOpacity,
-              transform: [{ scale: logoScale }],
-            },
+    <Animated.View
+      style={[styles.wrap, { opacity: overlay }]}
+      pointerEvents="none"
+      testID="boot-splash"
+    >
+      {/* Warm orange glow behind the mark: a soft full-screen wash, no edges */}
+      <Animated.View
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            opacity: glow.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0.6, 1],
+            }),
+          },
+        ]}
+      >
+        <LinearGradient
+          colors={[
+            "rgba(251,146,60,0)",
+            "rgba(251,146,60,0.16)",
+            "rgba(251,146,60,0.22)",
+            "rgba(251,146,60,0.06)",
+            "rgba(251,146,60,0)",
           ]}
+          locations={[0, 0.32, 0.48, 0.68, 1]}
+          start={{ x: 0.5, y: 0 }}
+          end={{ x: 0.5, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+      </Animated.View>
+
+      <Animated.View
+        style={[
+          styles.content,
+          {
+            transform: [
+              {
+                translateY: lift.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0, -18],
+                }),
+              },
+              {
+                scale: lift.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [1, 1.03],
+                }),
+              },
+            ],
+          },
+        ]}
+      >
+        <Animated.View
+          style={{
+            opacity: logoIn,
+            transform: [
+              {
+                scale: logoIn.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0.9, 1],
+                }),
+              },
+            ],
+          }}
         >
           <LogoWithTm width={240} height={50} scale="md" />
         </Animated.View>
-        <Text style={styles.name}>My eScribe Engine</Text>
-        <Text style={styles.tagline}>Free · Open-source fonts · Offline</Text>
-        <View style={styles.rule} />
-        <Text style={styles.version} testID="boot-splash-version">
-          Version {version}
+
+        <Animated.View
+          style={{
+            alignItems: "center",
+            opacity: contentIn,
+            transform: [{ translateY: rise }],
+          }}
+        >
+          <Text style={[styles.name, short && { marginTop: 14 }]}>
+            My eScribe Engine
+          </Text>
+          <Text style={styles.tagline}>Write · Design · Share</Text>
+
+          {/* Pen-stroke progress */}
+          <View
+            style={[styles.track, short && { marginTop: 18 }]}
+            testID="boot-splash-progress"
+          >
+            <Animated.View style={[styles.fill, { width: fillW }]}>
+              <LinearGradient
+                colors={[ORANGE_LIGHT, ORANGE]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 0 }}
+                style={StyleSheet.absoluteFill}
+              />
+            </Animated.View>
+            <Animated.View
+              style={[
+                styles.nib,
+                {
+                  opacity: nib.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [1, 0.35],
+                  }),
+                  transform: [{ translateX: fillW }],
+                },
+              ]}
+            />
+          </View>
+          <Text style={styles.status} testID="boot-splash-status">
+            {STATUS[phase]}
+          </Text>
+        </Animated.View>
+      </Animated.View>
+
+      <Animated.View
+        style={[styles.footer, short && { bottom: 14 }, { opacity: contentIn }]}
+      >
+        <View style={[styles.verPill, ent.loading && { opacity: 0 }]}>
+          <Text style={styles.verText} testID="boot-splash-version">
+            Ver. {version}
+            {tierName ? `  ·  ${tierName}` : ""}
+          </Text>
+        </View>
+        <Text style={styles.credit}>
+          Brought to you by GCA · <Text style={styles.site}>gcazone.com</Text>
         </Text>
-        <Text style={styles.credit}>Brought to you by GCA</Text>
-        <Text style={styles.website}>www.gcazone.com</Text>
-      </View>
+      </Animated.View>
     </Animated.View>
   );
 }
 
 const styles = StyleSheet.create({
   wrap: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: "#FBF6E9",
+    ...StyleSheet.absoluteFill,
+    backgroundColor: CREAM,
     alignItems: "center",
     justifyContent: "center",
     zIndex: 999,
+    overflow: "hidden",
     ...(Platform.OS === "web" ? { position: "fixed" as any } : null),
   },
   content: {
     alignItems: "center",
     paddingHorizontal: 32,
   },
-  logoBox: {
-    width: 240,
-    height: 50,
-    marginBottom: 26,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  logo: {
-    width: 240,
-    height: 50,
-  },
   name: {
-    color: colors.onSurface,
-    fontSize: 26,
-    fontWeight: "700",
-    letterSpacing: -0.4,
+    color: INK,
+    fontSize: 24,
+    fontWeight: "800",
+    letterSpacing: -0.5,
+    marginTop: 24,
   },
   tagline: {
-    color: colors.muted,
-    fontSize: 12,
-    letterSpacing: 2.2,
-    marginTop: 8,
-    textTransform: "uppercase",
-    fontWeight: "600",
-  },
-  rule: {
-    width: 40,
-    height: 2,
-    backgroundColor: colors.brandPrimary,
-    marginTop: 22,
-    marginBottom: 12,
-  },
-  version: {
-    color: colors.muted,
+    color: ORANGE,
     fontSize: 11,
-    letterSpacing: 1.6,
-    fontWeight: "700",
+    letterSpacing: 2.6,
+    marginTop: 6,
+    textTransform: "uppercase",
+    fontWeight: "800",
+  },
+  track: {
+    width: TRACK_W,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: "rgba(28,25,23,0.08)",
+    marginTop: 30,
+    justifyContent: "center",
+  },
+  fill: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    bottom: 0,
+    borderRadius: 2,
+    overflow: "hidden",
+  },
+  nib: {
+    position: "absolute",
+    left: -5,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: ORANGE,
+    borderWidth: 2,
+    borderColor: "#FFF7ED",
+  },
+  status: {
+    color: MUTED,
+    fontSize: 12.5,
+    fontWeight: "600",
+    marginTop: 12,
+  },
+  footer: {
+    position: "absolute",
+    bottom: 42,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+    gap: 8,
+  },
+  verPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: "#FFEDD5",
+  },
+  verText: {
+    color: "#9A3412",
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 0.8,
   },
   credit: {
-    color: colors.onSurface,
-    fontSize: 12,
+    color: MUTED,
+    fontSize: 11.5,
     fontWeight: "600",
-    marginTop: 8,
-    letterSpacing: 0.4,
   },
-  website: {
-    color: colors.brandPrimary,
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 0.4,
-    marginTop: 3,
+  site: {
+    color: ORANGE,
+    fontWeight: "800",
   },
 });
