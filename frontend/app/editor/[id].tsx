@@ -149,7 +149,8 @@ const HEIGHT_WATCH_SCRIPT = `(() => {
     function report() {
       var el = document.querySelector('.pell-content');
       if (!el || !window.ReactNativeWebView) return;
-      var h = Math.max(el.scrollHeight, (document.querySelector('.content') || el).scrollHeight);
+      // Bottom of the editable surface in document coordinates.
+      var h = Math.ceil(el.getBoundingClientRect().top + (window.scrollY || 0) + el.scrollHeight);
       if (Math.abs(h - last) > 2) {
         last = h;
         window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'OFFSET_HEIGHT', data: h }));
@@ -531,7 +532,9 @@ export default function EditorScreen() {
         if (prevTexts !== nextTexts) return finalHtml;
         return prev;
       });
-      const text = htmlToText(finalHtml);
+      // Count words without the view-only chips (page settings, page
+      // break markers, running headers).
+      const text = htmlToText(stripDocLegend(finalHtml));
       setCharCount(text.length);
       setWordCount(text.trim() ? text.trim().split(/\s+/).length : 0);
       scheduleSave({ content_html: finalHtml, content_text: text });
@@ -881,7 +884,7 @@ export default function EditorScreen() {
       if (saveTimer.current) clearTimeout(saveTimer.current);
       const uri = await exportDocument({
         title,
-        html: latestHtml.current,
+        html: stripDocLegend(latestHtml.current),
         fontFamily,
         fontSize,
         format,
@@ -967,9 +970,10 @@ export default function EditorScreen() {
       // header (still requested by prefs.repeatTitle).
       const safeTitle = sanitiseFileName(title);
       const repeatTitle = prefs.repeatTitle && title.trim().length > 0;
+      const cleanHtml = stripDocLegend(latestHtml.current || "");
       const bodyHtml = repeatTitle
-        ? `<div class="mee-title-header">${safeTitle}</div>${latestHtml.current || ""}`
-        : latestHtml.current || "";
+        ? `<div class="mee-title-header">${safeTitle}</div>${cleanHtml}`
+        : cleanHtml;
       const html = renderPrintableHtml({
         html: bodyHtml,
         title: safeTitle,
@@ -1299,7 +1303,10 @@ export default function EditorScreen() {
       `<div class="mee-doc-legend" contenteditable="false">${pillsHtml}</div>`;
     const script = `(() => {
       try {
-        var body = document.body;
+        // Put the chip inside pell's editable surface so the editor's
+        // own height measurement includes it (otherwise the bottom of
+        // the document got clipped by the chip's height).
+        var body = document.querySelector('.pell-content') || document.body;
         if (!body) return;
         if (!document.getElementById('mee-legend-css')) {
           var st = document.createElement('style');
@@ -1307,8 +1314,9 @@ export default function EditorScreen() {
           st.textContent = ${JSON.stringify(LEGEND_CSS)};
           document.head.appendChild(st);
         }
-        var old = body.querySelector('.mee-doc-legend');
-        if (old && old.parentNode === body) body.removeChild(old);
+        document.querySelectorAll('.mee-doc-legend').forEach(function (o) {
+          o.parentNode && o.parentNode.removeChild(o);
+        });
         var tmp = document.createElement('div');
         tmp.innerHTML = ${JSON.stringify(legendHtml)};
         var chip = tmp.firstChild;
