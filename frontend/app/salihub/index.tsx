@@ -79,7 +79,6 @@ import {
   SectionHead,
   TierPath,
   usePeekHint,
-  useSeenOnScroll,
 } from "@/src/games/salihub/hub/touch";
 import { useT } from "@/src/i18n";
 import { useElu } from "@/src/lib/elu";
@@ -193,15 +192,6 @@ export default function SalihubScreen() {
     setStageH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
   }, []);
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  // The lower blocks animate in once, the first time they come into view.
-  const forgRef = useRef<React.ComponentRef<typeof View>>(null);
-  const rulesRef = useRef<React.ComponentRef<typeof View>>(null);
-  const [forgSeen, checkForg] = useSeenOnScroll(forgRef);
-  const [rulesSeen, checkRules] = useSeenOnScroll(rulesRef);
-  const onPageScroll = useCallback(() => {
-    checkForg();
-    checkRules();
-  }, [checkForg, checkRules]);
 
   // ---- UI state -----------------------------------------------------------
   const [sheetSlug, setSheetSlug] = useState<string | null>(null);
@@ -534,8 +524,6 @@ export default function SalihubScreen() {
         ref={scrollRef}
         style={[styles.scroll, { opacity: reveal }]}
         onLayout={onViewport}
-        onScroll={onPageScroll}
-        scrollEventThrottle={100}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
         scrollEnabled={spinPhase === "idle"}
@@ -630,7 +618,7 @@ export default function SalihubScreen() {
               />
             </View>
 
-            <View style={styles.block} ref={forgRef}>
+            <View style={styles.block}>
               <SectionHead
                 eyebrow={t("salihub.hub.forgEyebrow")}
                 title={t("salihub.hub.forgTitle")}
@@ -639,16 +627,15 @@ export default function SalihubScreen() {
               <ForgivenessSwitch
                 mode={forgivenessApi.mode}
                 onSet={(m) => void forgivenessApi.setAll(m)}
-                seen={forgSeen}
               />
             </View>
 
-            <View style={styles.block} ref={rulesRef}>
+            <View style={styles.block}>
               <SectionHead
                 eyebrow={t("salihub.hub.rulesEyebrow")}
                 title={t("salihub.rulesHeader")}
               />
-              <TierPath steps={ladder} seen={rulesSeen} />
+              <TierPath steps={ladder} />
               <Text style={styles.rulesLine}>{t("salihub.hub.rulesLine")}</Text>
             </View>
           </View>

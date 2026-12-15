@@ -1,7 +1,7 @@
 // SALIHUB hub — the cards you touch.
 // -----------------------------------------------------------------
 // Pick tiles, the hold-to-peek card, "Jump back in", the poster
-// carousel, the forgiveness switch and the scrubbable tier path.
+// carousel, the forgiveness switch and the tier path.
 //
 // House rules for everything in this file:
 //   • One curve. Springs share SPRING; timed moves use EASE.
@@ -15,20 +15,17 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Animated,
-  Dimensions,
   Easing,
   Modal,
-  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
   type GestureResponderEvent,
-  type PanResponderInstance,
   type LayoutChangeEvent,
 } from "react-native";
 import Svg, {
@@ -875,164 +872,21 @@ export function PosterCarousel({
   );
 }
 
-// Drag controllers. They hold the latest props (synced from an
-// effect) so the gesture handlers never read React state or refs
-// during render.
-
-class ThumbDrag {
-  target = 0;
-  half = 0;
-  mode: "high" | "low" | "mixed" = "high";
-  onSet: (m: "high" | "low") => void = () => {};
-  readonly pan: PanResponderInstance;
-
-  constructor(pos: Animated.Value) {
-    let start = 0;
-    let side = 0;
-    let at = 0;
-    const settle = () =>
-      Animated.spring(pos, {
-        toValue: this.target,
-        ...SPRING,
-        useNativeDriver: true,
-      }).start();
-    this.pan = PanResponder.create({
-      onMoveShouldSetPanResponder: (_e, g) =>
-        this.mode !== "mixed" &&
-        this.half > 0 &&
-        Math.abs(g.dx) > 8 &&
-        Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
-      onPanResponderTerminationRequest: () => false,
-      onPanResponderGrant: () => {
-        start = this.target;
-        side = start;
-        at = start;
-        pos.stopAnimation();
-      },
-      onPanResponderMove: (_e, g) => {
-        at = Math.min(1, Math.max(0, start + g.dx / this.half));
-        pos.setValue(at);
-        const now = at > 0.5 ? 1 : 0;
-        if (now !== side) {
-          side = now;
-          feel("select");
-        }
-      },
-      onPanResponderRelease: () => {
-        const want = at > 0.5 ? "low" : "high";
-        if (want !== this.mode) this.onSet(want);
-        else settle();
-      },
-      onPanResponderTerminate: settle,
-    });
-  }
-
-  sync(v: Pick<ThumbDrag, "target" | "half" | "mode" | "onSet">) {
-    Object.assign(this, v);
-  }
-}
-
-class Scrubber {
-  n = 0;
-  stepW = 0;
-  sel = 0;
-  reduce = false;
-  setSel: (i: number) => void = () => {};
-  node: React.RefObject<React.ComponentRef<typeof View> | null> | null = null;
-  readonly pan: PanResponderInstance;
-
-  constructor(lens: Animated.Value, active: Animated.Value) {
-    let originX = 0;
-    const pick = (pageX: number) => {
-      const x = pageX - originX;
-      lens.setValue(x);
-      if (this.stepW <= 0) return;
-      const i = Math.min(
-        this.n - 1,
-        Math.max(0, Math.round((x - STOP_W / 2) / this.stepW)),
-      );
-      if (i !== this.sel) {
-        this.sel = i;
-        feel("select");
-        this.setSel(i);
-      }
-    };
-    const lift = () =>
-      Animated.spring(active, {
-        toValue: 0,
-        ...SPRING,
-        useNativeDriver: true,
-      }).start();
-    this.pan = PanResponder.create({
-      onStartShouldSetPanResponder: () => true,
-      onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > Math.abs(g.dy),
-      // Hand a mostly vertical swipe back to the page scroll.
-      onPanResponderTerminationRequest: (_e, g) =>
-        Math.abs(g.dy) > Math.abs(g.dx) && Math.abs(g.dx) < 10,
-      onPanResponderGrant: (e) => {
-        const px = e.nativeEvent.pageX;
-        this.node?.current?.measure((_x, _y, _w, _h, pageX) => {
-          originX = pageX;
-          pick(px);
-          if (!this.reduce)
-            Animated.spring(active, {
-              toValue: 1,
-              ...SPRING,
-              useNativeDriver: true,
-            }).start();
-        });
-      },
-      onPanResponderMove: (e) => pick(e.nativeEvent.pageX),
-      onPanResponderRelease: lift,
-      onPanResponderTerminate: lift,
-    });
-  }
-
-  sync(
-    v: Pick<Scrubber, "n" | "stepW" | "sel" | "reduce" | "setSel" | "node">,
-  ) {
-    Object.assign(this, v);
-  }
-}
-
 // ---------------------------------------------------------------
-// Forgiveness: a sliding switch with a heartbeat
+// Forgiveness: one sliding switch
 // ---------------------------------------------------------------
-// Tap a side or drag the thumb across. Going to High fills the two
-// extra hearts one after another, each with a soft tick (the switch's
-// own tick makes three). Going to Low lets them fade out in turn. The
-// first time the card scrolls into view the hearts settle in quietly.
-
-const HEART_STEP = 130;
 
 export function ForgivenessSwitch({
   mode,
   onSet,
-  seen = true,
 }: {
   mode: "high" | "low" | "mixed";
   onSet: (m: "high" | "low") => void;
-  /** False until the card has scrolled into view. */
-  seen?: boolean;
 }) {
   const t = useT();
-  const reduce = useReduceMotion();
   const [w, setW] = useState(0);
   const target = mode === "low" ? 1 : 0;
   const [pos] = useState(() => new Animated.Value(target));
-  const [hearts] = useState(() => [
-    new Animated.Value(seen ? 1 : 0),
-    new Animated.Value(seen ? 1 - target : 0),
-    new Animated.Value(seen ? 1 - target : 0),
-  ]);
-  const half = Math.max(0, (w - 8) / 2);
-
-  // The drag reads the latest props through a small controller.
-  const [drag] = useState(() => new ThumbDrag(pos));
-  useEffect(() => {
-    drag.sync({ target, half, mode, onSet });
-  }, [drag, target, half, mode, onSet]);
-
   useEffect(() => {
     Animated.spring(pos, {
       toValue: target,
@@ -1041,67 +895,15 @@ export function ForgivenessSwitch({
     }).start();
   }, [target, pos]);
 
-  // Hearts: settle in on first view, then beat on every change.
-  const shown = useRef<number | null>(null);
-  useEffect(() => {
-    if (!seen) return;
-    const want = 1 - target;
-    const first = shown.current === null;
-    if (!first && shown.current === want) return;
-    shown.current = want;
-    if (reduce) {
-      hearts[0].setValue(1);
-      hearts[1].setValue(want);
-      hearts[2].setValue(want);
-      return;
-    }
-    const timers: ReturnType<typeof setTimeout>[] = [];
-    const order = first ? [0, 1, 2] : want ? [1, 2] : [2, 1];
-    const anims = order.map((i) => {
-      const to = i === 0 ? 1 : want;
-      return to
-        ? Animated.spring(hearts[i], {
-            toValue: 1,
-            damping: 9,
-            stiffness: 260,
-            mass: 0.7,
-            useNativeDriver: true,
-          })
-        : Animated.timing(hearts[i], {
-            toValue: 0,
-            duration: 240,
-            easing: EASE,
-            useNativeDriver: true,
-          });
-    });
-    if (!first && want) {
-      // The pick-up tick came from the switch; one more per heart.
-      order.forEach((_, k) =>
-        timers.push(setTimeout(() => feel("select"), 90 + k * HEART_STEP)),
-      );
-      // The first heart answers with a small beat.
-      hearts[0].setValue(1.6);
-      anims.unshift(
-        Animated.spring(hearts[0], {
-          toValue: 1,
-          damping: 10,
-          stiffness: 240,
-          useNativeDriver: true,
-        }),
-      );
-    }
-    const run = Animated.stagger(first ? 110 : HEART_STEP, anims);
-    const start = setTimeout(() => run.start(), !first && want ? 90 : 0);
-    timers.push(start);
-    return () => {
-      timers.forEach(clearTimeout);
-      run.stop();
-    };
-  }, [seen, target, reduce, hearts]);
-
+  const half = Math.max(0, (w - 8) / 2);
   const thumbX = pos.interpolate({
     inputRange: [0, 1],
     outputRange: [0, half],
+  });
+  const extra = pos.interpolate({ inputRange: [0, 1], outputRange: [1, 0.22] });
+  const extraScale = pos.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, 0.8],
   });
   const shownMode = mode === "low" ? "low" : "high";
 
@@ -1133,7 +935,6 @@ export function ForgivenessSwitch({
         style={styles.seg}
         accessibilityRole="radiogroup"
         onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))}
-        {...drag.pan.panHandlers}
       >
         {w > 0 && mode !== "mixed" ? (
           <Animated.View
@@ -1147,29 +948,18 @@ export function ForgivenessSwitch({
         {option("low")}
       </View>
       <View style={styles.forgRow}>
-        <View style={styles.hearts} testID="salihub-forgiveness-hearts">
-          {hearts.map((v, i) => (
-            <Animated.View
-              key={i}
-              style={{
-                opacity: v.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [0.22, 1],
-                  extrapolate: "clamp",
-                }),
-                transform: [
-                  {
-                    scale: v.interpolate({
-                      inputRange: [0, 1, 2],
-                      outputRange: [0.8, 1, 1.2],
-                    }),
-                  },
-                ],
-              }}
-            >
-              <Heart />
-            </Animated.View>
-          ))}
+        <View style={styles.hearts}>
+          <Heart />
+          <Animated.View
+            style={{ opacity: extra, transform: [{ scale: extraScale }] }}
+          >
+            <Heart />
+          </Animated.View>
+          <Animated.View
+            style={{ opacity: extra, transform: [{ scale: extraScale }] }}
+          >
+            <Heart />
+          </Animated.View>
         </View>
         <Text style={styles.forgText}>
           {mode === "mixed"
@@ -1184,87 +974,24 @@ export function ForgivenessSwitch({
 }
 
 // ---------------------------------------------------------------
-// How picks work: a path you can scrub
+// How picks work: a path you can tap
 // ---------------------------------------------------------------
-// Slide a finger along the path: the stop under it swells like a
-// magnifier, the caption below follows, and each new stop ticks
-// once. A tap still works. The first time the path scrolls into view
-// its fill draws up to your tier and each owned stop lights in turn.
 
 export type PathStep = { count: string; name: string; have: boolean };
 
-const STOP_W = 64;
-const NODE = 40;
-
-export function TierPath({
-  steps,
-  seen = true,
-}: {
-  steps: readonly PathStep[];
-  /** False until the path has scrolled into view. */
-  seen?: boolean;
-}) {
+export function TierPath({ steps }: { steps: readonly PathStep[] }) {
   const t = useT();
-  const reduce = useReduceMotion();
-  const n = steps.length;
   const here = Math.max(
     0,
     steps.reduce((acc, s, i) => (s.have ? i : acc), 0),
   );
   const [sel, setSel] = useState(here);
-  const selIndex = Math.min(sel, n - 1);
+  const selIndex = Math.min(sel, steps.length - 1);
   const s = steps[selIndex];
-  const fill = n > 1 ? here / (n - 1) : 1;
+  const fill = steps.length > 1 ? here / (steps.length - 1) : 1;
   const [w, setW] = useState(0);
-  const trackW = Math.max(0, w - STOP_W);
-  const stepW = n > 1 ? trackW / (n - 1) : 0;
-
-  // Draw-in: 0 = empty path, 1 = filled to your tier.
-  const [drawn] = useState(() => new Animated.Value(seen ? 1 : 0));
-  const drewRef = useRef(seen);
-  useEffect(() => {
-    if (!seen || drewRef.current) return;
-    drewRef.current = true;
-    if (reduce || here === 0) {
-      drawn.setValue(1);
-      return;
-    }
-    const run = Animated.timing(drawn, {
-      toValue: 1,
-      duration: 420 + here * 220,
-      delay: 120,
-      easing: Easing.bezier(0.4, 0, 0.2, 1),
-      useNativeDriver: true,
-    });
-    run.start();
-    return () => run.stop();
-  }, [seen, reduce, here, drawn]);
-
-  // Scrub: finger x along the path, and whether a finger is down.
-  const [lens] = useState(() => new Animated.Value(-999));
-  const [active] = useState(() => new Animated.Value(0));
-  const pathRef = useRef<React.ComponentRef<typeof View>>(null);
-  const [scrub] = useState(() => new Scrubber(lens, active));
-  useEffect(() => {
-    scrub.sync({ n, stepW, sel: selIndex, reduce, setSel, node: pathRef });
-  }, [scrub, n, stepW, selIndex, reduce]);
-
-  // Caption follows the selection with a short crossfade.
-  const [cap] = useState(() => new Animated.Value(1));
-  const capFirst = useRef(true);
-  useEffect(() => {
-    if (capFirst.current) {
-      capFirst.current = false;
-      return;
-    }
-    cap.setValue(0);
-    Animated.timing(cap, {
-      toValue: 1,
-      duration: 200,
-      easing: EASE,
-      useNativeDriver: true,
-    }).start();
-  }, [selIndex, cap]);
+  const NODE = 40;
+  const trackW = Math.max(0, w - 64);
 
   const body = [
     selIndex === 0 ? t("salihub.hub.tierStart") : t("salihub.hub.tierAdds"),
@@ -1272,145 +999,66 @@ export function TierPath({
       ? t("salihub.hub.tierOwned")
       : t("salihub.hub.tierLocked", { name: s.name }),
   ].join(" ");
-  const title =
-    selIndex === 0
-      ? t("salihub.hub.tierCaptionFirst", { name: s.name })
-      : t("salihub.hub.tierCaption", { name: s.name, n: selIndex + 2 });
-
-  const step = (d: 1 | -1) => {
-    const i = Math.min(n - 1, Math.max(0, selIndex + d));
-    if (i === selIndex) return;
-    feel("select");
-    setSel(i);
-  };
 
   return (
     <View testID="salihub-rules">
       <View
-        ref={pathRef}
         style={styles.path}
         onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))}
-        accessible
-        accessibilityRole="adjustable"
-        accessibilityLabel={t("salihub.rulesHeader")}
-        accessibilityValue={{ text: title }}
-        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
-        onAccessibilityAction={(e) =>
-          step(e.nativeEvent.actionName === "increment" ? 1 : -1)
-        }
-        {...scrub.pan.panHandlers}
       >
+        <View style={[styles.pathLine, { width: trackW }]} />
         <View
-          style={[styles.pathLine, { width: trackW }]}
-          pointerEvents="none"
+          style={[styles.pathLine, styles.pathFill, { width: trackW * fill }]}
         />
-        {trackW > 0 && fill > 0 ? (
-          <Animated.View
-            pointerEvents="none"
-            style={[
-              styles.pathLine,
-              styles.pathFill,
-              {
-                width: trackW * fill,
-                transformOrigin: "left",
-                transform: [
-                  {
-                    scaleX: drawn.interpolate({
-                      inputRange: [0, 1],
-                      outputRange: [0.001, 1],
-                    }),
-                  },
-                ],
-              },
-            ]}
-          />
-        ) : null}
         {steps.map((st, i) => {
           const on = i === selIndex;
-          const cx = STOP_W / 2 + i * stepW;
-          // Where along the draw this stop is reached (0..1).
-          const at = here > 0 ? i / here : 0;
-          const lit =
-            st.have && i > 0 && here > 0
-              ? drawn.interpolate({
-                  inputRange: [Math.max(0, at - 0.06), at],
-                  outputRange: [1, 0],
-                  extrapolate: "clamp",
-                })
-              : null;
-          const pop =
-            st.have && i > 0 && here > 0
-              ? drawn.interpolate({
-                  inputRange: [at - 0.08, at, Math.min(1.2, at + 0.14)],
-                  outputRange: [1, 1.14, 1],
-                  extrapolate: "clamp",
-                })
-              : 1;
-          const swell =
-            stepW > 0
-              ? Animated.add(
-                  1,
-                  Animated.multiply(
-                    active,
-                    lens.interpolate({
-                      inputRange: [cx - stepW, cx, cx + stepW],
-                      outputRange: [0, 0.2, 0],
-                      extrapolate: "clamp",
-                    }),
-                  ),
-                )
-              : 1;
           return (
-            <View
+            <Pressable
               key={st.name}
+              onPress={() => {
+                if (on) return;
+                feel("select");
+                setSel(i);
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: on }}
+              accessibilityLabel={st.name}
               style={styles.pathStop}
-              pointerEvents="none"
-              testID={`salihub-tier-stop-${i}`}
+              hitSlop={6}
             >
-              <Animated.View style={{ transform: [{ scale: pop }] }}>
-                <Animated.View style={{ transform: [{ scale: swell }] }}>
-                  <View
-                    style={[
-                      styles.pathNode,
-                      {
-                        width: NODE,
-                        height: NODE,
-                        borderRadius: NODE / 2,
-                        backgroundColor: on
+              <View
+                style={[
+                  styles.pathNode,
+                  {
+                    width: NODE,
+                    height: NODE,
+                    borderRadius: NODE / 2,
+                    backgroundColor: on
+                      ? hub.brand
+                      : st.have
+                        ? hub.brandTint
+                        : hub.card,
+                    borderColor: st.have || on ? hub.brand : hub.line,
+                    transform: [{ scale: on ? 1.08 : 1 }],
+                  },
+                  i === here && styles.pathHere,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.pathCount,
+                    {
+                      color: on
+                        ? "#FFFFFF"
+                        : st.have
                           ? hub.brand
-                          : st.have
-                            ? hub.brandTint
-                            : hub.card,
-                        borderColor: st.have || on ? hub.brand : hub.line,
-                        transform: [{ scale: on ? 1.08 : 1 }],
-                      },
-                      i === here && styles.pathHere,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.pathCount,
-                        {
-                          color: on
-                            ? "#FFFFFF"
-                            : st.have
-                              ? hub.brand
-                              : hub.inkFaint,
-                        },
-                      ]}
-                    >
-                      {st.count}
-                    </Text>
-                  </View>
-                  {lit ? (
-                    <Animated.View style={[styles.pathCover, { opacity: lit }]}>
-                      <Text style={[styles.pathCount, { color: hub.inkFaint }]}>
-                        {st.count}
-                      </Text>
-                    </Animated.View>
-                  ) : null}
-                </Animated.View>
-              </Animated.View>
+                          : hub.inkFaint,
+                    },
+                  ]}
+                >
+                  {st.count}
+                </Text>
+              </View>
               <Text
                 style={[
                   styles.pathName,
@@ -1425,55 +1073,20 @@ export function TierPath({
                   {t("salihub.hub.tierHere")}
                 </Text>
               ) : null}
-            </View>
+            </Pressable>
           );
         })}
       </View>
-      <Animated.View
-        style={[
-          styles.pathCaption,
-          {
-            opacity: cap.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0.35, 1],
-            }),
-            transform: [
-              {
-                translateY: cap.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [4, 0],
-                }),
-              },
-            ],
-          },
-        ]}
-      >
-        <Text style={styles.pathCaptionTitle}>{title}</Text>
+      <View style={styles.pathCaption}>
+        <Text style={styles.pathCaptionTitle}>
+          {selIndex === 0
+            ? t("salihub.hub.tierCaptionFirst", { name: s.name })
+            : t("salihub.hub.tierCaption", { name: s.name, n: selIndex + 2 })}
+        </Text>
         <Text style={styles.pathCaptionBody}>{body}</Text>
-      </Animated.View>
+      </View>
     </View>
   );
-}
-
-/**
- * Tells whether a block has scrolled into view, once. Call `check`
- * from the page's scroll handler; it stops measuring once seen.
- */
-export function useSeenOnScroll(
-  ref: React.RefObject<React.ComponentRef<typeof View> | null>,
-) {
-  const [seen, setSeen] = useState(false);
-  const seenRef = useRef(false);
-  const check = useCallback(() => {
-    if (seenRef.current || !ref.current) return;
-    ref.current.measureInWindow((_x, y, _w, h) => {
-      if (h > 0 && y < Dimensions.get("window").height * 0.85) {
-        seenRef.current = true;
-        setSeen(true);
-      }
-    });
-  }, [ref]);
-  return [seen, check] as const;
 }
 
 const styles = StyleSheet.create({
@@ -1676,7 +1289,7 @@ const styles = StyleSheet.create({
     boxShadow: "0px 3px 10px rgba(120,60,30,0.12)",
   },
   segOpt: { flex: 1, paddingVertical: 12, alignItems: "center" },
-  segText: { ...font.bodyHeavy, fontSize: 15, userSelect: "none" },
+  segText: { ...font.bodyHeavy, fontSize: 15 },
   forgRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1714,30 +1327,11 @@ const styles = StyleSheet.create({
   pathFill: { backgroundColor: hub.brand },
   pathStop: { width: 64, alignItems: "center" },
   pathNode: { borderWidth: 2, alignItems: "center", justifyContent: "center" },
-  pathCover: {
-    position: "absolute",
-    left: 0,
-    top: 0,
-    width: NODE,
-    height: NODE,
-    borderRadius: NODE / 2,
-    borderWidth: 2,
-    borderColor: hub.line,
-    backgroundColor: hub.card,
-    alignItems: "center",
-    justifyContent: "center",
-  },
   pathHere: { boxShadow: "0px 0px 0px 5px rgba(164,77,51,0.16)" },
-  pathCount: { ...font.bodyHeavy, fontSize: 14, userSelect: "none" },
-  pathName: {
-    ...font.bodyHeavy,
-    fontSize: 12,
-    marginTop: 8,
-    userSelect: "none",
-  },
+  pathCount: { ...font.bodyHeavy, fontSize: 14 },
+  pathName: { ...font.bodyHeavy, fontSize: 12, marginTop: 8 },
   pathHereText: {
     ...font.bodyBold,
-    userSelect: "none",
     fontSize: 11,
     color: hub.brand,
     marginTop: 1,
