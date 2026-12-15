@@ -103,6 +103,9 @@ export default function ThrottleFloorBrief({
       transparent
       animationType="fade"
       onRequestClose={dismiss}
+      // Shown in landscape: iOS closes the app if a Modal can't take
+      // the current orientation.
+      supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}
       testID={`throttle-brief-${slug}`}
     >
       <View style={styles.backdrop}>

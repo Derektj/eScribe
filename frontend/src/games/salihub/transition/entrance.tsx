@@ -1,17 +1,17 @@
 // SALIHUB — Play transition: the two halves around the turn.
 // -----------------------------------------------------------------
-// Start page:  usePlayDoors() closes the game's doors when Play is
-//              pressed, then navigates. When the player comes back,
-//              the doors open again on their own (the exit reverse).
-// Play screen: <PlayEntrance> mounts with the doors already closed,
-//              shows the game's letter medallion while the screen
-//              turns to landscape behind them, opens the doors, then
-//              counts 3 · 2 · 1 with a light tick on each beat.
+// Start page:  usePlayDoors() plays the game's scene in (its world
+//              fills the screen) when Play is pressed, then
+//              navigates. Coming back, the scene drains away.
+// Play screen: <PlayEntrance> mounts already fully covered in the
+//              SAME solid colour, so the turn to landscape happens
+//              behind one flat colour and reads as nothing. The
+//              game's letter shows, then a countdown inside the
+//              scene (Land uses F1 start lights), then the scene
+//              drains to reveal the game.
 //
-// Haptics follow the SaliHub vocabulary in feel.ts and only fire at
-// moments: commit on Play, select on each beat, commit on go.
-// Reduced motion keeps the same order but swaps movement for short
-// fades.
+// Haptics follow feel.ts and fire only at moments: commit on Play,
+// select on each beat, commit on go.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect } from "expo-router";
@@ -31,19 +31,22 @@ import {
   View,
   useWindowDimensions,
 } from "react-native";
-import Svg, { Circle } from "react-native-svg";
 
 import { feel } from "@/src/games/salihub/feel";
 import { useReduceMotion } from "@/src/games/salihub/heroes/motion";
 import { font } from "@/src/games/salihub/hub/theme";
 
-import { GameDoors, shade } from "./doors";
+import { GameScene, SCENE_EASE, sceneBase, shade } from "./scenes";
 
-const CLOSE_MS = 640;
+export { sceneBase };
+
+const IN_MS = 1050;
+const OUT_MS = 900;
+const BEAT_MS = 720;
 
 // ---------------------------------------------------------------- shared flag
 // True while the play-screen entrance is on screen. The one-time
-// throttle brief (a native Modal, which would sit above the doors)
+// throttle brief (a native Modal, which would sit above the scene)
 // waits for this to clear before it appears.
 let entering = false;
 const listeners = new Set<() => void>();
@@ -67,15 +70,8 @@ export function useEntranceActive(): boolean {
 }
 /** Same key the throttle brief uses: first visit shows the brief. */
 const BRIEF_KEY = "mee.brief.throttle-floor.v1.";
-const OPEN_MS = 720;
-const EASE = Easing.bezier(0.76, 0, 0.24, 1);
 
 // ---------------------------------------------------------------- start page
-/**
- * Doors for the start page. `close(go)` runs the doors shut and then
- * calls `go` (the navigation). On returning to the page the doors
- * open again. Pressing twice while closing is ignored.
- */
 export function usePlayDoors() {
   const [p] = useState(() => new Animated.Value(0));
   const [busy, setBusy] = useState(false);
@@ -90,8 +86,8 @@ export function usePlayDoors() {
       feel("commit");
       Animated.timing(p, {
         toValue: 1,
-        duration: reduce ? 200 : CLOSE_MS,
-        easing: EASE,
+        duration: reduce ? 250 : IN_MS,
+        easing: SCENE_EASE,
         useNativeDriver: true,
       }).start(() => go());
     },
@@ -101,19 +97,19 @@ export function usePlayDoors() {
   useFocusEffect(
     useCallback(() => {
       if (!closedRef.current) return;
-      // Coming back from the game: let the page settle into portrait
-      // behind the doors, then open them.
+      // Back from the game: let the page settle into portrait behind
+      // the solid scene, then drain it.
       const t = setTimeout(() => {
         Animated.timing(p, {
           toValue: 0,
-          duration: reduce ? 200 : OPEN_MS,
-          easing: EASE,
+          duration: reduce ? 250 : OUT_MS,
+          easing: SCENE_EASE,
           useNativeDriver: true,
         }).start(() => {
           closedRef.current = false;
           setBusy(false);
         });
-      }, 320);
+      }, 380);
       return () => clearTimeout(t);
     }, [p, reduce]),
   );
@@ -121,7 +117,6 @@ export function usePlayDoors() {
   return { p, close, busy };
 }
 
-/** Full-screen doors layer for the start page. */
 export function StartDoors({
   slug,
   accent,
@@ -133,18 +128,16 @@ export function StartDoors({
   p: Animated.Value;
   busy: boolean;
 }) {
+  if (!busy) return null;
   return (
-    <View
-      pointerEvents={busy ? "auto" : "none"}
-      style={[StyleSheet.absoluteFill, { zIndex: 50 }]}
-    >
-      <GameDoors slug={slug} accent={accent} p={p} />
+    <View pointerEvents="auto" style={[StyleSheet.absoluteFill, { zIndex: 50 }]}>
+      <GameScene slug={slug} accent={accent} p={p} live />
     </View>
   );
 }
 
 // ---------------------------------------------------------------- play screen
-type Stage = "hold" | "opening" | "count" | "done";
+type Stage = "hold" | "count" | "reveal" | "done";
 
 export function PlayEntrance({
   slug,
@@ -160,14 +153,12 @@ export function PlayEntrance({
   const { width: W, height: H } = useWindowDimensions();
   const reduce = useReduceMotion();
   const [p] = useState(() => new Animated.Value(1));
-  const [medal] = useState(() => new Animated.Value(0));
+  const [badge] = useState(() => new Animated.Value(0));
   const [beat] = useState(() => new Animated.Value(0));
   const [stage, setStage] = useState<Stage>("hold");
   const [num, setNum] = useState(3);
-  const landscape = W > H;
-  // First visit: the throttle brief is the "ready" moment, so skip
-  // the countdown and hand straight over to it.
   const [briefSeen, setBriefSeen] = useState(true);
+  const landscape = W > H;
 
   useEffect(() => {
     setEntering(true);
@@ -187,193 +178,154 @@ export function PlayEntrance({
     if (stage === "done") setEntering(false);
   }, [stage]);
 
-  // 1. Medallion arrives as soon as the screen mounts.
+  // The letter badge settles in while the phone turns.
   useEffect(() => {
-    Animated.spring(medal, {
+    Animated.timing(badge, {
       toValue: 1,
-      friction: 7,
-      tension: 70,
+      duration: 420,
+      easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
-  }, [medal]);
+  }, [badge]);
 
-  // 2. Wait for the turn to land (or a short cap: web and tablets may
-  //    never turn), then open the doors.
+  // Wait for the turn to land (web and tablets may never turn).
   useEffect(() => {
     if (stage !== "hold") return;
-    const ready = landscape || Platform.OS === "web";
+    const settled = landscape || Platform.OS === "web";
     const t = setTimeout(
-      () => setStage("opening"),
-      ready ? 700 : 1400,
+      () => setStage(briefSeen ? "count" : "reveal"),
+      settled ? 650 : 1500,
     );
     return () => clearTimeout(t);
-  }, [stage, landscape]);
+  }, [stage, landscape, briefSeen]);
 
-  useEffect(() => {
-    if (stage !== "opening") return;
-    Animated.parallel([
-      Animated.timing(p, {
-        toValue: 0,
-        duration: reduce ? 220 : OPEN_MS,
-        easing: EASE,
-        useNativeDriver: true,
-      }),
-      Animated.timing(medal, {
-        toValue: 2,
-        duration: reduce ? 220 : 420,
-        easing: Easing.in(Easing.quad),
-        useNativeDriver: true,
-      }),
-    ]).start(() => setStage(briefSeen ? "count" : "done"));
-  }, [stage, p, medal, reduce, briefSeen]);
-
-  // 3. 3 · 2 · 1, ~0.62 s a beat.
   useEffect(() => {
     if (stage !== "count") return;
     feel("select");
     beat.setValue(0);
     Animated.timing(beat, {
       toValue: 1,
-      duration: 620,
+      duration: BEAT_MS,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: true,
     }).start();
     const t = setTimeout(() => {
       if (num > 1) setNum((n) => n - 1);
-      else {
-        feel("commit");
-        setStage("done");
-      }
-    }, 620);
+      else setStage("reveal");
+    }, BEAT_MS);
     return () => clearTimeout(t);
   }, [stage, num, beat]);
 
+  useEffect(() => {
+    if (stage !== "reveal") return;
+    if (briefSeen) feel("commit");
+    Animated.parallel([
+      Animated.timing(badge, {
+        toValue: 2,
+        duration: 260,
+        useNativeDriver: true,
+      }),
+      Animated.timing(p, {
+        toValue: 0,
+        duration: reduce ? 250 : OUT_MS,
+        easing: SCENE_EASE,
+        useNativeDriver: true,
+      }),
+    ]).start(() => setStage("done"));
+  }, [stage, p, badge, reduce, briefSeen]);
+
   if (stage === "done") return null;
 
-  const medalScale = medal.interpolate({
-    inputRange: [0, 1, 2],
-    outputRange: [0.7, 1, 1.18],
-  });
-  const medalOpacity = medal.interpolate({
-    inputRange: [0, 0.4, 1, 2],
-    outputRange: [0, 1, 1, 0],
-  });
-  const numScale = beat.interpolate({
-    inputRange: [0, 0.25, 1],
-    outputRange: [1.5, 1, 0.92],
-  });
-  const numOpacity = beat.interpolate({
-    inputRange: [0, 0.15, 0.8, 1],
-    outputRange: [0, 1, 1, 0],
-  });
+  const base = sceneBase(slug, accent);
   const glow = shade(accent, 0.6);
-  const disc = Math.min(112, Math.min(W, H) * 0.26);
-  const ring = disc + 14;
-  const circ = Math.PI * (ring - 6);
+  const disc = Math.max(96, Math.min(124, Math.min(W, H) * 0.3));
+  const badgeOp = badge.interpolate({
+    inputRange: [0, 1, 2],
+    outputRange: [0, 1, 0],
+  });
+  const badgeScale = badge.interpolate({
+    inputRange: [0, 1, 2],
+    outputRange: [0.86, 1, 1.08],
+  });
+  const pop = beat.interpolate({
+    inputRange: [0, 0.18, 1],
+    outputRange: [1.35, 1, 0.94],
+  });
+  const fade = beat.interpolate({
+    inputRange: [0, 0.12, 0.8, 1],
+    outputRange: [0, 1, 1, 0.15],
+  });
+  const counting = stage === "count";
+  const lit = counting ? 4 - num : 0; // 1, 2, 3 lights
 
   return (
-    <View
-      // Block touches until "go" so a stray tap can't fire a control.
-      pointerEvents="auto"
-      style={[StyleSheet.absoluteFill, styles.layer]}
-    >
-      <GameDoors slug={slug} accent={accent} p={p} />
+    <View pointerEvents="auto" style={[StyleSheet.absoluteFill, styles.layer]}>
+      {/* the solid base under everything: what the turn happens over */}
+      <Animated.View
+        style={[
+          StyleSheet.absoluteFill,
+          {
+            backgroundColor: base,
+            opacity: p.interpolate({ inputRange: [0, 0.6, 1], outputRange: [0, 0, 1] }),
+          },
+        ]}
+      />
+      <GameScene slug={slug} accent={accent} p={p} live />
 
-      {/* the game's letter, on the screen that reveals landscape */}
-      {stage !== "count" ? (
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.center,
-            { opacity: medalOpacity, transform: [{ scale: medalScale }] },
-          ]}
-        >
+      <Animated.View
+        pointerEvents="none"
+        style={[styles.center, { opacity: badgeOp, transform: [{ scale: badgeScale }] }]}
+      >
+        {slug === "land" && counting ? (
+          <StartLights lit={lit} />
+        ) : (
           <View
             style={[
-              styles.halo,
-              { width: disc * 3, height: disc * 3, borderRadius: disc * 1.5 },
+              styles.disc,
+              { width: disc, height: disc, borderRadius: disc / 2, borderColor: `${glow}AA` },
             ]}
-          />
-          <View style={{ width: ring, height: ring, alignItems: "center", justifyContent: "center" }}>
-            <Svg width={ring} height={ring} style={StyleSheet.absoluteFill}>
-              <Circle
-                cx={ring / 2}
-                cy={ring / 2}
-                r={(ring - 6) / 2}
-                stroke={glow}
-                strokeWidth={2.5}
-                fill="none"
-                strokeOpacity={0.9}
-                strokeDasharray={`${circ * 0.72} ${circ}`}
-                strokeLinecap="round"
-                transform={`rotate(-90 ${ring / 2} ${ring / 2})`}
-              />
-            </Svg>
-            <View
-              style={[
-                styles.disc,
-                {
-                  width: disc,
-                  height: disc,
-                  borderRadius: disc / 2,
-                  backgroundColor: `${accent}CC`,
-                  boxShadow: `0px 18px 40px rgba(0,0,0,0.45), inset 0px -6px 18px ${glow}66`,
-                },
-              ]}
-            >
-              <View
-                style={[
-                  styles.sheen,
-                  { width: disc * 0.7, height: disc * 0.36, borderRadius: disc },
-                ]}
-              />
-              <Text
+          >
+            {counting ? (
+              <Animated.Text
                 allowFontScaling={false}
                 style={[
-                  styles.letter,
+                  styles.glyph,
                   font.display,
-                  { fontSize: disc * 0.42, textShadowColor: glow },
+                  { fontSize: disc * 0.5, opacity: fade, transform: [{ scale: pop }] },
                 ]}
+              >
+                {num}
+              </Animated.Text>
+            ) : (
+              <Text
+                allowFontScaling={false}
+                style={[styles.glyph, font.display, { fontSize: disc * 0.44 }]}
               >
                 {letter}
               </Text>
-            </View>
+            )}
           </View>
-          <Text allowFontScaling={false} style={[styles.title, font.displaySemi]}>
-            {title}
-          </Text>
-        </Animated.View>
-      ) : (
-        <View pointerEvents="none" style={[styles.center, styles.countScrim]}>
+        )}
+        <Text allowFontScaling={false} style={[styles.title, font.bodyHeavy]}>
+          {title.toUpperCase()}
+        </Text>
+      </Animated.View>
+    </View>
+  );
+}
+
+/** Land's countdown: a pod of start lights, one more each beat. */
+function StartLights({ lit }: { lit: number }) {
+  return (
+    <View style={styles.pod}>
+      {[1, 2, 3].map((i) => (
+        <View key={i} style={styles.lamp}>
           <View
-            style={[
-              styles.countBack,
-              {
-                width: disc * 1.3,
-                height: disc * 1.3,
-                borderRadius: disc * 0.65,
-                borderColor: glow,
-                backgroundColor: `${shade(accent, -0.45)}E6`,
-              },
-            ]}
-          >
-            <Animated.Text
-              allowFontScaling={false}
-              style={[
-                styles.count,
-                font.display,
-                {
-                  fontSize: disc * 0.62,
-                  opacity: numOpacity,
-                  transform: [{ scale: numScale }],
-                },
-              ]}
-            >
-              {num}
-            </Animated.Text>
-          </View>
+            style={[styles.bulb, { backgroundColor: i <= lit ? "#EF4444" : "#2A1414" }]}
+          />
+          {i <= lit ? <View style={styles.halo} /> : null}
         </View>
-      )}
+      ))}
     </View>
   );
 }
@@ -389,42 +341,37 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-  halo: {
-    position: "absolute",
-    backgroundColor: "rgba(10,8,30,0.35)",
-  },
   disc: {
     alignItems: "center",
     justifyContent: "center",
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.45)",
-    overflow: "hidden",
+    borderWidth: 1.5,
+    backgroundColor: "rgba(8,10,24,0.32)",
   },
-  sheen: {
-    position: "absolute",
-    top: 6,
-    backgroundColor: "rgba(255,255,255,0.22)",
-  },
-  letter: {
-    color: "#FFFFFF",
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 12,
-  },
+  glyph: { color: "#FFFFFF" },
   title: {
-    marginTop: 14,
-    fontSize: 20,
-    color: "#FFFFFF",
-    letterSpacing: 0.3,
-    textShadowColor: "rgba(0,0,0,0.5)",
-    textShadowOffset: { width: 0, height: 2 },
-    textShadowRadius: 10,
+    marginTop: 16,
+    fontSize: 12,
+    letterSpacing: 3,
+    color: "rgba(255,255,255,0.85)",
   },
-  countScrim: { backgroundColor: "rgba(0,0,0,0.28)" },
-  countBack: {
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 2,
-    boxShadow: "0px 14px 36px rgba(0,0,0,0.45)",
+  pod: {
+    flexDirection: "row",
+    gap: 14,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    borderRadius: 22,
+    backgroundColor: "#0E0E10",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.12)",
   },
-  count: { color: "#FFFFFF" },
+  lamp: { width: 46, height: 46, alignItems: "center", justifyContent: "center" },
+  bulb: { width: 40, height: 40, borderRadius: 20 },
+  halo: {
+    position: "absolute",
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 3,
+    borderColor: "rgba(248,113,113,0.45)",
+  },
 });
