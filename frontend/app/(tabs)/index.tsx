@@ -88,7 +88,8 @@ import {
 } from "@/src/lib/user-templates";
 import { useWriterPrefs } from "@/src/lib/writer-prefs";
 import { storage } from "@/src/utils/storage";
-import { mee, useTheme, type ThemeColors } from "@/src/theme";
+import * as themeModule from "@/src/theme";
+import { useTheme, type ThemeColors } from "@/src/theme";
 
 // ─── Constants ───────────────────────────────────────────────────────────
 
@@ -107,6 +108,10 @@ const ORANGE = {
   onBrandTertiary: "#9A3412",
 };
 const INK = "#1C1917";
+// The app's third colour (teal "lagoon") from the shared theme tokens,
+// with the same value as a fallback until every branch has the tokens.
+const LAGOON: string =
+  (themeModule as { mee?: { lagoon?: string } }).mee?.lagoon ?? "#1F5E5B";
 const CARD_BG = "#FFFFFF";
 const SIDE = 20;
 // Fixed row heights (row + its bottom gap). The rail relies on them.
@@ -862,7 +867,7 @@ export default function DriveScreen() {
       />
 
       <SaliHubBanner
-        accent={mee.lagoon}
+        accent={LAGOON}
         onPress={() => router.push("/salihub" as any)}
       />
 
@@ -1325,7 +1330,7 @@ export default function DriveScreen() {
         visible={sheetOpen}
         onClose={() => setSheetOpen(false)}
         colors={colors}
-        accent={mee.lagoon}
+        accent={LAGOON}
         templates={sheetTemplates}
         selectedId={prefs.templateId}
         onPickTemplate={(id) => prefs.setTemplateId(id)}
