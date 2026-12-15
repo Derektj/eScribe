@@ -1,25 +1,77 @@
-// Home — the landing screen. Simple top-down list of the templates
-// available in the user's current version, plus the big Go/Launch
-// button that spins up a document with the chosen template + writer
-// prefs (font, size, page). Curious users can jump to Documents (tab 1)
-// for the full list with All / Recent / Saved / Parked filters.
+// Drive: the first page writers land on, and where every new document
+// starts.
+//
+// Dec 2026 redesign (calm first page). Top to bottom:
+//   • Title row: "Drive", one line on what this page is for, and a "?"
+//     button that replays the guided tour.
+//   • Sliding switch: Templates | My files | Paper. The monogram papers
+//     and your own imported templates get their own space instead of
+//     being stacked under the template list.
+//   • Templates: a glossy orange "Your next document" card showing the
+//     exact mix Start writing will build (template, cover, paper, font,
+//     spacing), each piece one tap from where you change it; shortcut
+//     tiles that explain themselves (Import, SaliHub, Version, Tour);
+//     type chips with counts; tidy cards grouped by type with the slim
+//     orange scroll rail.
+//   • A dark "Start writing" dock that always says what you'll get.
+//   • A five-card guided tour on first visit.
+//
+// Kept from before: background prefetch of the picked template, cover
+// and paper; instant editor open; "Reading your file…" / "Building your
+// document…" states; friendly server errors with Try again; save-as-
+// template fallback for imports; portrait restore after landscape
+// templates.
 
 import Feather from "@react-native-vector-icons/feather";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import * as Haptics from "expo-haptics";
+import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
+import Animated, {
+  FadeIn,
+  FadeInDown,
+  useAnimatedRef,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/src/components/app-header";
+import {
+  EditorScrollRail,
+  type RailHeading,
+} from "@/src/components/editor/editor-scroll-rail";
 import { api, isServerUnreachable, type DocumentFull } from "@/src/lib/api";
 import { useBackground } from "@/src/lib/background";
 import { customiseCoverHtml } from "@/src/lib/cover-customize";
-import { scaleHtmlByDensity } from "@/src/lib/density-scale";
 import { combineCoverAndBody } from "@/src/lib/cover-frame";
+import { DENSITY_LABEL, scaleHtmlByDensity } from "@/src/lib/density-scale";
 import { tierRank, tierVersion, useEntitlements } from "@/src/lib/entitlements";
 import { TIER_INFO, type Tier } from "@/src/lib/iap";
 import { useT } from "@/src/i18n";
+import {
+  promptRotateForLandscape,
+  useRestorePortraitOnFocus,
+  withOrientationMarker,
+} from "@/src/lib/orientation";
 import {
   deleteUserTemplate,
   listUserTemplates,
@@ -29,16 +81,38 @@ import {
   type UserTemplate,
 } from "@/src/lib/user-templates";
 import { useWriterPrefs } from "@/src/lib/writer-prefs";
-import {
-  promptRotateForLandscape,
-  useRestorePortraitOnFocus,
-  withOrientationMarker,
-} from "@/src/lib/orientation";
-import { makeStyles, spacing, TIER_PALETTES, useTheme } from "@/src/theme";
-import { AppFlatList as FlatList } from "@/src/components/app-flat-list";
+import { storage } from "@/src/utils/storage";
+import { useTheme, type ThemeColors } from "@/src/theme";
+
+// ─── Constants ───────────────────────────────────────────────────────────
+
+type Tab = "templates" | "mine" | "paper";
+type TemplateItem = Awaited<ReturnType<typeof api.listTemplates>>[number];
+
+// The MEE orange, same as Documents and Fonts.
+const ORANGE = {
+  brand: "#EA580C",
+  onBrand: "#FFFFFF",
+  brandPrimary: "#EA580C",
+  onBrandPrimary: "#FFFFFF",
+  brandSecondary: "#F97316",
+  onBrandSecondary: "#FFFFFF",
+  brandTertiary: "#FFEDD5",
+  onBrandTertiary: "#9A3412",
+};
+const INK = "#1C1917";
+const CARD_BG = "#FFFFFF";
+const SIDE = 20;
+// Fixed row heights (row + its bottom gap). The rail relies on them.
+const SECTION_H = 44;
+const TPL_H = 96;
+const DOCK_H = 72;
+const MAX_W = 760;
+
+const TOUR_KEY = "drive.tour.seen.v1";
 
 // Templates only change when the backend is redeployed, so keep them
-// cached instead of re-downloading on every visit / plan change.
+// cached instead of re-downloading on every visit or plan change.
 const TEMPLATE_STALE_MS = 30 * 60 * 1000;
 const templateQuery = (id: string) => ({
   queryKey: ["template", id],
@@ -46,92 +120,94 @@ const templateQuery = (id: string) => ({
   staleTime: TEMPLATE_STALE_MS,
 });
 const isFetchableTemplateId = (id: string | undefined | null) =>
-  !!id && id !== "blank" && !id.startsWith("user:") && !id.startsWith("coverart_");
+  !!id &&
+  id !== "blank" &&
+  !id.startsWith("user:") &&
+  !id.startsWith("coverart_");
 
-export default function HomeScreen() {
-  const styles = useStyles();
-  const { colors } = useTheme();
+const SHADOW = {
+  shadowColor: "#2B1B14",
+  shadowOpacity: 0.07,
+  shadowRadius: 10,
+  shadowOffset: { width: 0, height: 4 },
+  elevation: 2,
+};
+
+function tap() {
+  if (Platform.OS !== "web") Haptics.selectionAsync().catch(() => {});
+}
+
+const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+type Row =
+  | { kind: "section"; key: string; label: string; count: number }
+  | { kind: "tpl"; key: string; tpl: TemplateItem; letter: string };
+
+// ─── Screen ──────────────────────────────────────────────────────────────
+
+export default function DriveScreen() {
+  const { colors: themeColors } = useTheme();
+  const colors = useMemo<ThemeColors>(
+    () => ({ ...themeColors, ...ORANGE }),
+    [themeColors],
+  );
+  const styles = useMemo(() => stylesFor(colors), [colors]);
   const router = useRouter();
   const qc = useQueryClient();
   const insets = useSafeAreaInsets();
+  const { width: screenW, height: screenH } = useWindowDimensions();
+  // Sideways phones have ~390pt of height: fold the top into one row and slim the dock.
+  const short = screenH < 500;
   const { bg } = useBackground();
   const ent = useEntitlements();
   const prefs = useWriterPrefs();
   const t = useT();
+
+  const [tab, setTab] = useState<Tab>("templates");
+  const [cat, setCat] = useState<string>("all");
   const [busy, setBusy] = useState(false);
-  // "Working on it" overlay text (reading a file, building a doc).
   const [busyMsg, setBusyMsg] = useState<string | null>(null);
+  const [userTemplates, setUserTemplates] = useState<UserTemplate[]>([]);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [tourOpen, setTourOpen] = useState(false);
+
   // Landscape templates rotate the phone; put it back upright when the
   // writer returns here.
   useRestorePortraitOnFocus();
-  const [userTemplates, setUserTemplates] = useState<UserTemplate[]>([]);
-  // Bulk-delete state. `selectionMode` toggles checkbox UI; `selectedIds`
-  // tracks which user templates are flagged for deletion. Any time the
-  // mode is turned off we clear the set so re-entering starts fresh.
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
 
-  const toggleSelected = useCallback((id: string) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
+  // First visit: show the guided tour once.
+  useEffect(() => {
+    let alive = true;
+    storage.getItem<boolean>(TOUR_KEY, false).then((seen) => {
+      if (alive && !seen) setTourOpen(true);
     });
+    return () => {
+      alive = false;
+    };
+  }, []);
+  const closeTour = useCallback(() => {
+    setTourOpen(false);
+    void storage.setItem(TOUR_KEY, true);
+  }, []);
+  const openTour = useCallback(() => {
+    tap();
+    setTourOpen(true);
   }, []);
 
-  const exitSelectionMode = useCallback(() => {
-    setSelectionMode(false);
-    setSelectedIds(new Set());
-  }, []);
+  // Rail plumbing.
+  const listRef = useAnimatedRef<Animated.FlatList<Row>>();
+  const scrollY = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      scrollY.value = e.contentOffset.y;
+    },
+  });
+  const [viewportH, setViewportH] = useState(0);
+  const [contentH, setContentH] = useState(0);
+  const [headerH, setHeaderH] = useState(0);
 
-  const bulkDeleteUserTemplates = useCallback(() => {
-    const ids = Array.from(selectedIds);
-    if (!ids.length) return;
-    Alert.alert(
-      ids.length === 1
-        ? t("home.alerts.deleteTemplatesTitle", { count: ids.length })
-        : t("home.alerts.deleteTemplatesTitleMany", { count: ids.length }),
-      t("home.alerts.deleteTemplatesBody"),
-      [
-        { text: t("common.cancel"), style: "cancel" },
-        {
-          text: t("home.alerts.deleteAll"),
-          style: "destructive",
-          onPress: async () => {
-            // Delete sequentially — AsyncStorage write-after-write is
-            // cheap and keeps the subscriber emitter firing cleanly.
-            for (const id of ids) {
-              try {
-                await deleteUserTemplate(id);
-              } catch {
-                // Swallow — the subscriber refresh below will reconcile
-                // any partially-failed state.
-              }
-              // If the currently-selected template was deleted, drop
-              // it back to freestyle so the Go button doesn't spin
-              // forever on a dead reference.
-              if (prefs.templateId === `user:${id}`) {
-                prefs.setTemplateId("freestyle");
-              }
-            }
-            exitSelectionMode();
-          },
-        },
-      ],
-    );
-  }, [selectedIds, prefs, exitSelectionMode, t]);
-
-  // Open the full-page /versions picker any time the writer wants to
-  // compare tiers or upgrade — from the header pill, the parked-tier
-  // hint below the list, or the import-file gate above.
-  const openVersions = useCallback(() => {
-    router.push("/versions?firstRun=0" as any);
-  }, [router]);
-
-
-  // Watch the local user-templates store so a fresh save on the
-  // editor screen immediately shows up in the "My Templates" strip.
+  // ── Your own templates (device-local) ──
   useEffect(() => {
     let alive = true;
     const refresh = async () => {
@@ -145,106 +221,144 @@ export default function HomeScreen() {
       unsub();
     };
   }, []);
-
   useFocusEffect(
     useCallback(() => {
-      // Also refresh on tab focus in case a save happened via a
-      // path that didn't route through the subscribe emitter (e.g.,
-      // a future cloud-sync merge).
       void listUserTemplates().then(setUserTemplates);
     }, []),
   );
 
-  const { data: templates, isLoading, isError, refetch: refetchTemplates } = useQuery({
+  // ── Templates from the server ──
+  const {
+    data: templates,
+    isLoading,
+    isError,
+    error,
+    refetch,
+    isRefetching,
+  } = useQuery({
     queryKey: ["templates"],
     queryFn: () => api.listTemplates(),
     staleTime: TEMPLATE_STALE_MS,
   });
+  const failed = isError && !templates;
 
-  // Download the picked template / cover / motif in the background as
-  // soon as they're chosen, so Go opens the editor without waiting.
+  // Download the picked template / cover / paper in the background as
+  // soon as they're chosen, so Start writing doesn't wait.
   useEffect(() => {
-    for (const id of [prefs.templateId, prefs.coverOptionId, prefs.monogramPaperId]) {
+    for (const id of [
+      prefs.templateId,
+      prefs.coverOptionId,
+      prefs.monogramPaperId,
+    ]) {
       if (isFetchableTemplateId(id)) void qc.prefetchQuery(templateQuery(id));
     }
   }, [qc, prefs.templateId, prefs.coverOptionId, prefs.monogramPaperId]);
 
-  // Show ONLY the templates available at the user's current tier.
-  // Covers now live in the dedicated Cover Options tab (badge "C") so
-  // they don't clutter this list — writers still stack a cover on top
-  // of the picked template through that tab. Monogram papers are
-  // their own thing (see `monogramPapers` below) and shown in a
-  // separate section at the bottom of the list.
-  const availableTemplates = useMemo(
-    () =>
-      (templates ?? []).filter(
-        (t) => {
-          const tp = (t.type ?? "").toLowerCase();
-          return (
-            tp !== "cover" &&
-            tp !== "monogram_paper" &&
-            tierRank(t.min_tier as Tier) <= tierRank(ent.effectiveTier)
-          );
-        },
-      ),
-    [templates, ent.effectiveTier],
-  );
+  const userRank = tierRank(ent.effectiveTier);
 
-  // Monogram paper motifs (new in Feb 2026). These are decoration-only
-  // layers writers can stack UNDER any template via the editor's
-  // "Monogram Paper" rail. Listed here so writers see what's included
-  // in their tier at a glance.
-  const monogramPapers = useMemo(
+  // Templates in this version (covers live on the Covers tab, monogram
+  // papers on the Paper switch).
+  const available = useMemo(
     () =>
-      (templates ?? []).filter(
-        (t) =>
-          (t.type ?? "").toLowerCase() === "monogram_paper" &&
-          tierRank(t.min_tier as Tier) <= tierRank(ent.effectiveTier),
-      ),
-    [templates, ent.effectiveTier],
+      (templates ?? []).filter((tp) => {
+        const k = (tp.type ?? "").toLowerCase();
+        return (
+          k !== "cover" &&
+          k !== "monogram_paper" &&
+          tierRank(tp.min_tier as Tier) <= userRank
+        );
+      }),
+    [templates, userRank],
   );
-
   const parkedCount = useMemo(
     () =>
+      (templates ?? []).filter((tp) => {
+        const k = (tp.type ?? "").toLowerCase();
+        return (
+          k !== "cover" &&
+          k !== "monogram_paper" &&
+          tierRank(tp.min_tier as Tier) > userRank
+        );
+      }).length,
+    [templates, userRank],
+  );
+  const papers = useMemo(
+    () =>
       (templates ?? []).filter(
-        (t) => {
-          const tp = (t.type ?? "").toLowerCase();
-          return (
-            tp !== "cover" &&
-            tp !== "monogram_paper" &&
-            tierRank(t.min_tier as Tier) > tierRank(ent.effectiveTier)
-          );
-        },
-      ).length,
-    [templates, ent.effectiveTier],
+        (tp) =>
+          (tp.type ?? "").toLowerCase() === "monogram_paper" &&
+          tierRank(tp.min_tier as Tier) <= userRank,
+      ),
+    [templates, userRank],
   );
 
-  const coverOption = useMemo(
-    () => (templates ?? []).find((t) => t.id === prefs.coverOptionId),
-    [templates, prefs.coverOptionId],
+  // a, b, c… letters (Documents › Locked templates continues the same
+  // sequence), fixed to the full list so filters don't reshuffle them.
+  const letterFor = useMemo(() => {
+    const m = new Map<string, string>();
+    available.forEach((tp, i) =>
+      m.set(tp.id, String.fromCharCode(97 + (i % 26))),
+    );
+    return m;
+  }, [available]);
+
+  const categories = useMemo(() => {
+    const order: string[] = [];
+    const counts: Record<string, number> = {};
+    for (const tp of available) {
+      const c = tp.category || "Other";
+      if (!(c in counts)) order.push(c);
+      counts[c] = (counts[c] ?? 0) + 1;
+    }
+    return order.map((name) => ({ name, count: counts[name] }));
+  }, [available]);
+  const activeCat = categories.some((c) => c.name === cat) ? cat : "all";
+
+  const { rows, railHeadings } = useMemo(() => {
+    const out: Row[] = [];
+    const heads: { offset: number; text: string }[] = [];
+    let y = 0;
+    const groups =
+      activeCat === "all" ? categories.map((c) => c.name) : [activeCat];
+    for (const g of groups) {
+      const list = available.filter((tp) => (tp.category || "Other") === g);
+      if (!list.length) continue;
+      out.push({
+        kind: "section",
+        key: `s-${g}`,
+        label: g,
+        count: list.length,
+      });
+      heads.push({ offset: y, text: g });
+      y += SECTION_H;
+      for (const tp of list) {
+        out.push({
+          kind: "tpl",
+          key: tp.id,
+          tpl: tp,
+          letter: letterFor.get(tp.id) ?? "",
+        });
+        y += TPL_H;
+      }
+    }
+    return { rows: out, railHeadings: heads };
+  }, [available, categories, activeCat, letterFor]);
+
+  const rail = useMemo<RailHeading[]>(
+    () =>
+      railHeadings.map((h) => ({
+        y: headerH + h.offset,
+        level: 1,
+        text: h.text,
+      })),
+    [railHeadings, headerH],
   );
-  const isCoverArt = prefs.coverOptionId?.startsWith("coverart_");
-  const coverLabel = coverOption?.name ?? (isCoverArt ? "Photo cover" : "");
-  // Hero palette — repaints the Home hero block in the owned tier's
-  // accents so writers get an instant visual cue. Blueprint = orange,
-  // Author = chocolate, Studio = navy, Carpet = burgundy. Driven by
-  // the effective tier (so an active trial shows the trial tier's
-  // palette too, which matches the intent of a trial preview).
-  const tierPalette = TIER_PALETTES[ent.effectiveTier];
 
-  // June 2026 flow rebuild: the "Start or Home?" chooser modal that
-  // used to pop here was removed. Writers now always launch onto the
-  // full /start screen and pick Home there — anyone who reaches this
-  // Home screen was either sent here by /start's Home pill or is
-  // navigating between tabs. No modal, no preview-limit gates.
-
-  // One-time migration: if the persisted templateId points at a cover
-  // (older sessions used to allow this), silently promote it to the
-  // Cover Option slot and reset the template to freestyle so Home stays
-  // consistent with the new tab split.
+  // One-time migration: a cover saved as the template moves to the
+  // cover slot.
   useEffect(() => {
     if (!templates?.length) return;
-    const tpl = templates.find((t) => t.id === prefs.templateId);
+    const tpl = templates.find((x) => x.id === prefs.templateId);
     if (tpl && (tpl.type ?? "").toLowerCase() === "cover") {
       if (!prefs.coverOptionId) prefs.setCoverOptionId(tpl.id);
       prefs.setTemplateId("freestyle");
@@ -252,8 +366,41 @@ export default function HomeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [templates]);
 
-  // Open the editor on the document we just created. Seeding the cache
-  // lets the editor show it instantly instead of downloading it again.
+  // ── What Start writing will build ──
+  const selectedTpl = (templates ?? []).find((x) => x.id === prefs.templateId);
+  const selectedUserTpl = prefs.templateId.startsWith("user:")
+    ? userTemplates.find((u) => `user:${u.id}` === prefs.templateId)
+    : undefined;
+  const coverTpl = (templates ?? []).find((x) => x.id === prefs.coverOptionId);
+  const coverName = coverTpl
+    ? coverTpl.name
+    : prefs.coverOptionId.startsWith("coverart_")
+      ? prefs.coverConfig?.overrides?.["[Book Title]"] || "Photo cover"
+      : "";
+  const paperTpl = papers.find((p) => p.id === prefs.monogramPaperId);
+  const templateName =
+    selectedTpl?.name ?? selectedUserTpl?.name ?? "Freestyle";
+  const templateIcon =
+    selectedTpl?.icon ?? (selectedUserTpl ? "file-text" : "edit-3");
+  const templateMeta = selectedTpl
+    ? `${selectedTpl.category}${selectedTpl.orientation === "landscape" ? " · Landscape" : ""}`
+    : selectedUserTpl
+      ? `My template · ${selectedUserTpl.wordCount} words`
+      : "Blank page";
+
+  // ── Actions ──
+  const openVersions = useCallback(() => {
+    router.push("/versions?firstRun=0" as any);
+  }, [router]);
+
+  const pickTemplate = useCallback(
+    (id: string) => {
+      tap();
+      prefs.setTemplateId(id);
+    },
+    [prefs],
+  );
+
   const openCreatedDoc = useCallback(
     (doc: DocumentFull) => {
       qc.setQueryData(["document", doc.id], doc);
@@ -268,21 +415,20 @@ export default function HomeScreen() {
       let html = "";
       let title = "Untitled document";
       let tplIdUsed: string | null = null;
-      // When set, we'll auto-prompt the writer to rotate after the doc is
-      // created and the editor opens. Only set for landscape templates.
       let orientationName: string | null = null;
-      // Start body, cover and motif downloads together (usually already
-      // cached by the prefetch above); the fetches below reuse them.
-      for (const id of [prefs.templateId, prefs.coverOptionId, prefs.monogramPaperId]) {
+      // Start body, cover and paper downloads together (usually already
+      // cached by the prefetch above).
+      for (const id of [
+        prefs.templateId,
+        prefs.coverOptionId,
+        prefs.monogramPaperId,
+      ]) {
         if (isFetchableTemplateId(id)) void qc.prefetchQuery(templateQuery(id));
       }
       if (prefs.templateId && prefs.templateId !== "blank") {
-        // User templates are device-local and prefixed with "user:"
-        // in the writer-prefs store. Everything else is a backend
-        // template pulled by id.
         if (prefs.templateId.startsWith("user:")) {
           const id = prefs.templateId.slice(5);
-          const tpl = userTemplates.find((t) => t.id === id);
+          const tpl = userTemplates.find((x) => x.id === id);
           if (tpl) {
             html = tpl.html;
             title = tpl.name;
@@ -293,12 +439,7 @@ export default function HomeScreen() {
             html = tpl.html;
             title = tpl.name;
             tplIdUsed = tpl.id;
-            // If the template declares a landscape layout, brand the doc
-            // HTML with a persistent orientation marker so the editor and
-            // future export/print flows can honour it. We remember the
-            // template name too so the post-create prompt can be
-            // contextual.
-            if ((tpl as any).orientation === "landscape") {
+            if (tpl.orientation === "landscape") {
               html = withOrientationMarker(html, "landscape");
               orientationName = tpl.name;
             }
@@ -307,19 +448,8 @@ export default function HomeScreen() {
           }
         }
       }
-      // June 2026 flow rebuild: the preview-mode template limit was
-      // retired. Every writer reaching Home owns at least Blueprint,
-      // so higher-tier templates simply don't appear here — the
-      // /versions picker gates purchases upfront instead of after
-      // the fact. No preview slot to check, no consumesPreview to
-      // record.
-
-      // Prepend the customised Cover Option (if any) so the writer's
-      // freshly launched document starts with their picked cover page,
-      // followed by the template body (or a blank page for freestyle).
-      // A "coverart_" id means it's a photo-driven Cover Art Studio
-      // creation — its HTML lives entirely inside coverConfig.overrides
-      // under __coverart_html__.
+      // Cover first (a "coverart_" id is a Cover Art Studio photo cover
+      // whose HTML lives in the cover config).
       if (prefs.coverOptionId && prefs.coverOptionId !== tplIdUsed) {
         try {
           if (prefs.coverOptionId.startsWith("coverart_")) {
@@ -328,71 +458,59 @@ export default function HomeScreen() {
             if (inlineHtml) {
               html = inlineHtml + html;
               if (!prefs.templateId || prefs.templateId === "blank") {
-                title = prefs.coverConfig.overrides["[Book Title]"] ||
-                  "Photo cover";
+                title =
+                  prefs.coverConfig.overrides["[Book Title]"] || "Photo cover";
               }
             }
           } else {
-            const cover = await qc.fetchQuery(templateQuery(prefs.coverOptionId));
+            const cover = await qc.fetchQuery(
+              templateQuery(prefs.coverOptionId),
+            );
             const covered = customiseCoverHtml(cover.html, prefs.coverConfig);
             html = combineCoverAndBody(prefs.coverOptionId, covered, html);
-            if (!prefs.templateId || prefs.templateId === "blank") {
+            if (!prefs.templateId || prefs.templateId === "blank")
               title = cover.name;
-            }
           }
         } catch {
-          // Cover fetch failed — proceed with plain template body.
+          // Cover failed: keep the body.
         }
       }
-
-      // Monogram paper motif (step 5 — new in Dec 2026). Writers pick
-      // a decorative motif from the Drive-tab bottom strip; on Go we
-      // fetch the motif's HTML and slot it in between the cover and
-      // the body. Same `min-height:100vh` taming trick as the cover
-      // path so the editor shows the motif without hiding the typing
-      // surface behind a viewport-tall wall of empty paper.
+      // Monogram paper sits between the cover and the body.
       if (
         prefs.monogramPaperId &&
         prefs.monogramPaperId !== prefs.coverOptionId &&
         prefs.monogramPaperId !== tplIdUsed
       ) {
         try {
-          const mono = await qc.fetchQuery(templateQuery(prefs.monogramPaperId));
+          const mono = await qc.fetchQuery(
+            templateQuery(prefs.monogramPaperId),
+          );
           if (mono.html && mono.html.trim() !== "") {
-            const tamedMono = mono.html.replace(
+            const tamed = mono.html.replace(
               /min-height\s*:\s*100vh/gi,
               "min-height:820px",
             );
-            // Place the motif AFTER the cover (if any) and BEFORE the
-            // body. The existing html at this point is either
-            //   [coverHtml + body]  (cover picked)
-            //   [body]              (no cover)
-            // We insert the motif right before the body text so the
-            // writer sees: cover → motif → paper to type on.
             const lastDivider = html.lastIndexOf("</section>");
             if (lastDivider >= 0 && prefs.coverOptionId) {
               const after = lastDivider + "</section>".length;
-              html = html.slice(0, after) + tamedMono + html.slice(after);
+              html = html.slice(0, after) + tamed + html.slice(after);
             } else {
-              html = tamedMono + html;
+              html = tamed + html;
             }
           }
         } catch {
-          // Monogram fetch failed — proceed without the motif.
+          // Paper failed: proceed without it.
         }
       }
-
       const contentText = html
-        ? html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()
+        ? html
+            .replace(/<[^>]+>/g, " ")
+            .replace(/\s+/g, " ")
+            .trim()
         : "";
-      // Apply the writer's density scale (Compact / Comfortable / Roomy)
-      // uniformly across every font-size in the template HTML so the
-      // designer-set hierarchy is preserved while the whole ramp
-      // stretches or shrinks.
-      const scaledHtml = scaleHtmlByDensity(html, prefs.density);
       const doc = await api.createDocument({
         title,
-        content_html: scaledHtml,
+        content_html: scaleHtmlByDensity(html, prefs.density),
         content_text: contentText,
         font_family: prefs.fontFamily,
         font_size: prefs.fontSize,
@@ -401,11 +519,7 @@ export default function HomeScreen() {
     },
     onSuccess: async ({ doc, orientationName }) => {
       setBusyMsg(null);
-      // For landscape templates, prompt once BEFORE navigating so the
-      // editor screen opens in the writer's chosen orientation.
-      if (orientationName) {
-        await promptRotateForLandscape(orientationName);
-      }
+      if (orientationName) await promptRotateForLandscape(orientationName);
       openCreatedDoc(doc);
     },
     onError: (e: Error) => {
@@ -423,6 +537,8 @@ export default function HomeScreen() {
 
   const launchGo = async () => {
     if (busy || createDoc.isPending) return;
+    if (Platform.OS !== "web")
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     setBusy(true);
     setBusyMsg("Building your document…");
     try {
@@ -439,9 +555,8 @@ export default function HomeScreen() {
       openVersions();
       return;
     }
-    const allowDocx = ent.has("docx_import");
     const r = await pickAndParseImportableFile({
-      allowDocx,
+      allowDocx: ent.has("docx_import"),
       onPicked: () => setBusyMsg("Reading your file…"),
     });
     setBusyMsg(null);
@@ -460,1460 +575,2280 @@ export default function HomeScreen() {
       return;
     }
     const picked = r;
-    const parts = [
-      `${r.wordCount} word${r.wordCount === 1 ? "" : "s"}`,
-    ];
-    if (r.imageCount > 0) {
+    const parts = [`${r.wordCount} word${r.wordCount === 1 ? "" : "s"}`];
+    if (r.imageCount > 0)
       parts.push(`${r.imageCount} image${r.imageCount === 1 ? "" : "s"}`);
-    }
-    if (r.linkCount > 0) {
+    if (r.linkCount > 0)
       parts.push(`${r.linkCount} link${r.linkCount === 1 ? "" : "s"}`);
-    }
     const kindLine = r.fromDocx
       ? `Word .docx • ${parts.join(" • ")}`
       : `${r.originalName.split(".").pop()?.toUpperCase() ?? "TEXT"} • ${parts.join(" • ")}`;
+
+    const saveTpl = async () => {
+      try {
+        const tpl = await saveDocAsUserTemplate({
+          name: picked.name,
+          description: "Imported from " + picked.originalName,
+          html: picked.html,
+        });
+        prefs.setTemplateId(`user:${tpl.id}`);
+        setTab("mine");
+        Alert.alert(
+          t("home.alerts.savedTitle"),
+          t("home.alerts.savedBody", { name: tpl.name }),
+        );
+      } catch (e: any) {
+        Alert.alert(
+          t("home.alerts.saveFailedTitle"),
+          e?.message ?? t("home.alerts.saveFailedBody"),
+        );
+      }
+    };
+    const open = async () => {
+      setBusyMsg("Creating your document…");
+      try {
+        const doc = await api.createDocument({
+          title: picked.name,
+          content_html: picked.html,
+          content_text: picked.text,
+          font_family: prefs.fontFamily,
+          font_size: prefs.fontSize,
+        });
+        setBusyMsg(null);
+        openCreatedDoc(doc);
+      } catch (e: any) {
+        setBusyMsg(null);
+        Alert.alert(
+          isServerUnreachable(e) ? "Server not reachable" : "Couldn't open",
+          `${e?.message ?? "Failed to create the document."}\n\nYou can keep it on this phone as a template and open it later.`,
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: t("home.alerts.saveAsTemplateBtn"),
+              onPress: () => void saveTpl(),
+            },
+            { text: "Try again", onPress: () => void open() },
+          ],
+        );
+      }
+    };
     Alert.alert(
       `Import “${r.name}”`,
       `${kindLine}\n\nWhere should this land?`,
       [
         { text: "Cancel", style: "cancel" },
-        {
-          text: "New document",
-          onPress: () => {
-            const open = async () => {
-              setBusyMsg("Creating your document…");
-              try {
-                const doc = await api.createDocument({
-                  title: r.name,
-                  content_html: r.html,
-                  content_text: r.text,
-                  font_family: prefs.fontFamily,
-                  font_size: prefs.fontSize,
-                });
-                setBusyMsg(null);
-                openCreatedDoc(doc);
-              } catch (e: any) {
-                setBusyMsg(null);
-                // Don't lose the file: offer to keep it on the phone as a
-                // template, which works even when the server is down.
-                Alert.alert(
-                  isServerUnreachable(e) ? "Server not reachable" : "Couldn't open",
-                  `${e?.message ?? "Failed to create the document."}\n\nYou can keep it on this phone as a template and open it later.`,
-                  [
-                    { text: "Cancel", style: "cancel" },
-                    { text: t("home.alerts.saveAsTemplateBtn"), onPress: () => void saveTpl() },
-                    { text: "Try again", onPress: () => void open() },
-                  ],
-                );
-              }
-            };
-            void open();
-          },
-        },
+        { text: "New document", onPress: () => void open() },
         {
           text: t("home.alerts.saveAsTemplateBtn"),
           onPress: () => void saveTpl(),
         },
       ],
     );
-    async function saveTpl() {
-            try {
-              const tpl = await saveDocAsUserTemplate({
-                name: picked.name,
-                description: "Imported from " + picked.originalName,
-                html: picked.html,
-              });
-              // Select it right away so Go launches it.
-              prefs.setTemplateId(`user:${tpl.id}`);
-              Alert.alert(
-                t("home.alerts.savedTitle"),
-                t("home.alerts.savedBody", { name: tpl.name }),
-              );
-            } catch (e: any) {
-              Alert.alert(
-                t("home.alerts.saveFailedTitle"),
-                e?.message ?? t("home.alerts.saveFailedBody"),
-              );
-            }
-    }
   }, [ent, openVersions, openCreatedDoc, prefs, t]);
 
-  const renderTemplate = ({ item, index }: { item: any; index: number }) => {
-    const selected = prefs.templateId === item.id;
-    const tier = item.min_tier as Tier;
-    // "Owned" = the writer's paid tier is at or above the template's
-    // minimum tier. On Carpet every template row is owned; on
-    // Blueprint only v1.00 rows. The version chip and a small
-    // check-circle mirror this state so ownership is glanceable.
-    const owned = tierRank(ent.tier) >= tierRank(tier);
-    const letter = String.fromCharCode(97 + index); // a, b, c, d, e, …
-    return (
-      <TouchableOpacity
-        style={[styles.tplRow, selected && styles.tplRowSelected]}
-        onPress={() => prefs.setTemplateId(item.id)}
-        testID={`home-template-${item.id}`}
-      >
-        <View style={styles.tplNumWrap}>
-          <Text style={styles.tplNum}>{letter}</Text>
-        </View>
-        <View style={styles.tplIconCol}>
-          <View style={styles.tplIcon}>
-            <Feather name={item.icon as any} size={18} color={colors.brandPrimary} />
-          </View>
-          {/* Version + ownership chips sit UNDER the icon so the main
-              row text (name, description, LANDSCAPE flag, category)
-              has the full horizontal space to the right and the
-              LANDSCAPE chip never slides under the orange scrollbar
-              on long categories (Daily/Weekly Planner, Project Risk
-              Register, Business Case, etc). */}
-          <View
-            style={[
-              styles.tplVersion,
-              styles.tplVersionStacked,
-              owned && { backgroundColor: colors.success },
-            ]}
-          >
-            <Text
-              style={[
-                styles.tplVersionText,
-                owned && { color: colors.onSuccess },
-              ]}
-            >
-              {tierVersion(tier)}
+  // ── My files: select & delete ──
+  const toggleSelected = useCallback((id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+  const exitSelectionMode = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedIds(new Set());
+  }, []);
+  const bulkDelete = useCallback(() => {
+    const ids = Array.from(selectedIds);
+    if (!ids.length) return;
+    Alert.alert(
+      ids.length === 1
+        ? t("home.alerts.deleteTemplatesTitle", { count: ids.length })
+        : t("home.alerts.deleteTemplatesTitleMany", { count: ids.length }),
+      t("home.alerts.deleteTemplatesBody"),
+      [
+        { text: t("common.cancel"), style: "cancel" },
+        {
+          text: t("home.alerts.deleteAll"),
+          style: "destructive",
+          onPress: async () => {
+            for (const id of ids) {
+              try {
+                await deleteUserTemplate(id);
+              } catch {
+                // The subscriber refresh reconciles partial failures.
+              }
+              if (prefs.templateId === `user:${id}`)
+                prefs.setTemplateId("freestyle");
+            }
+            exitSelectionMode();
+          },
+        },
+      ],
+    );
+  }, [selectedIds, prefs, exitSelectionMode, t]);
+
+  const deleteOne = useCallback(
+    (tpl: UserTemplate) => {
+      const pid = `user:${tpl.id}`;
+      Alert.alert(
+        t("home.alerts.deleteTemplateTitle"),
+        t("home.alerts.deleteTemplateBody", { name: tpl.name }),
+        [
+          { text: t("common.cancel"), style: "cancel" },
+          {
+            text: t("home.alerts.deleteOne"),
+            style: "destructive",
+            onPress: async () => {
+              await deleteUserTemplate(tpl.id);
+              if (prefs.templateId === pid) prefs.setTemplateId("freestyle");
+            },
+          },
+        ],
+      );
+    },
+    [prefs, t],
+  );
+
+  // ── Rows ──
+  const renderItem = useCallback(
+    ({ item }: { item: Row }) => {
+      if (item.kind === "section") {
+        return (
+          <View style={styles.section}>
+            <Text style={styles.sectionText} numberOfLines={1}>
+              {item.label.toUpperCase()}
             </Text>
+            <View style={styles.sectionLine} />
+            <Text style={styles.sectionCount}>{item.count}</Text>
           </View>
-          {owned ? (
-            <View
-              style={[styles.ownedMini, styles.ownedMiniStacked]}
-              testID={`home-template-${item.id}-owned`}
-            >
-              <Feather
-                name="check"
-                size={9}
-                color={colors.onSuccess}
-              />
-              <Text style={styles.ownedMiniText}>{t("home.ownedMini")}</Text>
-            </View>
-          ) : (
-            <View style={[styles.lockedMini, styles.ownedMiniStacked]}>
-              <Feather name="lock" size={9} color={colors.muted} />
-              <Text style={styles.lockedMiniText}>
-                {TIER_INFO[tier].name.toUpperCase()}
-              </Text>
-            </View>
+        );
+      }
+      return (
+        <TemplateCard
+          tpl={item.tpl}
+          letter={item.letter}
+          selected={prefs.templateId === item.tpl.id}
+          colors={colors}
+          onPick={pickTemplate}
+        />
+      );
+    },
+    [styles, colors, prefs.templateId, pickTemplate],
+  );
+
+  const contentW = Math.min(screenW - insets.left - insets.right, MAX_W);
+  const sidePad = { paddingLeft: insets.left, paddingRight: insets.right };
+  const tierName = TIER_INFO[ent.effectiveTier].name;
+  const dockH = short ? 56 : DOCK_H;
+  const bottomPad = dockH + 24;
+
+  const listHeader = (
+    <View
+      onLayout={(e: LayoutChangeEvent) =>
+        setHeaderH(e.nativeEvent.layout.height)
+      }
+    >
+      <NextDocCard
+        colors={colors}
+        templateName={templateName}
+        templateIcon={templateIcon}
+        templateMeta={templateMeta}
+        coverName={coverName}
+        paperName={paperTpl?.name ?? ""}
+        font={`${prefs.fontFamily} · ${prefs.fontSize} pt`}
+        density={DENSITY_LABEL[prefs.density]}
+        compact={contentW < 360}
+        onCover={() => router.push("/(tabs)/cover-options" as any)}
+        onPaper={() => {
+          tap();
+          setTab("paper");
+        }}
+        onFont={() => router.push("/(tabs)/fonts" as any)}
+      />
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.shortRow}
+        style={{ flexGrow: 0 }}
+      >
+        <Shortcut
+          icon="upload"
+          title="Import"
+          hint={
+            ent.has("docx_import")
+              ? "Word, .md, .txt"
+              : ent.has("user_templates")
+                ? ".md, .txt, .rtf"
+                : "Author and up"
+          }
+          colors={colors}
+          onPress={handleImportFile}
+          testID="home-import-pill"
+        />
+        <Shortcut
+          icon="target"
+          title="SaliHub"
+          hint="Mini games for breaks"
+          colors={colors}
+          dark
+          onPress={() => router.push("/salihub" as any)}
+          testID="home-salihub-pill"
+        />
+        <Shortcut
+          icon="layers"
+          title="Version"
+          hint={`${tierVersion(ent.effectiveTier).replace(/^v/i, "")} ${tierName} · plans`}
+          colors={colors}
+          onPress={openVersions}
+          testID="home-versions-pill"
+        />
+        <Shortcut
+          icon="help-circle"
+          title="How it works"
+          hint="A quick tour"
+          colors={colors}
+          onPress={openTour}
+          testID="home-tour-pill"
+        />
+      </ScrollView>
+
+      {categories.length > 1 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.catRow}
+          style={{ flexGrow: 0 }}
+          testID="home-category-chips"
+        >
+          {[{ name: "all", count: available.length }, ...categories].map(
+            (c) => {
+              const on = activeCat === c.name;
+              return (
+                <Pressable
+                  key={c.name}
+                  onPress={() => {
+                    tap();
+                    setCat(c.name);
+                    listRef.current?.scrollToOffset({
+                      offset: 0,
+                      animated: false,
+                    });
+                  }}
+                  style={({ pressed }) => [
+                    styles.cat,
+                    on && styles.catOn,
+                    pressed &&
+                      !on && { backgroundColor: colors.surfaceTertiary },
+                  ]}
+                  testID={`home-category-${c.name}`}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: on }}
+                >
+                  <Text style={[styles.catText, on && styles.catTextOn]}>
+                    {c.name === "all" ? "All" : c.name}
+                  </Text>
+                  <Text style={[styles.catCount, on && styles.catCountOn]}>
+                    {c.count}
+                  </Text>
+                </Pressable>
+              );
+            },
           )}
+        </ScrollView>
+      ) : null}
+    </View>
+  );
+
+  const listFooter =
+    parkedCount > 0 ? (
+      <Squish
+        style={styles.upsell}
+        onPress={openVersions}
+        testID="home-parked-hint"
+      >
+        <View style={styles.upsellIcon}>
+          <Feather name="unlock" size={16} color={colors.brandPrimary} />
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={styles.tplName} numberOfLines={1}>
-            {item.name}
+          <Text style={styles.upsellTitle}>
+            {parkedCount === 1
+              ? t("home.parkedCountOne", { count: parkedCount })
+              : t("home.parkedCount", { count: parkedCount })}
           </Text>
-          <Text style={styles.tplHint} numberOfLines={2}>
-            {item.description}
+          <Text style={styles.upsellHint}>
+            Higher versions add more. Peek at them under Documents › Locked
+            templates.
           </Text>
-          <View style={styles.tplBadgeRow}>
-            {item.orientation === "landscape" ? (
-              <View style={styles.landscapeChip}>
-                <View style={styles.landscapeMini} />
-                <Text style={styles.landscapeChipText}>{t("home.landscape")}</Text>
-              </View>
-            ) : null}
-            <Text style={styles.tplCategory}>{item.category}</Text>
-          </View>
         </View>
-        {selected ? (
-          <View style={styles.tplCheck}>
-            <Feather name="check" size={14} color={colors.onBrandPrimary} />
-          </View>
-        ) : (
-          <Feather name="chevron-right" size={18} color={colors.muted} />
-        )}
-      </TouchableOpacity>
-    );
-  };
+        <Feather name="chevron-right" size={18} color={colors.brandPrimary} />
+      </Squish>
+    ) : undefined;
 
-  const selectedTpl = (templates ?? []).find((t) => t.id === prefs.templateId);
-  // For the Home recap pill: resolve the chosen cover's display name
-  // and the template's display name so writers can see the exact
-  // composition that tapping Go will launch. Cover Art Studio photo
-  // covers use a custom id that isn't in the templates list, so we
-  // fall back to the config's [Book Title] override or a generic
-  // "Photo cover" label.
-  const selectedCover = (templates ?? []).find(
-    (t) => t.id === prefs.coverOptionId,
-  );
-  const coverDisplayName = selectedCover
-    ? selectedCover.name
-    : prefs.coverOptionId.startsWith("coverart_")
-    ? prefs.coverConfig?.overrides?.["[Book Title]"] || "Photo cover"
-    : "";
-  const templateDisplayName = selectedTpl
-    ? selectedTpl.name
-    : !prefs.templateId || prefs.templateId === "blank" || prefs.templateId === "freestyle"
-    ? "Freestyle"
-    : "";
-  const bottomPad = 160 + insets.bottom;
+  const emptyState = isLoading ? (
+    <View style={styles.centered}>
+      <ActivityIndicator color={colors.brandPrimary} />
+      <Text style={styles.centeredText}>Loading templates…</Text>
+    </View>
+  ) : failed ? (
+    <View style={styles.centered} testID="home-templates-error">
+      <Feather name="wifi-off" size={26} color={colors.muted} />
+      <Text style={styles.centeredText}>
+        {(error as Error)?.message ?? "Couldn't load the templates."}
+      </Text>
+      <Pressable
+        onPress={() => refetch()}
+        style={styles.ghostBtn}
+        testID="home-templates-retry"
+      >
+        {isRefetching ? (
+          <ActivityIndicator color={colors.brandPrimary} />
+        ) : (
+          <Text style={styles.ghostBtnText}>Try again</Text>
+        )}
+      </Pressable>
+    </View>
+  ) : undefined;
 
   return (
     <View
       style={[
         styles.container,
-        {
-          backgroundColor: bg,
-          paddingTop: insets.top,
-          // Keep clear of the notch when the phone is on its side.
-          paddingLeft: insets.left,
-          paddingRight: insets.right,
-        },
+        { backgroundColor: bg, paddingTop: insets.top },
       ]}
     >
-      <AppHeader />
+      <View style={sidePad}>
+        <AppHeader />
+      </View>
 
-      {isLoading ? (
-        <View style={styles.center}>
-          <ActivityIndicator color={colors.brandPrimary} />
-        </View>
-      ) : isError && !templates ? (
-        <View style={styles.center} testID="home-templates-error">
-          <Feather name="wifi-off" size={22} color={colors.muted} />
-          <Text style={styles.errorText}>
-            Can&apos;t reach the MEE server, so templates didn&apos;t load.
-          </Text>
-          <TouchableOpacity
-            style={styles.footerBtn}
-            onPress={() => void refetchTemplates()}
-            testID="home-templates-retry"
-          >
-            <Text style={styles.footerBtnText}>Try again</Text>
-          </TouchableOpacity>
-        </View>
-      ) : (
-        <>
-          <FlatList
-            data={availableTemplates}
-            keyExtractor={(t) => t.id}
-            renderItem={renderTemplate}
-            ItemSeparatorComponent={() => <View style={styles.divider} />}
-            contentContainerStyle={{ paddingBottom: bottomPad }}
-            ListHeaderComponent={
-              <View>
-                {/* Hero block reads the effective tier's palette so the
-                    eyebrow accent, selection border and the two primary
-                    pills (Versions, Cover) visually match the tier you
-                    currently own. Writers get an instant visual cue —
-                    orange for Blueprint, chocolate for Author, navy for
-                    Studio, burgundy for Carpet. */}
-                <View
-                  style={[
-                    styles.hero,
+      <View style={[styles.frame, sidePad]}>
+        <View style={[styles.column, { maxWidth: MAX_W }]}>
+          {/* ── Fixed top: title + switch ── */}
+          {short ? (
+            <View style={[styles.top, styles.topShort]}>
+              <Text style={styles.pageTitleShort}>Drive</Text>
+              <View style={{ flex: 1 }}>
+                <Segmented
+                  value={tab}
+                  onChange={(k) => {
+                    tap();
+                    setTab(k);
+                  }}
+                  colors={colors}
+                  options={[
                     {
-                      backgroundColor: tierPalette.brandTertiary,
-                      borderLeftWidth: 3,
-                      borderLeftColor: tierPalette.brandPrimary,
+                      key: "templates",
+                      label: "Templates",
+                      count: available.length || undefined,
+                      icon: "grid",
+                    },
+                    {
+                      key: "mine",
+                      label: "My files",
+                      count: userTemplates.length || undefined,
+                      icon: "folder",
+                    },
+                    {
+                      key: "paper",
+                      label: "Paper",
+                      count: papers.length || undefined,
+                      icon: "droplet",
                     },
                   ]}
-                >
-                  <View
-                    style={[
-                      styles.heroTierBadge,
-                      { backgroundColor: tierPalette.brandPrimary },
-                    ]}
-                  >
-                    <Feather
-                      name="layers"
-                      size={11}
-                      color={tierPalette.onBrandPrimary}
-                    />
-                    <Text
-                      style={[
-                        styles.heroTierBadgeText,
-                        { color: tierPalette.onBrandPrimary },
-                      ]}
-                    >
-                      {`V${tierVersion(ent.effectiveTier).replace(/[Vv]/, "")} · ${TIER_INFO[ent.effectiveTier].name}`}
-                    </Text>
-                  </View>
-                  <Text
-                    style={[
-                      styles.heroEyebrow,
-                      { color: tierPalette.onBrandTertiary },
-                    ]}
-                  >
-                    {t("home.heroEyebrow", { tier: TIER_INFO[ent.effectiveTier].name.toUpperCase() })}
-                  </Text>
-                  <Text style={styles.heroTitle}>{t("home.heroTitle")}</Text>
-                  <Text style={styles.heroSubtitle}>
-                    {availableTemplates.length === 1
-                      ? t("home.heroSubtitleOne", { count: availableTemplates.length })
-                      : t("home.heroSubtitle", { count: availableTemplates.length })}
-                  </Text>
-                  <View style={styles.heroPillRow}>
-                    <TouchableOpacity
-                      style={[
-                        styles.versionsPill,
-                        { backgroundColor: tierPalette.brandPrimary },
-                      ]}
-                      onPress={openVersions}
-                      testID="home-versions-pill"
-                      accessibilityLabel="Open the full-page versions picker"
-                    >
-                      <Feather
-                        name="layers"
-                        size={12}
-                        color={tierPalette.onBrandPrimary}
-                      />
-                      <Text
-                        style={[
-                          styles.versionsPillText,
-                          { color: tierPalette.onBrandPrimary },
-                        ]}
-                      >
-                        {t("home.versionsPill", { tier: TIER_INFO[ent.effectiveTier].name })}
-                      </Text>
-                      <Feather
-                        name="chevron-right"
-                        size={12}
-                        color={tierPalette.onBrandPrimary}
-                      />
-                    </TouchableOpacity>
-                    {coverOption || isCoverArt ? (
-                      <TouchableOpacity
-                        style={[
-                          styles.coverPill,
-                          { backgroundColor: tierPalette.brandSecondary },
-                        ]}
-                        onPress={() => router.push("/(tabs)/cover-options" as any)}
-                        testID="home-cover-pill"
-                      >
-                        <Feather
-                          name="bookmark"
-                          size={12}
-                          color={tierPalette.onBrandSecondary}
-                        />
-                        <Text
-                          style={[
-                            styles.coverPillText,
-                            { color: tierPalette.onBrandSecondary },
-                          ]}
-                        >
-                          {t("home.coverPill", { label: coverLabel })}
-                        </Text>
-                        <Feather
-                          name="edit-2"
-                          size={11}
-                          color={tierPalette.onBrandSecondary}
-                        />
-                      </TouchableOpacity>
-                    ) : null}
-                    {/* SALIHUB pill — pocket of doodle games for the
-                        gaps between paragraphs. Opens the carousel
-                        screen; the carousel itself handles tier
-                        gating per-game. */}
-                    <TouchableOpacity
-                      style={styles.salihubPill}
-                      onPress={() => router.push("/salihub" as any)}
-                      testID="home-salihub-pill"
-                      accessibilityLabel="Open SALIHUB — the downtime games carousel"
-                    >
-                      <Feather
-                        name="target"
-                        size={12}
-                        color={colors.onBrandPrimary}
-                      />
-                      <Text style={styles.salihubPillText}>
-                        SALIHUB
-                      </Text>
-                      <Feather
-                        name="chevron-right"
-                        size={12}
-                        color={colors.onBrandPrimary}
-                      />
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                {/* Author+: user-saved templates strip. Always shown when
-                    the writer is entitled so the "Import file" pill is
-                    discoverable — even before they've saved anything. */}
-                {ent.has("user_templates") ? (
-                  <View
-                    style={styles.userTplBlock}
-                    testID="home-user-templates"
-                  >
-                    <View style={styles.userTplHead}>
-                      <Feather
-                        name="bookmark"
-                        size={12}
-                        color={colors.brandPrimary}
-                      />
-                      <Text style={styles.userTplHeadText}>
-                        {t("home.myTemplatesHead", { count: userTemplates.length })}
-                      </Text>
-                      <View style={{ flex: 1 }} />
-                      {selectionMode ? (
-                        <>
-                          {selectedIds.size > 0 ? (
-                            <TouchableOpacity
-                              onPress={bulkDeleteUserTemplates}
-                              style={styles.userTplBulkDelete}
-                              testID="home-user-templates-bulk-delete"
-                              accessibilityLabel={`Delete ${selectedIds.size} selected`}
-                            >
-                              <Feather
-                                name="trash-2"
-                                size={11}
-                                color={colors.onBrandPrimary}
-                              />
-                              <Text style={styles.userTplBulkDeleteText}>
-                                {t("home.deleteCount", { count: selectedIds.size })}
-                              </Text>
-                            </TouchableOpacity>
-                          ) : null}
-                          <TouchableOpacity
-                            onPress={exitSelectionMode}
-                            style={styles.userTplSelectBtn}
-                            testID="home-user-templates-cancel-select"
-                          >
-                            <Text style={styles.userTplSelectBtnText}>
-                              {t("common.done")}
-                            </Text>
-                          </TouchableOpacity>
-                        </>
-                      ) : (
-                        <>
-                          {userTemplates.length > 0 ? (
-                            <TouchableOpacity
-                              onPress={() => setSelectionMode(true)}
-                              style={styles.userTplSelectBtn}
-                              testID="home-user-templates-select"
-                              accessibilityLabel="Enter select mode to delete multiple templates"
-                            >
-                              <Feather
-                                name="check-square"
-                                size={11}
-                                color={colors.brandPrimary}
-                              />
-                              <Text style={styles.userTplSelectBtnText}>
-                                {t("home.selectBtn")}
-                              </Text>
-                            </TouchableOpacity>
-                          ) : null}
-                          <TouchableOpacity
-                            onPress={handleImportFile}
-                            style={styles.userTplImportPill}
-                            testID="home-import-pill"
-                            accessibilityLabel="Import a file as template or new document"
-                          >
-                            <Feather
-                              name="upload"
-                              size={11}
-                              color={colors.onBrandPrimary}
-                            />
-                            <Text style={styles.userTplImportPillText}>
-                              {ent.has("docx_import")
-                                ? t("home.importDocx")
-                                : t("home.importBasic")}
-                            </Text>
-                          </TouchableOpacity>
-                        </>
-                      )}
-                    </View>
-                    {userTemplates.length === 0 ? (
-                      <View style={styles.userTplEmpty}>
-                        <Feather
-                          name="inbox"
-                          size={18}
-                          color={colors.muted}
-                        />
-                        <Text style={styles.userTplEmptyText}>
-                          {t("home.emptyUserTemplatesPrefix")}
-                          <Text style={{ fontWeight: "700" }}>{t("home.importWord")}</Text>
-                          {t("home.emptyUserTemplatesMid")}
-                          <Text style={{ fontWeight: "700" }}>
-                            {t("home.saveAsTemplateWord")}
-                          </Text>
-                          {t("home.emptyUserTemplatesSuffix")}
-                        </Text>
-                      </View>
-                    ) : (
-                      userTemplates.slice(0, 6).map((tpl) => {
-                        const pid = `user:${tpl.id}`;
-                        const selected = prefs.templateId === pid;
-                        const checked = selectedIds.has(tpl.id);
-                        return (
-                          <TouchableOpacity
-                            key={tpl.id}
-                            style={[
-                              styles.userTplRow,
-                              selected && !selectionMode && styles.userTplRowSelected,
-                              selectionMode && checked && styles.userTplRowChecked,
-                            ]}
-                            onPress={() => {
-                              if (selectionMode) {
-                                toggleSelected(tpl.id);
-                              } else {
-                                prefs.setTemplateId(pid);
-                              }
-                            }}
-                            onLongPress={() => {
-                              if (selectionMode) return;
-                              Alert.alert(
-                                t("home.alerts.deleteTemplateTitle"),
-                                t("home.alerts.deleteTemplateBody", { name: tpl.name }),
-                                [
-                                  { text: t("common.cancel"), style: "cancel" },
-                                  {
-                                    text: t("home.alerts.deleteOne"),
-                                    style: "destructive",
-                                    onPress: async () => {
-                                      await deleteUserTemplate(tpl.id);
-                                      if (prefs.templateId === pid) {
-                                        prefs.setTemplateId("freestyle");
-                                      }
-                                    },
-                                  },
-                                ],
-                              );
-                            }}
-                            testID={`home-user-template-${tpl.id}`}
-                          >
-                            {selectionMode ? (
-                              <View
-                                style={[
-                                  styles.userTplCheckbox,
-                                  checked && styles.userTplCheckboxChecked,
-                                ]}
-                                testID={`home-user-template-check-${tpl.id}`}
-                              >
-                                {checked ? (
-                                  <Feather
-                                    name="check"
-                                    size={11}
-                                    color={colors.onBrandPrimary}
-                                  />
-                                ) : null}
-                              </View>
-                            ) : (
-                              <View style={styles.userTplIcon}>
-                                <Feather
-                                  name="file-text"
-                                  size={13}
-                                  color={colors.brandPrimary}
-                                />
-                              </View>
-                            )}
-                            <View style={{ flex: 1 }}>
-                              <Text
-                                style={styles.userTplName}
-                                numberOfLines={1}
-                              >
-                                {tpl.name}
-                              </Text>
-                              <Text
-                                style={styles.userTplHint}
-                                numberOfLines={1}
-                              >
-                                {tpl.wordCount === 1
-                                  ? t("home.wordOne", { count: tpl.wordCount })
-                                  : t("home.wordMany", { count: tpl.wordCount })}
-                                {" · "}
-                                {tpl.category}
-                              </Text>
-                            </View>
-                            {selectionMode ? null : selected ? (
-                              <View style={styles.tplCheck}>
-                                <Feather
-                                  name="check"
-                                  size={12}
-                                  color={colors.onBrandPrimary}
-                                />
-                              </View>
-                            ) : (
-                              <Feather
-                                name="chevron-right"
-                                size={16}
-                                color={colors.muted}
-                              />
-                            )}
-                          </TouchableOpacity>
-                        );
-                      })
-                    )}
-                    {userTemplates.length > 0 ? (
-                      <Text style={styles.userTplFoot}>
-                        {selectionMode
-                          ? t("home.selectModeFoot")
-                          : t("home.normalModeFoot")}
-                      </Text>
-                    ) : null}
-                  </View>
-                ) : null}
+                />
               </View>
-            }
-            ListFooterComponent={
-              <>
-                {monogramPapers.length > 0 ? (
-                  <View
-                    style={styles.monogramBlock}
-                    testID="home-monogram-papers"
-                  >
-                    <View style={styles.monogramHead}>
-                      <Feather
-                        name="droplet"
-                        size={12}
-                        color={colors.brandPrimary}
-                      />
-                      <Text style={styles.monogramHeadText}>
-                        {monogramPapers.length === 1
-                          ? t("home.monogramHeadOne", { count: monogramPapers.length })
-                          : t("home.monogramHead", { count: monogramPapers.length })}
-                      </Text>
-                    </View>
-                    <Text style={styles.monogramHint}>
-                      {t("home.monogramHint")}
-                    </Text>
-                    <View style={styles.monogramGrid}>
-                      {monogramPapers.map((mp) => {
-                        // Selection state: a chip is "picked" when
-                        // its id matches prefs.monogramPaperId. Tap
-                        // to pick, tap again to clear.
-                        const picked = prefs.monogramPaperId === mp.id;
-                        return (
-                          <TouchableOpacity
-                            key={mp.id}
-                            style={[
-                              styles.monogramChip,
-                              picked && styles.monogramChipPicked,
-                            ]}
-                            onPress={() =>
-                              prefs.setMonogramPaperId(picked ? "" : mp.id)
-                            }
-                            testID={`home-monogram-${mp.id}`}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected: picked }}
-                            accessibilityLabel={`${mp.name}${picked ? " (selected)" : ""}`}
-                          >
-                            <View style={styles.monogramChipIcon}>
-                              <Feather
-                                name={(mp.icon as any) ?? "droplet"}
-                                size={14}
-                                color={colors.brandPrimary}
-                              />
-                            </View>
-                            <Text
-                              style={[
-                                styles.monogramChipName,
-                                picked && { color: colors.onBrandPrimary },
-                              ]}
-                              numberOfLines={1}
-                            >
-                              {mp.name}
-                            </Text>
-                            {picked ? (
-                              <Feather
-                                name="check"
-                                size={12}
-                                color={colors.onBrandPrimary}
-                                style={styles.monogramChipCheck}
-                              />
-                            ) : null}
-                          </TouchableOpacity>
-                        );
-                      })}
-                    </View>
-                  </View>
-                ) : null}
-
-                {/* Step 5 hint — static textual signpost telling the
-                    writer that after picking a cover (step 4) they
-                    should look at Go (step 6) below. "Lights up" (full
-                    brand colours) once step 4 has been acknowledged,
-                    either by picking a cover or by tapping the "No
-                    cover option" pill on the Covers tab. */}
-                <View
-                  style={[
-                    styles.step5Hint,
-                    !prefs.coverStepDone && styles.step5HintDim,
-                  ]}
-                  testID="home-step5-hint"
+              <Squish
+                style={styles.helpBtn}
+                onPress={openTour}
+                to={0.9}
+                testID="home-tour-button"
+                accessibilityLabel="Show the guided tour"
+              >
+                <Feather
+                  name="help-circle"
+                  size={20}
+                  color={colors.brandPrimary}
+                />
+              </Squish>
+            </View>
+          ) : (
+            <View style={styles.top}>
+              <View style={styles.titleRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.eyebrow}>START HERE</Text>
+                  <Text style={styles.pageTitle}>Drive</Text>
+                </View>
+                <Squish
+                  style={styles.helpBtn}
+                  onPress={openTour}
+                  to={0.9}
+                  testID="home-tour-button"
+                  accessibilityLabel="Show the guided tour"
                 >
-                  <View
-                    style={[
-                      styles.step5Badge,
-                      !prefs.coverStepDone && styles.step5BadgeDim,
-                    ]}
-                  >
-                    <Text style={styles.step5BadgeText}>5</Text>
-                  </View>
-                  <Text style={styles.step5Text}>
-                    {prefs.coverStepDone ? (
-                      <>
-                        {t("home.step5Done")}
-                        <Text style={{ fontWeight: "800" }}>{t("home.step5Go")}</Text>
-                        {t("home.step5DoneSuffix")}
-                      </>
-                    ) : (
-                      <>
-                        {t("home.step5Pending")}
-                      </>
-                    )}
-                  </Text>
-                </View>
+                  <Feather
+                    name="help-circle"
+                    size={20}
+                    color={colors.brandPrimary}
+                  />
+                </Squish>
+              </View>
+              <Text style={styles.lede}>
+                Pick a template, make it yours, then tap Start writing.
+              </Text>
+              <Segmented
+                value={tab}
+                onChange={(k) => {
+                  tap();
+                  setTab(k);
+                }}
+                colors={colors}
+                options={[
+                  {
+                    key: "templates",
+                    label: "Templates",
+                    count: available.length || undefined,
+                    icon: "grid",
+                  },
+                  {
+                    key: "mine",
+                    label: "My files",
+                    count: userTemplates.length || undefined,
+                    icon: "folder",
+                  },
+                  {
+                    key: "paper",
+                    label: "Paper",
+                    count: papers.length || undefined,
+                    icon: "droplet",
+                  },
+                ]}
+              />
+            </View>
+          )}
 
-                {/* Composition recap — a read-only summary of exactly
-                    what tapping Go will build: the cover (customised
-                    palette + font) prepended to the template body.
-                    Shown dimmed until at least one of the two is
-                    picked. The live compact/comfortable/roomy density
-                    is included too so writers can see every setting
-                    their new doc inherits. */}
-                <View style={styles.recapPill} testID="home-composition-recap">
-                  <View style={styles.recapHead}>
-                    <Feather
-                      name="layers"
-                      size={11}
-                      color={colors.brandPrimary}
-                    />
-                    <Text style={styles.recapHeadText}>Composition</Text>
-                  </View>
-                  <View style={styles.recapRow}>
-                    <Text style={styles.recapLabel}>Cover</Text>
-                    <Text
-                      style={[
-                        styles.recapValue,
-                        !coverDisplayName && styles.recapValueDim,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {coverDisplayName || "None — plain first page"}
-                    </Text>
-                  </View>
-                  <View style={styles.recapRow}>
-                    <Text style={styles.recapLabel}>Template</Text>
-                    <Text
-                      style={[
-                        styles.recapValue,
-                        templateDisplayName === "Freestyle" && styles.recapValueDim,
-                      ]}
-                      numberOfLines={1}
-                    >
-                      {templateDisplayName || "Freestyle"}
-                    </Text>
-                  </View>
-                  <View style={styles.recapRow}>
-                    <Text style={styles.recapLabel}>Density</Text>
-                    <Text style={styles.recapValue}>
-                      {prefs.density.charAt(0).toUpperCase() +
-                        prefs.density.slice(1)}
-                    </Text>
-                  </View>
-                </View>
+          {tab === "templates" ? (
+            <Animated.View
+              key="templates"
+              entering={FadeIn.duration(180)}
+              style={{ flex: 1 }}
+            >
+              <Animated.FlatList
+                ref={listRef}
+                data={isLoading || failed ? [] : rows}
+                keyExtractor={(r) => r.key}
+                renderItem={renderItem}
+                extraData={prefs.templateId}
+                onScroll={onScroll}
+                scrollEventThrottle={16}
+                showsVerticalScrollIndicator={false}
+                initialNumToRender={10}
+                maxToRenderPerBatch={8}
+                windowSize={9}
+                onLayout={(e: LayoutChangeEvent) =>
+                  setViewportH(e.nativeEvent.layout.height)
+                }
+                onContentSizeChange={(_w: number, h: number) => setContentH(h)}
+                ListHeaderComponent={
+                  isLoading || failed ? undefined : listHeader
+                }
+                ListEmptyComponent={emptyState}
+                ListFooterComponent={listFooter}
+                contentContainerStyle={{ paddingBottom: bottomPad }}
+                testID="home-templates-list"
+              />
+              <EditorScrollRail
+                scrollRef={listRef}
+                scrollY={scrollY}
+                viewportH={viewportH}
+                contentH={contentH}
+                headings={rail}
+                pageBreaks={[]}
+                accent={colors.brandPrimary}
+              />
+            </Animated.View>
+          ) : tab === "mine" ? (
+            <Animated.View
+              key="mine"
+              entering={FadeIn.duration(180)}
+              style={{ flex: 1 }}
+            >
+              <MyFilesPanel
+                colors={colors}
+                styles={styles}
+                templates={userTemplates}
+                selectedId={prefs.templateId}
+                canImport={ent.has("user_templates")}
+                importHint={
+                  ent.has("docx_import")
+                    ? t("home.importDocx")
+                    : t("home.importBasic")
+                }
+                selectionMode={selectionMode}
+                selectedIds={selectedIds}
+                onImport={handleImportFile}
+                onPick={(id) => pickTemplate(`user:${id}`)}
+                onToggle={toggleSelected}
+                onLongPress={deleteOne}
+                onStartSelect={() => setSelectionMode(true)}
+                onExitSelect={exitSelectionMode}
+                onBulkDelete={bulkDelete}
+                onUpgrade={openVersions}
+                bottomPad={bottomPad}
+                t={t}
+              />
+            </Animated.View>
+          ) : (
+            <Animated.View
+              key="paper"
+              entering={FadeIn.duration(180)}
+              style={{ flex: 1 }}
+            >
+              <PaperPanel
+                colors={colors}
+                styles={styles}
+                papers={papers}
+                pickedId={prefs.monogramPaperId}
+                onPick={(id) => {
+                  tap();
+                  prefs.setMonogramPaperId(
+                    prefs.monogramPaperId === id ? "" : id,
+                  );
+                }}
+                hint={t("home.monogramHint")}
+                bottomPad={bottomPad}
+                tileW={Math.floor((contentW - SIDE * 2 - 20) / 3)}
+              />
+            </Animated.View>
+          )}
+        </View>
+      </View>
 
-                {parkedCount > 0 ? (
-                  <View style={styles.footerCard} testID="home-parked-hint">
-                    <Feather name="archive" size={16} color={colors.muted} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.footerTitle}>
-                        {parkedCount === 1
-                          ? t("home.parkedCountOne", { count: parkedCount })
-                          : t("home.parkedCount", { count: parkedCount })}
-                      </Text>
-                      <Text style={styles.footerHint}>
-                        {t("home.parkedHint")}
-                      </Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.footerBtn}
-                      onPress={openVersions}
-                      testID="home-parked-upgrade"
-                    >
-                      <Text style={styles.footerBtnText}>{t("home.seeVersions")}</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : null}
-              </>
-            }
-            testID="home-templates-list"
-          />
-
-          <TouchableOpacity
-            style={[styles.goFab, { bottom: insets.bottom + spacing.lg + 60 }]}
-            onPress={launchGo}
-            disabled={busy || createDoc.isPending}
-            testID="home-go-fab"
-            accessibilityLabel="Go — launch editor with current template and prefs"
+      {/* ── Start writing dock ── */}
+      {!isLoading && !failed ? (
+        <View
+          style={[
+            styles.dockWrap,
+            sidePad,
+            short && {
+              alignItems: "flex-end",
+              paddingRight: insets.right + SIDE + 28,
+            },
+          ]}
+          pointerEvents="box-none"
+        >
+          <View
+            style={[
+              styles.dock,
+              {
+                height: dockH,
+                width: short
+                  ? Math.min(400, contentW - SIDE * 2)
+                  : Math.min(contentW, MAX_W) - SIDE * 2,
+              },
+            ]}
           >
-            {busy || createDoc.isPending ? (
-              <ActivityIndicator color={colors.onBrandPrimary} />
-            ) : (
-              <>
-                <View style={styles.goStepBadge}>
-                  <Text style={styles.goStepText}>6</Text>
-                </View>
-                <Feather name="play" size={16} color={colors.onBrandPrimary} />
-                <Text style={styles.goFabText}>
-                  {t("home.goButton")}
-                  {selectedTpl ? ` · ${selectedTpl.name}` : ""}
+            {contentW >= 420 && !short ? (
+              <View style={styles.dockIcon}>
+                <Feather name={templateIcon as any} size={18} color="#fff" />
+              </View>
+            ) : null}
+            <View style={styles.dockInfo}>
+              <Text style={styles.dockLabel}>NEXT UP</Text>
+              <Text style={styles.dockTitle} numberOfLines={1}>
+                {templateName}
+              </Text>
+              {short ? null : (
+                <Text style={styles.dockMeta} numberOfLines={1}>
+                  {[
+                    coverName ? `${coverName} cover` : "No cover",
+                    paperTpl
+                      ? paperTpl.name.replace(/^Monogram · /, "") + " paper"
+                      : null,
+                    `${prefs.fontFamily} ${prefs.fontSize} pt`,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </Text>
-              </>
-            )}
-          </TouchableOpacity>
-        </>
-      )}
-
-      {busyMsg ? (
-        <View style={styles.busyOverlay} testID="home-busy-overlay">
-          <View style={styles.busyCard}>
-            <ActivityIndicator color={colors.brandPrimary} />
-            <Text style={styles.busyText}>{busyMsg}</Text>
+              )}
+            </View>
+            <Squish
+              onPress={launchGo}
+              disabled={busy || createDoc.isPending}
+              style={[styles.goBtn, short && { height: 42 }]}
+              to={0.94}
+              testID="home-go-fab"
+              accessibilityLabel={`Start writing: opens ${templateName} in the editor`}
+            >
+              <LinearGradient
+                colors={[colors.brandSecondary, colors.brandPrimary]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 0, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+              {busy || createDoc.isPending ? (
+                <ActivityIndicator color="#fff" />
+              ) : (
+                <>
+                  <Text style={styles.goText}>Start writing</Text>
+                  <Feather name="arrow-right" size={17} color="#fff" />
+                </>
+              )}
+            </Squish>
           </View>
         </View>
       ) : null}
+
+      {busyMsg ? (
+        <View style={styles.busyOverlay} testID="home-busy-overlay">
+          <Animated.View
+            entering={FadeIn.duration(150)}
+            style={styles.busyCard}
+          >
+            <ActivityIndicator color={colors.brandPrimary} />
+            <Text style={styles.busyText}>{busyMsg}</Text>
+          </Animated.View>
+        </View>
+      ) : null}
+
+      <DriveTour visible={tourOpen} colors={colors} onClose={closeTour} />
     </View>
   );
 }
 
-const useStyles = makeStyles((colors) => ({
-  container: { flex: 1, backgroundColor: colors.surface },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: spacing.md, paddingHorizontal: spacing.xl },
-  errorText: { color: colors.muted, fontSize: 13, textAlign: "center", lineHeight: 18 },
-  busyOverlay: {
+// ─── Pieces ──────────────────────────────────────────────────────────────
+
+const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+
+/** Pressable that springs down a touch when pressed. */
+function Squish({
+  children,
+  style,
+  onPress,
+  onLongPress,
+  disabled,
+  testID,
+  accessibilityLabel,
+  to = 0.97,
+}: {
+  children: React.ReactNode;
+  style?: StyleProp<ViewStyle>;
+  onPress?: () => void;
+  onLongPress?: () => void;
+  disabled?: boolean;
+  testID?: string;
+  accessibilityLabel?: string;
+  to?: number;
+}) {
+  const s = useSharedValue(1);
+  const a = useAnimatedStyle(() => ({ transform: [{ scale: s.value }] }));
+  return (
+    <AnimatedPressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      disabled={disabled}
+      delayLongPress={320}
+      onPressIn={() => {
+        s.value = withSpring(to, { damping: 18, stiffness: 420 });
+      }}
+      onPressOut={() => {
+        s.value = withSpring(1, { damping: 14, stiffness: 300 });
+      }}
+      style={[style, a]}
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+    >
+      {children}
+    </AnimatedPressable>
+  );
+}
+
+function Segmented<K extends string>({
+  value,
+  onChange,
+  options,
+  colors,
+}: {
+  value: K;
+  onChange: (k: K) => void;
+  options: { key: K; label: string; count?: number; icon: string }[];
+  colors: ThemeColors;
+}) {
+  const [w, setW] = useState(0);
+  const idx = Math.max(
+    0,
+    options.findIndex((o) => o.key === value),
+  );
+  const x = useSharedValue(0);
+  const segW = w > 0 ? (w - 8) / options.length : 0;
+  useEffect(() => {
+    x.value = withSpring(idx * segW, {
+      damping: 20,
+      stiffness: 240,
+      overshootClamping: true,
+    });
+  }, [idx, segW, x]);
+  const pill = useAnimatedStyle(() => ({
+    transform: [{ translateX: x.value }],
+  }));
+  return (
+    <View
+      style={[local.seg, { backgroundColor: colors.surfaceTertiary }]}
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
+      testID="home-tab-switch"
+    >
+      {segW > 0 ? (
+        <Animated.View style={[local.segPill, { width: segW }, pill]}>
+          <LinearGradient
+            colors={[colors.brandSecondary, colors.brandPrimary]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 0, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+        </Animated.View>
+      ) : null}
+      {options.map((o) => {
+        const on = o.key === value;
+        return (
+          <Pressable
+            key={o.key}
+            onPress={() => onChange(o.key)}
+            style={local.segItem}
+            testID={`home-tab-${o.key}`}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+          >
+            <Text
+              style={[
+                local.segText,
+                {
+                  color: on ? colors.onBrandPrimary : colors.onSurfaceSecondary,
+                },
+              ]}
+              numberOfLines={1}
+            >
+              {o.label}
+            </Text>
+            {o.count != null ? (
+              <View
+                style={[
+                  local.segCount,
+                  {
+                    backgroundColor: on
+                      ? "rgba(255,255,255,0.22)"
+                      : colors.surface,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    local.segCountText,
+                    { color: on ? colors.onBrandPrimary : colors.muted },
+                  ]}
+                >
+                  {o.count}
+                </Text>
+              </View>
+            ) : null}
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** Glossy orange card: exactly what Start writing will build. */
+function NextDocCard({
+  colors,
+  templateName,
+  templateIcon,
+  templateMeta,
+  coverName,
+  paperName,
+  font,
+  density,
+  compact,
+  onCover,
+  onPaper,
+  onFont,
+}: {
+  colors: ThemeColors;
+  templateName: string;
+  templateIcon: string;
+  templateMeta: string;
+  coverName: string;
+  paperName: string;
+  font: string;
+  density: string;
+  compact: boolean;
+  onCover: () => void;
+  onPaper: () => void;
+  onFont: () => void;
+}) {
+  return (
+    <Animated.View entering={FadeInDown.duration(380)} style={local.heroWrap}>
+      <LinearGradient
+        colors={[colors.brandSecondary, colors.brandPrimary, "#C2410C"]}
+        start={{ x: 0, y: 0 }}
+        end={{ x: 1, y: 1 }}
+        style={[local.hero, { shadowColor: colors.brandPrimary }]}
+      >
+        <View style={local.heroOrb} />
+        <LinearGradient
+          colors={["rgba(255,255,255,0.28)", "rgba(255,255,255,0)"]}
+          style={local.heroGloss}
+          pointerEvents="none"
+        />
+        <View style={local.heroTop}>
+          <View style={local.heroBadge}>
+            <Feather name="star" size={10} color="#fff" />
+            <Text style={local.heroBadgeText}>YOUR NEXT DOCUMENT</Text>
+          </View>
+          <Text style={local.heroHint} numberOfLines={1}>
+            Tap to change
+          </Text>
+        </View>
+
+        <View style={local.paper} testID="home-composition-recap">
+          <View
+            style={[local.paperIcon, { backgroundColor: colors.brandTertiary }]}
+          >
+            <Feather
+              name={templateIcon as any}
+              size={20}
+              color={colors.brandPrimary}
+            />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={local.paperTitle} numberOfLines={1}>
+              {templateName}
+            </Text>
+            <Text style={local.paperMeta} numberOfLines={1}>
+              {templateMeta}
+            </Text>
+          </View>
+          <View
+            style={[local.paperStep, { backgroundColor: colors.brandPrimary }]}
+          >
+            <Feather name="check" size={12} color="#fff" />
+          </View>
+        </View>
+
+        <View style={local.heroChips}>
+          <HeroChip
+            icon="bookmark"
+            label="Cover"
+            value={coverName || "None"}
+            dim={!coverName}
+            onPress={onCover}
+            testID="home-cover-pill"
+          />
+          <HeroChip
+            icon="droplet"
+            label="Paper"
+            value={paperName ? paperName.replace(/^Monogram · /, "") : "None"}
+            dim={!paperName}
+            onPress={onPaper}
+          />
+          <HeroChip
+            icon="type"
+            label="Font"
+            value={compact ? font.split(" · ")[0] : font}
+            onPress={onFont}
+          />
+          <HeroChip
+            icon="align-justify"
+            label="Spacing"
+            value={density}
+            onPress={onFont}
+          />
+        </View>
+      </LinearGradient>
+    </Animated.View>
+  );
+}
+
+function HeroChip({
+  icon,
+  label,
+  value,
+  dim,
+  onPress,
+  testID,
+}: {
+  icon: string;
+  label: string;
+  value: string;
+  dim?: boolean;
+  onPress: () => void;
+  testID?: string;
+}) {
+  return (
+    <Squish
+      style={local.heroChip}
+      onPress={onPress}
+      to={0.93}
+      testID={testID}
+      accessibilityLabel={`${label}: ${value}. Tap to change.`}
+    >
+      <Feather name={icon as any} size={14} color="#fff" />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text style={local.heroChipLabel}>{label.toUpperCase()}</Text>
+        <Text
+          style={[local.heroChipValue, dim && { opacity: 0.7 }]}
+          numberOfLines={1}
+        >
+          {value}
+        </Text>
+      </View>
+    </Squish>
+  );
+}
+
+function Shortcut({
+  icon,
+  title,
+  hint,
+  colors,
+  dark,
+  onPress,
+  testID,
+}: {
+  icon: string;
+  title: string;
+  hint: string;
+  colors: ThemeColors;
+  dark?: boolean;
+  onPress: () => void;
+  testID?: string;
+}) {
+  return (
+    <Squish
+      onPress={onPress}
+      style={[
+        local.short,
+        dark
+          ? { backgroundColor: INK, borderColor: INK }
+          : { backgroundColor: CARD_BG, borderColor: "rgba(0,0,0,0.05)" },
+      ]}
+      testID={testID}
+      accessibilityLabel={`${title}. ${hint}`}
+    >
+      <View
+        style={[
+          local.shortIcon,
+          {
+            backgroundColor: dark
+              ? "rgba(255,255,255,0.12)"
+              : colors.brandTertiary,
+          },
+        ]}
+      >
+        <Feather
+          name={icon as any}
+          size={16}
+          color={dark ? "#FDBA74" : colors.brandPrimary}
+        />
+      </View>
+      <Text
+        style={[local.shortTitle, { color: dark ? "#fff" : INK }]}
+        numberOfLines={1}
+      >
+        {title}
+      </Text>
+      <Text
+        style={[
+          local.shortHint,
+          { color: dark ? "rgba(255,255,255,0.65)" : colors.muted },
+        ]}
+        numberOfLines={1}
+      >
+        {hint}
+      </Text>
+    </Squish>
+  );
+}
+
+const TemplateCard = memo(function TemplateCard({
+  tpl,
+  letter,
+  selected,
+  colors,
+  onPick,
+}: {
+  tpl: TemplateItem;
+  letter: string;
+  selected: boolean;
+  colors: ThemeColors;
+  onPick: (id: string) => void;
+}) {
+  const landscape = tpl.orientation === "landscape";
+  return (
+    <View style={local.cardSlot}>
+      <Squish
+        onPress={() => onPick(tpl.id)}
+        style={[
+          local.card,
+          { borderColor: selected ? colors.brandPrimary : "rgba(0,0,0,0.05)" },
+          selected && local.cardOn,
+        ]}
+        testID={`home-template-${tpl.id}`}
+        accessibilityLabel={`${tpl.name}. ${tpl.description}${selected ? ". Selected" : ""}`}
+      >
+        <View
+          style={[
+            local.cardIcon,
+            {
+              backgroundColor: selected
+                ? colors.brandPrimary
+                : colors.brandTertiary,
+            },
+          ]}
+        >
+          <Feather
+            name={tpl.icon as any}
+            size={19}
+            color={selected ? "#fff" : colors.brandPrimary}
+          />
+          <View style={local.letter}>
+            <Text style={local.letterText}>{letter}</Text>
+          </View>
+        </View>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={local.nameRow}>
+            <Text style={local.cardName} numberOfLines={1}>
+              {tpl.name}
+            </Text>
+            {landscape ? (
+              <View style={[local.tag, { borderColor: colors.brandPrimary }]}>
+                <View
+                  style={[local.landMini, { borderColor: colors.brandPrimary }]}
+                />
+                <Text style={[local.tagText, { color: colors.brandPrimary }]}>
+                  WIDE
+                </Text>
+              </View>
+            ) : null}
+          </View>
+          <Text
+            style={[local.cardDesc, { color: colors.muted }]}
+            numberOfLines={2}
+          >
+            {tpl.description}
+          </Text>
+        </View>
+        <View
+          style={[
+            local.radio,
+            {
+              borderColor: selected ? colors.brandPrimary : colors.borderStrong,
+            },
+            selected && { backgroundColor: colors.brandPrimary },
+          ]}
+        >
+          {selected ? <Feather name="check" size={13} color="#fff" /> : null}
+        </View>
+      </Squish>
+    </View>
+  );
+});
+
+function MyFilesPanel({
+  colors,
+  styles,
+  templates,
+  selectedId,
+  canImport,
+  importHint,
+  selectionMode,
+  selectedIds,
+  onImport,
+  onPick,
+  onToggle,
+  onLongPress,
+  onStartSelect,
+  onExitSelect,
+  onBulkDelete,
+  onUpgrade,
+  bottomPad,
+  t,
+}: {
+  colors: ThemeColors;
+  styles: ReturnType<typeof stylesFor>;
+  templates: UserTemplate[];
+  selectedId: string;
+  canImport: boolean;
+  importHint: string;
+  selectionMode: boolean;
+  selectedIds: Set<string>;
+  onImport: () => void;
+  onPick: (id: string) => void;
+  onToggle: (id: string) => void;
+  onLongPress: (tpl: UserTemplate) => void;
+  onStartSelect: () => void;
+  onExitSelect: () => void;
+  onBulkDelete: () => void;
+  onUpgrade: () => void;
+  bottomPad: number;
+  t: ReturnType<typeof useT>;
+}) {
+  return (
+    <ScrollView
+      contentContainerStyle={{ paddingBottom: bottomPad }}
+      showsVerticalScrollIndicator={false}
+      testID="home-user-templates"
+    >
+      <Squish
+        style={styles.importTile}
+        onPress={canImport ? onImport : onUpgrade}
+        testID="home-import-tile"
+      >
+        <LinearGradient
+          colors={[colors.brandSecondary, colors.brandPrimary]}
+          style={styles.importIcon}
+        >
+          <Feather name="upload" size={18} color="#fff" />
+        </LinearGradient>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.importTitle}>
+            {canImport ? "Import a file" : "Import files with Author"}
+          </Text>
+          <Text style={styles.importHint} numberOfLines={1}>
+            {canImport ? importHint : "Bring in Word, Markdown and text files"}
+          </Text>
+        </View>
+        <Feather
+          name={canImport ? "plus" : "lock"}
+          size={18}
+          color={colors.brandPrimary}
+        />
+      </Squish>
+
+      <View style={styles.section}>
+        <Text style={styles.sectionText}>
+          {t("home.myTemplatesHead", { count: templates.length })}
+        </Text>
+        <View style={styles.sectionLine} />
+        {selectionMode ? (
+          <>
+            {selectedIds.size > 0 ? (
+              <Pressable
+                onPress={onBulkDelete}
+                style={styles.dangerPill}
+                testID="home-user-templates-bulk-delete"
+              >
+                <Feather name="trash-2" size={11} color="#fff" />
+                <Text style={styles.dangerPillText}>
+                  {t("home.deleteCount", { count: selectedIds.size })}
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable
+              onPress={onExitSelect}
+              style={styles.linkPill}
+              testID="home-user-templates-cancel-select"
+            >
+              <Text style={styles.linkPillText}>{t("common.done")}</Text>
+            </Pressable>
+          </>
+        ) : templates.length > 0 ? (
+          <Pressable
+            onPress={onStartSelect}
+            style={styles.linkPill}
+            testID="home-user-templates-select"
+          >
+            <Text style={styles.linkPillText}>{t("home.selectBtn")}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {templates.length === 0 ? (
+        <View style={styles.emptyMine}>
+          <View style={styles.emptyMineIcon}>
+            <Feather name="inbox" size={22} color={colors.brandPrimary} />
+          </View>
+          <Text style={styles.emptyMineTitle}>Nothing saved yet</Text>
+          <Text style={styles.emptyMineText}>
+            Import a file above, or in any document open the more menu and tap{" "}
+            <Text style={{ fontWeight: "800" }}>
+              {t("home.saveAsTemplateWord")}
+            </Text>
+            . Your templates live on this phone.
+          </Text>
+        </View>
+      ) : (
+        templates.map((tpl) => {
+          const pid = `user:${tpl.id}`;
+          const on = selectedId === pid;
+          const checked = selectedIds.has(tpl.id);
+          return (
+            <View key={tpl.id} style={local.cardSlotFree}>
+              <Squish
+                onPress={() =>
+                  selectionMode ? onToggle(tpl.id) : onPick(tpl.id)
+                }
+                onLongPress={selectionMode ? undefined : () => onLongPress(tpl)}
+                style={[
+                  local.card,
+                  local.cardFree,
+                  {
+                    borderColor:
+                      on && !selectionMode
+                        ? colors.brandPrimary
+                        : "rgba(0,0,0,0.05)",
+                  },
+                  on && !selectionMode && local.cardOn,
+                ]}
+                testID={`home-user-template-${tpl.id}`}
+              >
+                {selectionMode ? (
+                  <View
+                    style={[
+                      local.check,
+                      {
+                        borderColor: checked
+                          ? colors.brandPrimary
+                          : colors.borderStrong,
+                      },
+                      checked && { backgroundColor: colors.brandPrimary },
+                    ]}
+                    testID={`home-user-template-check-${tpl.id}`}
+                  >
+                    {checked ? (
+                      <Feather name="check" size={12} color="#fff" />
+                    ) : null}
+                  </View>
+                ) : (
+                  <View
+                    style={[
+                      local.cardIcon,
+                      {
+                        backgroundColor: on
+                          ? colors.brandPrimary
+                          : colors.brandTertiary,
+                      },
+                    ]}
+                  >
+                    <Feather
+                      name="file-text"
+                      size={18}
+                      color={on ? "#fff" : colors.brandPrimary}
+                    />
+                  </View>
+                )}
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={local.cardName} numberOfLines={1}>
+                    {tpl.name}
+                  </Text>
+                  <Text
+                    style={[local.cardDesc, { color: colors.muted }]}
+                    numberOfLines={1}
+                  >
+                    {tpl.wordCount === 1
+                      ? t("home.wordOne", { count: tpl.wordCount })
+                      : t("home.wordMany", { count: tpl.wordCount })}
+                    {" · "}
+                    {tpl.description}
+                  </Text>
+                </View>
+                {selectionMode ? null : (
+                  <View
+                    style={[
+                      local.radio,
+                      {
+                        borderColor: on
+                          ? colors.brandPrimary
+                          : colors.borderStrong,
+                      },
+                      on && { backgroundColor: colors.brandPrimary },
+                    ]}
+                  >
+                    {on ? (
+                      <Feather name="check" size={13} color="#fff" />
+                    ) : null}
+                  </View>
+                )}
+              </Squish>
+            </View>
+          );
+        })
+      )}
+      {templates.length > 0 ? (
+        <Text style={styles.footNote}>
+          {selectionMode ? t("home.selectModeFoot") : t("home.normalModeFoot")}
+        </Text>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+function PaperPanel({
+  colors,
+  styles,
+  papers,
+  pickedId,
+  onPick,
+  hint,
+  bottomPad,
+  tileW,
+}: {
+  tileW: number;
+  colors: ThemeColors;
+  styles: ReturnType<typeof stylesFor>;
+  papers: TemplateItem[];
+  pickedId: string;
+  onPick: (id: string) => void;
+  hint: string;
+  bottomPad: number;
+}) {
+  return (
+    <ScrollView
+      contentContainerStyle={{ paddingBottom: bottomPad }}
+      showsVerticalScrollIndicator={false}
+      testID="home-monogram-papers"
+    >
+      <View style={styles.paperIntro}>
+        <Feather name="droplet" size={16} color={colors.brandPrimary} />
+        <Text style={styles.paperIntroText}>
+          Decorative paper that sits under your template. Pick one and it&apos;s
+          added when you tap Start writing. Tap it again to remove it.
+        </Text>
+      </View>
+      <View style={styles.paperGrid}>
+        {papers.map((mp) => {
+          const on = pickedId === mp.id;
+          return (
+            <Squish
+              key={mp.id}
+              onPress={() => onPick(mp.id)}
+              style={[
+                local.paperTile,
+                { width: tileW, height: Math.min(tileW, 120) },
+                { borderColor: on ? colors.brandPrimary : "rgba(0,0,0,0.05)" },
+                on && local.cardOn,
+              ]}
+              testID={`home-monogram-${mp.id}`}
+              accessibilityLabel={`${mp.name}${on ? " (selected)" : ""}`}
+            >
+              <View
+                style={[
+                  local.paperTileIcon,
+                  {
+                    backgroundColor: on
+                      ? colors.brandPrimary
+                      : colors.brandTertiary,
+                  },
+                ]}
+              >
+                <Feather
+                  name={(mp.icon as any) ?? "droplet"}
+                  size={16}
+                  color={on ? "#fff" : colors.brandPrimary}
+                />
+              </View>
+              <Text style={local.paperTileName} numberOfLines={2}>
+                {mp.name.replace(/^Monogram · /, "")}
+              </Text>
+              {on ? (
+                <View
+                  style={[
+                    local.paperTick,
+                    { backgroundColor: colors.brandPrimary },
+                  ]}
+                >
+                  <Feather name="check" size={10} color="#fff" />
+                </View>
+              ) : null}
+            </Squish>
+          );
+        })}
+      </View>
+      <Text style={styles.footNote}>{hint}</Text>
+    </ScrollView>
+  );
+}
+
+// ─── Guided tour ─────────────────────────────────────────────────────────
+
+const TOUR: { icon: string; step?: string; title: string; body: string }[] = [
+  {
+    icon: "navigation",
+    title: "Welcome to Drive",
+    body: "This is where every new document starts. Three moves: pick a template, make it yours, start writing.",
+  },
+  {
+    icon: "grid",
+    step: "1",
+    title: "Pick a template",
+    body: "Tap any card and it gets an orange tick. Use the chips (Agility & Plans, Business & Office…) to narrow the list. Freestyle is a blank page.",
+  },
+  {
+    icon: "sliders",
+    step: "2",
+    title: "Make it yours (optional)",
+    body: "The orange card shows your mix. Tap Cover, Paper, Font or Spacing to change them. The tabs at the bottom do the same: Environment for backgrounds, Fonts for font and page size, Covers for a cover page.",
+  },
+  {
+    icon: "edit-3",
+    step: "3",
+    title: "Start writing",
+    body: "The dark bar at the bottom always says what you'll get. Tap Start writing and it opens in the editor. Everything you write is kept under Documents.",
+  },
+  {
+    icon: "compass",
+    title: "More to explore",
+    body: "Import a Word file, keep your own templates under My files, add decorative Paper, and take a break in SaliHub, our mini games. Tap ? any time to see this again.",
+  },
+];
+
+function DriveTour({
+  visible,
+  colors,
+  onClose,
+}: {
+  visible: boolean;
+  colors: ThemeColors;
+  onClose: () => void;
+}) {
+  const [i, setI] = useState(0);
+  const last = i === TOUR.length - 1;
+  const s = TOUR[i];
+  const finish = () => {
+    onClose();
+    // Reset after the card has closed so a replay starts at the start.
+    void wait(400).then(() => setI(0));
+  };
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      supportedOrientations={["portrait", "landscape"]}
+      onRequestClose={finish}
+    >
+      <View style={local.tourBackdrop}>
+        <Animated.View
+          key={i}
+          entering={FadeInDown.duration(260)}
+          style={local.tourCard}
+          testID="home-tour"
+        >
+          <LinearGradient
+            colors={[colors.brandSecondary, colors.brandPrimary, "#C2410C"]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            style={local.tourArt}
+          >
+            <View style={local.heroOrb} />
+            <View style={local.tourArtIcon}>
+              <Feather
+                name={s.icon as any}
+                size={30}
+                color={colors.brandPrimary}
+              />
+            </View>
+            {s.step ? (
+              <View style={local.tourStep}>
+                <Text style={local.tourStepText}>STEP {s.step} OF 3</Text>
+              </View>
+            ) : null}
+          </LinearGradient>
+          <View style={local.tourBody}>
+            <Text style={local.tourTitle}>{s.title}</Text>
+            <Text style={local.tourText}>{s.body}</Text>
+            <View style={local.tourDots}>
+              {TOUR.map((_, k) => (
+                <View
+                  key={k}
+                  style={[
+                    local.tourDot,
+                    {
+                      backgroundColor:
+                        k === i ? colors.brandPrimary : colors.surfaceTertiary,
+                      width: k === i ? 22 : 8,
+                    },
+                  ]}
+                />
+              ))}
+            </View>
+            <View style={local.tourBtns}>
+              {last ? (
+                <View style={{ flex: 1 }} />
+              ) : (
+                <Pressable
+                  onPress={finish}
+                  style={local.tourSkip}
+                  testID="home-tour-skip"
+                >
+                  <Text style={[local.tourSkipText, { color: colors.muted }]}>
+                    Skip
+                  </Text>
+                </Pressable>
+              )}
+              {i > 0 ? (
+                <Pressable
+                  onPress={() => {
+                    tap();
+                    setI(i - 1);
+                  }}
+                  style={[local.tourBack, { borderColor: colors.border }]}
+                  accessibilityLabel="Back"
+                >
+                  <Feather name="arrow-left" size={16} color={INK} />
+                </Pressable>
+              ) : null}
+              <Squish
+                onPress={() => {
+                  tap();
+                  if (last) finish();
+                  else setI(i + 1);
+                }}
+                style={local.tourNext}
+                to={0.95}
+                testID="home-tour-next"
+              >
+                <LinearGradient
+                  colors={[colors.brandSecondary, colors.brandPrimary]}
+                  style={StyleSheet.absoluteFill}
+                />
+                <Text style={local.tourNextText}>
+                  {last ? "Let's go" : "Next"}
+                </Text>
+                <Feather
+                  name={last ? "check" : "arrow-right"}
+                  size={16}
+                  color="#fff"
+                />
+              </Squish>
+            </View>
+          </View>
+        </Animated.View>
+      </View>
+    </Modal>
+  );
+}
+
+// ─── Styles ──────────────────────────────────────────────────────────────
+
+function stylesFor(colors: ThemeColors) {
+  return StyleSheet.create({
+    container: { flex: 1 },
+    frame: { flex: 1, alignItems: "center" },
+    column: { flex: 1, width: "100%" },
+
+    top: { paddingHorizontal: SIDE, paddingTop: 10, paddingBottom: 10, gap: 8 },
+    topShort: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      paddingTop: 4,
+      paddingBottom: 6,
+    },
+    pageTitleShort: {
+      color: colors.onSurface,
+      fontSize: 22,
+      fontWeight: "800",
+      letterSpacing: -0.6,
+    },
+    titleRow: { flexDirection: "row", alignItems: "flex-end" },
+    eyebrow: {
+      color: colors.brandPrimary,
+      fontSize: 11,
+      fontWeight: "800",
+      letterSpacing: 2,
+      marginBottom: 2,
+    },
+    pageTitle: {
+      color: colors.onSurface,
+      fontSize: 28,
+      fontWeight: "800",
+      letterSpacing: -0.8,
+    },
+    lede: {
+      color: colors.onSurfaceSecondary,
+      fontSize: 14,
+      lineHeight: 19,
+      marginTop: -2,
+      marginBottom: 4,
+    },
+    helpBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.brandTertiary,
+    },
+
+    shortRow: {
+      paddingHorizontal: SIDE,
+      gap: 10,
+      paddingTop: 14,
+      paddingBottom: 6,
+    },
+
+    catRow: {
+      paddingHorizontal: SIDE,
+      gap: 8,
+      alignItems: "center",
+      paddingTop: 10,
+      paddingBottom: 2,
+    },
+    cat: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 6,
+      height: 34,
+      paddingHorizontal: 13,
+      borderRadius: 17,
+      backgroundColor: colors.surface,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    catOn: { backgroundColor: INK, borderColor: INK },
+    catText: {
+      color: colors.onSurfaceSecondary,
+      fontSize: 13,
+      fontWeight: "700",
+    },
+    catTextOn: { color: "#fff" },
+    catCount: { color: colors.muted, fontSize: 12, fontWeight: "800" },
+    catCountOn: { color: "#FDBA74" },
+
+    section: {
+      height: SECTION_H,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingLeft: SIDE + 2,
+      paddingRight: SIDE + 14,
+      paddingTop: 8,
+    },
+    sectionText: {
+      color: colors.onSurfaceSecondary,
+      fontSize: 11,
+      fontWeight: "800",
+      letterSpacing: 1.4,
+      flexShrink: 1,
+    },
+    sectionLine: {
+      flex: 1,
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: colors.borderStrong,
+    },
+    sectionCount: { color: colors.muted, fontSize: 11, fontWeight: "800" },
+
+    upsell: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      marginHorizontal: SIDE,
+      marginRight: SIDE + 10,
+      marginTop: 8,
+      padding: 14,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderStyle: "dashed",
+      borderColor: colors.brandPrimary,
+      backgroundColor: colors.brandTertiary,
+    },
+    upsellIcon: {
+      width: 36,
+      height: 36,
+      borderRadius: 18,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: CARD_BG,
+    },
+    upsellTitle: { color: colors.onSurface, fontSize: 14, fontWeight: "800" },
+    upsellHint: {
+      color: colors.onSurfaceSecondary,
+      fontSize: 12,
+      lineHeight: 16,
+      marginTop: 2,
+    },
+
+    centered: {
+      alignItems: "center",
+      justifyContent: "center",
+      paddingTop: 80,
+      paddingHorizontal: 32,
+      gap: 10,
+    },
+    centeredText: {
+      color: colors.muted,
+      fontSize: 14,
+      textAlign: "center",
+      lineHeight: 20,
+    },
+    ghostBtn: {
+      marginTop: 6,
+      minWidth: 120,
+      height: 40,
+      alignItems: "center",
+      justifyContent: "center",
+      paddingHorizontal: 18,
+      borderRadius: 20,
+      borderWidth: 1.5,
+      borderColor: colors.brandPrimary,
+    },
+    ghostBtnText: {
+      color: colors.brandPrimary,
+      fontSize: 14,
+      fontWeight: "800",
+    },
+
+    importTile: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      marginHorizontal: SIDE,
+      marginTop: 4,
+      padding: 14,
+      borderRadius: 18,
+      borderWidth: 1.5,
+      borderStyle: "dashed",
+      borderColor: colors.brandPrimary,
+      backgroundColor: colors.brandTertiary,
+    },
+    importIcon: {
+      width: 40,
+      height: 40,
+      borderRadius: 13,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    importTitle: { color: colors.onSurface, fontSize: 15, fontWeight: "800" },
+    importHint: { color: colors.onBrandTertiary, fontSize: 12, marginTop: 2 },
+    linkPill: {
+      paddingHorizontal: 10,
+      height: 26,
+      borderRadius: 13,
+      justifyContent: "center",
+      borderWidth: 1,
+      borderColor: colors.brandPrimary,
+    },
+    linkPillText: {
+      color: colors.brandPrimary,
+      fontSize: 12,
+      fontWeight: "800",
+    },
+    dangerPill: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 4,
+      paddingHorizontal: 10,
+      height: 26,
+      borderRadius: 13,
+      backgroundColor: colors.error,
+    },
+    dangerPillText: { color: "#fff", fontSize: 12, fontWeight: "800" },
+    emptyMine: {
+      alignItems: "center",
+      paddingHorizontal: 36,
+      paddingTop: 24,
+      gap: 8,
+    },
+    emptyMineIcon: {
+      width: 52,
+      height: 52,
+      borderRadius: 26,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.brandTertiary,
+    },
+    emptyMineTitle: {
+      color: colors.onSurface,
+      fontSize: 16,
+      fontWeight: "800",
+    },
+    emptyMineText: {
+      color: colors.muted,
+      fontSize: 13,
+      lineHeight: 19,
+      textAlign: "center",
+    },
+    footNote: {
+      color: colors.muted,
+      fontSize: 12,
+      lineHeight: 17,
+      paddingHorizontal: SIDE + 4,
+      paddingTop: 10,
+    },
+
+    paperIntro: {
+      flexDirection: "row",
+      gap: 10,
+      marginHorizontal: SIDE,
+      marginTop: 4,
+      padding: 14,
+      borderRadius: 16,
+      backgroundColor: colors.brandTertiary,
+    },
+    paperIntroText: {
+      flex: 1,
+      color: colors.onBrandTertiary,
+      fontSize: 13,
+      lineHeight: 18,
+    },
+    paperGrid: {
+      flexDirection: "row",
+      flexWrap: "wrap",
+      gap: 10,
+      paddingHorizontal: SIDE,
+      paddingTop: 14,
+    },
+
+    dockWrap: {
+      position: "absolute",
+      left: 0,
+      right: 0,
+      bottom: 8,
+      alignItems: "center",
+    },
+    dock: {
+      height: DOCK_H,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 10,
+      paddingLeft: 16,
+      paddingRight: 8,
+      borderRadius: 24,
+      backgroundColor: INK,
+      shadowColor: "#000",
+      shadowOpacity: 0.25,
+      shadowRadius: 16,
+      shadowOffset: { width: 0, height: 8 },
+      elevation: 10,
+    },
+    dockIcon: {
+      width: 44,
+      height: 44,
+      borderRadius: 14,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: "rgba(255,255,255,0.1)",
+    },
+    dockInfo: { flex: 1, minWidth: 0 },
+    dockLabel: {
+      color: "#FDBA74",
+      fontSize: 9,
+      fontWeight: "800",
+      letterSpacing: 1.4,
+    },
+    dockTitle: { color: "#fff", fontSize: 15, fontWeight: "800", marginTop: 1 },
+    dockMeta: { color: "rgba(255,255,255,0.6)", fontSize: 11, marginTop: 1 },
+    goBtn: {
+      height: 52,
+      paddingHorizontal: 14,
+      borderRadius: 18,
+      overflow: "hidden",
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "center",
+      gap: 6,
+      minWidth: 0,
+    },
+    goText: { color: "#fff", fontSize: 15, fontWeight: "800" },
+
+    busyOverlay: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: "rgba(0,0,0,0.3)",
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    busyCard: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 12,
+      paddingHorizontal: 22,
+      paddingVertical: 16,
+      borderRadius: 20,
+      backgroundColor: CARD_BG,
+      ...SHADOW,
+    },
+    busyText: { color: colors.onSurface, fontSize: 15, fontWeight: "700" },
+  });
+}
+
+const local = StyleSheet.create({
+  seg: { flexDirection: "row", height: 42, borderRadius: 21, padding: 4 },
+  segPill: {
+    position: "absolute",
+    top: 4,
+    left: 4,
+    bottom: 4,
+    borderRadius: 17,
+    overflow: "hidden",
+    shadowColor: "#000",
+    shadowOpacity: 0.15,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 2 },
+    elevation: 3,
+  },
+  segItem: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 5,
+    paddingHorizontal: 2,
+  },
+  segText: { fontSize: 13, fontWeight: "700", flexShrink: 1 },
+  segCount: {
+    minWidth: 20,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  segCountText: { fontSize: 11, fontWeight: "800" },
+
+  // Hero
+  heroWrap: { marginHorizontal: SIDE, marginRight: SIDE + 10, marginTop: 4 },
+  hero: {
+    borderRadius: 24,
+    padding: 14,
+    overflow: "hidden",
+    shadowOpacity: 0.3,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 8,
+  },
+  heroOrb: {
+    position: "absolute",
+    right: -50,
+    top: -60,
+    width: 180,
+    height: 180,
+    borderRadius: 90,
+    backgroundColor: "rgba(255,255,255,0.13)",
+  },
+  heroGloss: {
     position: "absolute",
     top: 0,
     left: 0,
     right: 0,
-    bottom: 0,
-    backgroundColor: "rgba(0,0,0,0.25)",
-    alignItems: "center",
-    justifyContent: "center",
+    height: "50%" as any,
   },
-  busyCard: {
+  heroTop: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md,
-    borderRadius: 8,
-    backgroundColor: colors.surface,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.brandPrimary,
+    justifyContent: "space-between",
+    marginBottom: 10,
+    gap: 8,
   },
-  busyText: { color: colors.onSurface, fontSize: 14, fontWeight: "600" },
-
-  hero: {
-    paddingHorizontal: spacing.xl,
-    paddingTop: spacing.xl,
-    paddingBottom: spacing.lg,
-    // Base radius / overlap: when the tier palette paints this block
-    // we want the tint to feel like a card, not a full-bleed stripe.
-    borderRadius: 8,
-    marginHorizontal: spacing.md,
-    marginTop: spacing.sm,
-  },
-  // Little tier chip that sits on the top-left of the hero block —
-  // reinforces which tier's palette is active.
-  heroTierBadge: {
-    alignSelf: "flex-start",
+  heroBadge: {
     flexDirection: "row",
     alignItems: "center",
     gap: 5,
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 999,
-    marginBottom: spacing.sm,
+    backgroundColor: "rgba(255,255,255,0.2)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.3)",
   },
-  heroTierBadgeText: {
+  heroBadgeText: {
+    color: "#fff",
     fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1.6,
-    textTransform: "uppercase",
-  },
-  heroEyebrow: {
-    color: colors.brandPrimary,
-    fontSize: 11,
-    letterSpacing: 2,
-    fontWeight: "700",
-    marginBottom: 6,
-  },
-  heroTitle: {
-    color: colors.onSurface,
-    fontSize: 26,
-    fontWeight: "700",
-    letterSpacing: -0.5,
-  },
-  heroSubtitle: {
-    color: colors.muted,
-    fontSize: 13,
-    lineHeight: 18,
-    marginTop: 4,
-  },
-
-  heroPillRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 6,
-    marginTop: spacing.md,
-  },
-  versionsPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: colors.brandPrimary,
-  },
-  versionsPillText: {
-    color: colors.onBrandPrimary,
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 0.3,
-  },
-  coverPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: colors.brandPrimary,
-  },
-  coverPillText: {
-    color: colors.onBrandPrimary,
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 0.3,
-  },
-  // SALIHUB pill uses a complementary darker accent so it reads as a
-  // *sibling* of Versions / Cover but clearly distinct — writers
-  // mentally categorise it as "downtime", not "workflow".
-  salihubPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: colors.onSurface,
-  },
-  salihubPillText: {
-    color: colors.surface,
-    fontSize: 12,
     fontWeight: "800",
     letterSpacing: 1.2,
   },
-
-  tplRow: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    gap: spacing.md,
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.md + 2,
-    backgroundColor: colors.surface,
-  },
-  tplRowSelected: {
-    backgroundColor: colors.brandTertiary,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.brandPrimary,
-    paddingLeft: spacing.xl - 3,
-  },
-  tplNumWrap: {
-    width: 20,
-    alignItems: "center",
-  },
-  tplNum: {
-    color: colors.muted,
-    fontSize: 14,
-    fontWeight: "700",
-  },
-  tplIconCol: {
-    // Column that stacks the icon with the version + owned chips
-    // directly beneath it, so the right-hand content column (name,
-    // description, LANDSCAPE flag, category) has the full remaining
-    // width and never slides under the orange scrollbar.
-    alignItems: "center",
-    gap: 4,
-    width: 56,
-  },
-  tplIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 4,
-    backgroundColor: colors.brandTertiary,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tplVersionStacked: {
-    alignSelf: "stretch",
-    alignItems: "center",
-  },
-  ownedMiniStacked: {
-    alignSelf: "stretch",
-    justifyContent: "center",
-  },
-  tplName: {
-    color: colors.onSurface,
-    fontSize: 15,
-    fontWeight: "600",
-  },
-  tplHint: {
-    color: colors.muted,
+  heroHint: {
+    color: "rgba(255,255,255,0.85)",
     fontSize: 12,
-    lineHeight: 16,
-    marginTop: 2,
+    fontWeight: "600",
+    flexShrink: 1,
   },
-  tplBadgeRow: {
+  paper: {
     flexDirection: "row",
     alignItems: "center",
-    gap: spacing.sm,
-    marginTop: 4,
+    gap: 12,
+    backgroundColor: CARD_BG,
+    borderRadius: 16,
+    padding: 12,
   },
-  tplVersion: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 3,
-    backgroundColor: colors.brandTertiary,
-  },
-  tplVersionText: {
-    color: colors.onBrandTertiary,
-    fontSize: 9,
-    fontWeight: "700",
-    letterSpacing: 0.5,
-  },
-  tplCategory: {
-    color: colors.muted,
-    fontSize: 10,
-    letterSpacing: 0.5,
-    fontWeight: "500",
-  },
-  landscapeChip: {
-    flexDirection: "row",
+  paperIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 13,
     alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-    borderRadius: 3,
-    borderWidth: 1,
-    borderColor: colors.brandPrimary,
-    backgroundColor: colors.surface,
+    justifyContent: "center",
   },
-  ownedMini: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-    borderRadius: 3,
-    backgroundColor: colors.success,
-  },
-  ownedMiniText: {
-    color: colors.onSuccess,
-    fontSize: 9,
+  paperTitle: {
+    color: INK,
+    fontSize: 18,
     fontWeight: "800",
-    letterSpacing: 0.6,
+    letterSpacing: -0.3,
   },
-  lockedMini: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 3,
-    paddingHorizontal: 5,
-    paddingVertical: 2,
-    borderRadius: 3,
-    borderWidth: 1,
-    borderColor: colors.divider,
-    backgroundColor: colors.surfaceSecondary,
-  },
-  lockedMiniText: {
-    color: colors.muted,
-    fontSize: 9,
-    fontWeight: "700",
-    letterSpacing: 0.6,
-  },
-  landscapeMini: {
-    width: 12,
-    height: 8,
-    borderRadius: 1,
-    borderWidth: 1,
-    borderColor: colors.brandPrimary,
-    backgroundColor: "transparent",
-  },
-  landscapeChipText: {
-    color: colors.brandPrimary,
-    fontSize: 8,
-    letterSpacing: 0.8,
-    fontWeight: "800",
-  },
-  tplCheck: {
+  paperMeta: { color: "#78716C", fontSize: 12, marginTop: 2 },
+  paperStep: {
     width: 24,
     height: 24,
     borderRadius: 12,
-    backgroundColor: colors.brandPrimary,
     alignItems: "center",
     justifyContent: "center",
   },
-
-  userTplBlock: {
-    marginHorizontal: spacing.xl,
-    marginBottom: spacing.lg,
-    padding: spacing.md,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.brandPrimary,
-    backgroundColor: colors.brandTertiary,
+  heroChips: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "space-between",
+    rowGap: 6,
+    marginTop: 10,
   },
-  userTplHead: {
+  heroChip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    marginBottom: 8,
-  },
-  userTplHeadText: {
-    color: colors.brandPrimary,
-    fontSize: 10,
-    letterSpacing: 1.5,
-    fontWeight: "800",
-  },
-  userTplImportPill: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: colors.brandPrimary,
-  },
-  userTplImportPillText: {
-    color: colors.onBrandPrimary,
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 0.3,
-  },
-  userTplSelectBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.brandPrimary,
-    marginRight: 6,
-  },
-  userTplSelectBtnText: {
-    color: colors.brandPrimary,
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 0.3,
-  },
-  userTplBulkDelete: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: "#dc2626",
-    marginRight: 6,
-  },
-  userTplBulkDeleteText: {
-    color: colors.onBrandPrimary,
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 0.3,
-  },
-  userTplCheckbox: {
-    width: 20,
-    height: 20,
-    borderRadius: 4,
-    borderWidth: 1.5,
-    borderColor: colors.border,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.surface,
-  },
-  userTplCheckboxChecked: {
-    backgroundColor: colors.brandPrimary,
-    borderColor: colors.brandPrimary,
-  },
-  userTplRowChecked: {
-    backgroundColor: colors.brandTertiary,
-  },
-  userTplEmpty: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 6,
-  },
-  userTplEmptyText: {
-    flex: 1,
-    color: colors.muted,
-    fontSize: 12,
-    lineHeight: 17,
-  },
-  userTplRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-    borderRadius: 6,
-  },
-  userTplRowSelected: {
-    backgroundColor: colors.surface,
-  },
-  userTplIcon: {
-    width: 26,
-    height: 26,
-    borderRadius: 13,
-    backgroundColor: colors.surface,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  userTplName: {
-    color: colors.onSurface,
-    fontSize: 14,
-    fontWeight: "600",
-  },
-  userTplHint: {
-    color: colors.muted,
-    fontSize: 11,
-    marginTop: 2,
-  },
-  userTplFoot: {
-    color: colors.muted,
-    fontSize: 11,
-    fontStyle: "italic",
-    marginTop: 6,
-    paddingHorizontal: 4,
-  },
-  divider: {
-    height: 0.5,
-    backgroundColor: colors.divider,
-    marginLeft: spacing.xl + 20 + spacing.md,
-  },
-
-  footerCard: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: spacing.md,
-    marginHorizontal: spacing.xl,
-    marginTop: spacing.lg,
-    padding: spacing.lg,
-    borderRadius: 6,
-    borderWidth: 1,
-    borderStyle: "dashed",
-    borderColor: colors.brandPrimary,
-    backgroundColor: colors.brandTertiary,
-  },
-  footerTitle: { color: colors.onSurface, fontSize: 14, fontWeight: "700" },
-  footerHint: { color: colors.muted, fontSize: 12, marginTop: 2, lineHeight: 17 },
-  footerBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 4,
-    backgroundColor: colors.brandPrimary,
-  },
-  footerBtnText: {
-    color: colors.onBrandPrimary,
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 0.4,
-  },
-
-  // --- Monogram Paper Motifs section (below the 7 starter templates)
-  monogramBlock: {
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.lg,
-    marginBottom: spacing.sm,
-    padding: spacing.lg,
+    gap: 8,
+    paddingHorizontal: 11,
+    height: 40,
     borderRadius: 14,
-    backgroundColor: colors.surface,
+    backgroundColor: "rgba(255,255,255,0.18)",
     borderWidth: 1,
-    borderColor: colors.border,
-    gap: 10,
+    borderColor: "rgba(255,255,255,0.25)",
+    width: "49%",
   },
-  monogramHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-  },
-  monogramHeadText: {
-    color: colors.brandPrimary,
-    fontSize: 11,
+  heroChipLabel: {
+    color: "rgba(255,255,255,0.75)",
+    fontSize: 9,
     fontWeight: "800",
-    letterSpacing: 1.2,
+    letterSpacing: 0.8,
   },
-  monogramHint: {
-    color: colors.muted,
+  heroChipValue: {
+    color: "#fff",
     fontSize: 12,
-    lineHeight: 17,
-  },
-  monogramGrid: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginTop: 4,
-  },
-  monogramChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: colors.brandTertiary,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  // Selected monogram motif — brand-primary fill with a check pin.
-  // Mirrors the way picked covers are highlighted on the Covers tab
-  // so the tactile language stays consistent across steps 4 and 5.
-  monogramChipPicked: {
-    backgroundColor: colors.brandPrimary,
-    borderColor: colors.brandPrimary,
-  },
-  monogramChipCheck: {
-    marginLeft: 2,
-  },
-  monogramChipIcon: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.surface,
-  },
-  monogramChipName: {
-    color: colors.onSurface,
-    fontSize: 12,
-    fontWeight: "700",
+    fontWeight: "800",
+    marginTop: 1,
   },
 
-  // --- Step 5 wayfinding pill (just text).
-  step5Hint: {
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.md,
-    marginBottom: spacing.sm,
-    padding: 14,
-    borderRadius: 12,
-    backgroundColor: colors.brandTertiary,
+  // Shortcut tiles
+  short: {
+    width: 128,
+    padding: 12,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: colors.brandPrimary,
+    gap: 2,
+    ...SHADOW,
+  },
+  shortIcon: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+    marginBottom: 6,
+  },
+  shortTitle: { fontSize: 14, fontWeight: "800" },
+  shortHint: { fontSize: 11 },
+
+  // Template cards
+  cardSlot: {
+    height: TPL_H,
+    paddingHorizontal: SIDE,
+    paddingRight: SIDE + 10,
+    paddingBottom: 10,
+  },
+  cardSlotFree: { paddingHorizontal: SIDE, paddingBottom: 10 },
+  card: {
+    flex: 1,
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 12,
+    paddingHorizontal: 12,
+    borderRadius: 18,
+    borderWidth: 1,
+    backgroundColor: CARD_BG,
+    ...SHADOW,
   },
-  step5HintDim: {
-    backgroundColor: colors.surfaceSecondary,
-    borderColor: colors.border,
-    opacity: 0.75,
-  },
-  step5Badge: {
-    width: 26,
-    height: 26,
+  cardFree: { paddingVertical: 12 },
+  cardOn: { borderWidth: 2, backgroundColor: "#FFF7ED" },
+  cardIcon: {
+    width: 44,
+    height: 44,
     borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: colors.brandPrimary,
   },
-  step5BadgeDim: {
-    backgroundColor: colors.muted,
-  },
-  step5BadgeText: {
-    color: colors.onBrandPrimary,
-    fontSize: 13,
-    fontWeight: "800",
-  },
-  step5Text: {
-    flex: 1,
-    color: colors.onSurface,
-    fontSize: 13,
-    lineHeight: 18,
-  },
-
-  // --- Composition recap pill (step-5-ish; sits just above the Go FAB).
-  recapPill: {
-    marginHorizontal: spacing.lg,
-    marginTop: spacing.sm,
-    marginBottom: spacing.sm,
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 10,
-    backgroundColor: colors.surfaceSecondary,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-  },
-  recapHead: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginBottom: 6,
-  },
-  recapHeadText: {
-    color: colors.brandPrimary,
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1.5,
-    textTransform: "uppercase",
-  },
-  recapRow: {
-    flexDirection: "row",
-    alignItems: "baseline",
-    paddingVertical: 2,
-    gap: 10,
-  },
-  recapLabel: {
-    color: colors.muted,
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 0.5,
-    textTransform: "uppercase",
-    width: 72,
-  },
-  recapValue: {
-    flex: 1,
-    color: colors.onSurface,
-    fontSize: 13,
-    fontWeight: "600",
-  },
-  recapValueDim: {
-    color: colors.muted,
-    fontWeight: "500",
-    fontStyle: "italic",
-  },
-
-  goFab: {
+  letter: {
     position: "absolute",
-    right: spacing.xl,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.md - 2,
-    borderRadius: 28,
-    backgroundColor: colors.brandPrimary,
-    boxShadow: "0 4px 12px rgba(0,0,0,0.2)",
-    elevation: 6,
-  },
-  goStepBadge: {
-    width: 18,
+    top: -5,
+    left: -5,
+    minWidth: 18,
     height: 18,
     borderRadius: 9,
-    backgroundColor: "rgba(255,255,255,0.25)",
+    paddingHorizontal: 3,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: INK,
+    borderWidth: 2,
+    borderColor: CARD_BG,
+  },
+  letterText: { color: "#fff", fontSize: 9, fontWeight: "800", lineHeight: 11 },
+  nameRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+  cardName: { color: INK, fontSize: 15, fontWeight: "800", flexShrink: 1 },
+  cardDesc: { fontSize: 12.5, lineHeight: 17, marginTop: 2 },
+  tag: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 6,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1,
+  },
+  tagText: { fontSize: 9, fontWeight: "800", letterSpacing: 0.8 },
+  landMini: { width: 11, height: 7, borderRadius: 1.5, borderWidth: 1.2 },
+  radio: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    borderWidth: 2,
     alignItems: "center",
     justifyContent: "center",
   },
-  goStepText: {
-    color: colors.onBrandPrimary,
-    fontSize: 10,
-    fontWeight: "700",
-    lineHeight: 12,
+  check: {
+    width: 24,
+    height: 24,
+    borderRadius: 7,
+    borderWidth: 2,
+    alignItems: "center",
+    justifyContent: "center",
   },
-  goFabText: {
-    color: colors.onBrandPrimary,
-    fontWeight: "700",
-    fontSize: 14,
-    maxWidth: 220,
+
+  // Paper tiles
+  paperTile: {
+    width: 104,
+    height: 104,
+    padding: 10,
+    borderRadius: 18,
+    borderWidth: 1,
+    backgroundColor: CARD_BG,
+    justifyContent: "space-between",
+    ...SHADOW,
   },
-}));
+  paperTileIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  paperTileName: {
+    color: INK,
+    fontSize: 12.5,
+    fontWeight: "800",
+    lineHeight: 16,
+  },
+  paperTick: {
+    position: "absolute",
+    top: 8,
+    right: 8,
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  // Tour
+  tourBackdrop: {
+    flex: 1,
+    backgroundColor: "rgba(28,25,23,0.55)",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: 24,
+  },
+  tourCard: {
+    width: "100%",
+    maxWidth: 400,
+    borderRadius: 28,
+    backgroundColor: CARD_BG,
+    overflow: "hidden",
+    shadowColor: "#000",
+    shadowOpacity: 0.3,
+    shadowRadius: 24,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 16,
+  },
+  tourArt: {
+    height: 130,
+    alignItems: "center",
+    justifyContent: "center",
+    overflow: "hidden",
+  },
+  tourArtIcon: {
+    width: 66,
+    height: 66,
+    borderRadius: 33,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: CARD_BG,
+  },
+  tourStep: {
+    position: "absolute",
+    top: 14,
+    left: 14,
+    paddingHorizontal: 10,
+    height: 24,
+    borderRadius: 12,
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.22)",
+  },
+  tourStepText: {
+    color: "#fff",
+    fontSize: 11,
+    fontWeight: "800",
+    letterSpacing: 1.2,
+  },
+  tourBody: { padding: 22, paddingTop: 18 },
+  tourTitle: {
+    color: INK,
+    fontSize: 22,
+    fontWeight: "800",
+    letterSpacing: -0.4,
+  },
+  tourText: {
+    color: "#57534E",
+    fontSize: 15,
+    lineHeight: 22,
+    marginTop: 8,
+    minHeight: 88,
+  },
+  tourDots: { flexDirection: "row", gap: 6, marginTop: 16 },
+  tourDot: { height: 8, borderRadius: 4 },
+  tourBtns: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    marginTop: 18,
+  },
+  tourSkip: { flex: 1, height: 46, justifyContent: "center" },
+  tourSkipText: { fontSize: 15, fontWeight: "700" },
+  tourBack: {
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    borderWidth: 1.5,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  tourNext: {
+    height: 46,
+    paddingHorizontal: 22,
+    borderRadius: 23,
+    overflow: "hidden",
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+  },
+  tourNextText: { color: "#fff", fontSize: 15, fontWeight: "800" },
+});
