@@ -686,7 +686,35 @@
     "unlockedNotShipped": "The hub is ready; this doodle itself is still on the designer’s workbench. We’ll flip the switch in a future update.",
     "lockedUpgradeLine": "You’ll find this one when you upgrade to {{tier}}.",
     "previewMgc": "Preview the Multi-Game Console",
-    "seeTierUnlocks": "See what {{tier}} unlocks"
+    "seeTierUnlocks": "See what {{tier}} unlocks",
+    "page": {
+      "a11yBack": "Back to SaliHub",
+      "eyebrow": "SALIHUB · GAME {{n}} OF {{total}}",
+      "factTier": "TIER",
+      "factLives": "LIVES",
+      "factBest": "BEST",
+      "lockedTier": "Locked · {{tier}}",
+      "highForgiveness": "High forgiveness",
+      "lowForgiveness": "Low forgiveness",
+      "noRunsShort": "No runs yet",
+      "level": "Level {{level}}",
+      "about": "About this game",
+      "forgiveness": "Forgiveness",
+      "forgHigh": "High · 3 lives",
+      "forgLow": "Low · 1 life",
+      "forgNoteHigh": "A run ends after three hits. Change it any time.",
+      "forgNoteLow": "One hit ends the run. For the brave.",
+      "scores": "High scores",
+      "onThisPhone": "On this phone",
+      "noRunsTitle": "No runs yet",
+      "noRunsBody": "Your first run sets the record.",
+      "preview": "Preview",
+      "soonNote": "Still on the designer’s workbench. Preview opens the game console.",
+      "unlockWith": "Unlock with {{tier}}",
+      "youreOn": "You’re on {{current}}. See what {{tier}} adds.",
+      "a11yPlay": "Play {{title}}",
+      "a11yPreview": "Preview the game console"
+    }
   },
   "saliGame": {
     "space": {

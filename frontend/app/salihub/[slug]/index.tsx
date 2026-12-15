@@ -1,24 +1,48 @@
 // SALIHUB game start screen.
 // -----------------------------------------------------------------
-// Every doodle has its own hero page with the story, controls copy,
-// and a Play button. Right now `status: "reserved"` for every slot,
-// so Play renders disabled with a "Coming soon" affordance. When the
-// game surface lands we flip the game's status in the registry and
-// the Play button activates automatically.
+// One page per game, laid out like an App Store / Apple Arcade game
+// page so SaliHub feels like its own premium space inside the app:
+//
+//   • Full-bleed hero artwork that runs under the status bar.
+//   • A cream sheet that rises over the art with the game's identity
+//     (letter tile, name, tagline) and an at-a-glance strip
+//     (Tier · Lives · Best).
+//   • About, a segmented Forgiveness control and the local
+//     high-score board.
+//   • A sticky action bar at the bottom whose button follows the
+//     game's state: Play, Coming soon + Preview, or Unlock.
+//
+// The page reuses the hub's own design tokens and bundled fonts
+// (src/games/salihub/hub/theme.ts), so it looks the same on every
+// phone and does not depend on the app-wide theme.
 
-import Feather from "@react-native-vector-icons/feather";
-import { Stack, router, useFocusEffect, useLocalSearchParams } from "expo-router";
-import { useCallback, useState } from "react";
+import { LinearGradient } from "expo-linear-gradient";
 import {
+  Stack,
+  router,
+  useFocusEffect,
+  useLocalSearchParams,
+} from "expo-router";
+import { useCallback, useEffect, useState } from "react";
+import {
+  AccessibilityInfo,
+  ActivityIndicator,
+  Animated,
+  Easing,
+  type LayoutChangeEvent,
+  Pressable,
   ScrollView,
+  StatusBar,
   StyleSheet,
   Text,
-  TouchableOpacity,
   View,
+  useWindowDimensions,
 } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Circle, Path, Rect } from "react-native-svg";
 
-import { gameBySlug, SaliGame } from "@/src/games/registry";
+import { SALIHUB_GAMES, gameBySlug, type SaliGame } from "@/src/games/registry";
+import { font, hub, useHubFonts } from "@/src/games/salihub/hub/theme";
 import ShipLaunchpad from "@/src/games/space/ship-launchpad";
 import JetHero from "@/src/games/air/jet-hero";
 import RacecarHero from "@/src/games/land/racecar-hero";
@@ -26,32 +50,18 @@ import SubmersibleHero from "@/src/games/innards/submersible-hero";
 import BoatHero from "@/src/games/high-seas/boat-hero";
 import SubHeroExterior from "@/src/games/underwater/sub-hero-exterior";
 import BabyHero from "@/src/games/bonus/baby-hero";
-import { getRuns, type SpaceRun } from "@/src/games/space/highscores";
-import { getRuns as getAirRuns, type AirRun } from "@/src/games/air/highscores";
-import { getRuns as getLandRuns, type LandRun } from "@/src/games/land/highscores";
-import {
-  getRuns as getInnardsRuns,
-  type InnardsRun,
-} from "@/src/games/innards/highscores";
-import {
-  getRuns as getHighSeasRuns,
-  type SeaRun as HighSeasRun,
-} from "@/src/games/high-seas/highscores";
-import {
-  getRuns as getUnderwaterRuns,
-  type UWRun,
-} from "@/src/games/underwater/highscores";
-import {
-  getRuns as getBonusRuns,
-  type BBGRun,
-} from "@/src/games/bonus/highscores";
-import ForgivenessToggle from "@/src/components/forgiveness-toggle";
+import { getRuns as getSpaceRuns } from "@/src/games/space/highscores";
+import { getRuns as getAirRuns } from "@/src/games/air/highscores";
+import { getRuns as getLandRuns } from "@/src/games/land/highscores";
+import { getRuns as getInnardsRuns } from "@/src/games/innards/highscores";
+import { getRuns as getHighSeasRuns } from "@/src/games/high-seas/highscores";
+import { getRuns as getUnderwaterRuns } from "@/src/games/underwater/highscores";
+import { getRuns as getBonusRuns } from "@/src/games/bonus/highscores";
 import { useT } from "@/src/i18n";
 import { useEntitlements } from "@/src/lib/entitlements";
-import { useForgiveness } from "@/src/lib/forgiveness";
+import { livesForMode, useForgiveness } from "@/src/lib/forgiveness";
 import type { Tier } from "@/src/lib/tier";
 import { tierMeets } from "@/src/lib/tier";
-import { colors } from "@/src/theme";
 
 const SHIPPING_TIERS: ReadonlySet<string> = new Set([
   "blueprint",
@@ -64,20 +74,28 @@ const SHIPPING_TIERS: ReadonlySet<string> = new Set([
   "terra",
 ]);
 
-function tierLabel(t: SaliGame["tier"]): string {
-  switch (t) {
-    case "blueprint": return "V.1 Blueprint";
-    case "author":    return "V.2 Author";
-    case "studio":    return "V.3 Studio";
-    case "carpet":    return "V.4 Carpet";
-    case "extant":    return "V.5 Extant";
-    case "terra":     return "V.6 Terra";
-    default:          return String(t);
-  }
+const TIER_VERSION: Record<string, string> = {
+  blueprint: "V.1",
+  author: "V.2",
+  studio: "V.3",
+  carpet: "V.4",
+  extant: "V.5",
+  terra: "V.6",
+};
+const TIER_NAME: Record<string, string> = {
+  blueprint: "Blueprint",
+  author: "Author",
+  studio: "Studio",
+  carpet: "Carpet",
+  extant: "Extant",
+  terra: "Terra",
+};
+function tierLabel(t: string): string {
+  return TIER_VERSION[t] ? `${TIER_VERSION[t]} ${TIER_NAME[t]}` : String(t);
 }
 
-// Short "4h ago" / "2d ago" formatter for the best-run chip. Falls
-// back to an absolute date if the run is older than a week.
+// Short "4h ago" / "2d ago" formatter for score rows. Falls back to
+// an absolute date if the run is older than a week.
 function relativeDate(iso: string): string {
   const then = Date.parse(iso);
   if (Number.isNaN(then)) return "";
@@ -92,644 +110,1090 @@ function relativeDate(iso: string): string {
   return new Date(then).toLocaleDateString();
 }
 
+type Run = {
+  score: number;
+  maxLevel: number;
+  endedAt: string;
+  reason: string;
+  name?: string;
+};
+
+const RUN_LOADERS: Record<string, () => Promise<Run[]>> = {
+  space: getSpaceRuns as () => Promise<Run[]>,
+  air: getAirRuns as () => Promise<Run[]>,
+  land: getLandRuns as () => Promise<Run[]>,
+  innards: getInnardsRuns as () => Promise<Run[]>,
+  "high-seas": getHighSeasRuns as () => Promise<Run[]>,
+  underwater: getUnderwaterRuns as () => Promise<Run[]>,
+  bonus: getBonusRuns as () => Promise<Run[]>,
+};
+
+// ---- Hero art -------------------------------------------------------------
+// "scene" art is a full picture (sky, sea, room) and covers the hero.
+// "object" art is a vehicle on its own; it floats on a soft stage
+// gradient tinted to the game's world.
+type HeroSpec = {
+  kind: "scene" | "object";
+  /** viewBox aspect (w / h) of the art component. */
+  aspect: number;
+  /** Colour behind the status bar / at the art's top edge. */
+  top: string;
+  /** Light status-bar text over dark art. */
+  dark?: boolean;
+  /** Object art only: stage gradient and size. */
+  stage?: [string, string, string];
+  scale?: number;
+  nudge?: number;
+  /** Per-game accents for the sheet. */
+  iconTop: string;
+  ink: string;
+  wash: string;
+};
+
+const HERO: Record<string, HeroSpec> = {
+  space: {
+    kind: "scene",
+    aspect: 280 / 220,
+    top: "#06020F",
+    dark: true,
+    iconTop: "#4B46A8",
+    ink: "#3B358F",
+    wash: "#E6E5F5",
+  },
+  air: {
+    kind: "object",
+    aspect: 320 / 200,
+    top: "#BFE1F7",
+    stage: ["#BFE1F7", "#DDEFFA", "#F4F1EA"],
+    scale: 0.92,
+    nudge: 0,
+    iconTop: "#38A3DA",
+    ink: "#0369A1",
+    wash: "#E0F0FA",
+  },
+  land: {
+    kind: "object",
+    aspect: 1000 / 560,
+    top: "#DCEEDD",
+    stage: ["#DCEEDD", "#ECF3E3", "#F3EEE2"],
+    scale: 1.12,
+    nudge: 0,
+    iconTop: "#4CB36E",
+    ink: "#15803D",
+    wash: "#E2F3E7",
+  },
+  innards: {
+    kind: "object",
+    aspect: 280 / 160,
+    top: "#F8DEC0",
+    stage: ["#F8DEC0", "#FAE9D4", "#F6EEE3"],
+    scale: 0.9,
+    nudge: 0,
+    iconTop: "#E08A3C",
+    ink: "#A44D08",
+    wash: "#FBEBD8",
+  },
+  "high-seas": {
+    kind: "scene",
+    aspect: 280 / 160,
+    top: "#DFF2FE",
+    iconTop: "#3AA89E",
+    ink: "#0F766E",
+    wash: "#DDF3F0",
+  },
+  underwater: {
+    kind: "scene",
+    aspect: 280 / 160,
+    top: "#5FA4F9",
+    dark: true,
+    iconTop: "#5B8CF0",
+    ink: "#1D4ED8",
+    wash: "#E1E9FB",
+  },
+  bonus: {
+    kind: "scene",
+    aspect: 280 / 160,
+    top: "#FEF3C6",
+    iconTop: "#A879F5",
+    ink: "#6D28D9",
+    wash: "#EFE7FD",
+  },
+};
+
+function HeroArt({
+  game,
+  width,
+  height,
+}: {
+  game: SaliGame;
+  width: number;
+  height: number;
+}) {
+  switch (game.slug) {
+    case "space":
+      return <ShipLaunchpad width={width} height={height} igniting />;
+    case "air":
+      return <JetHero width={width} height={height} accent={game.accent} />;
+    case "land":
+      return <RacecarHero width={width} height={height} accent={game.accent} />;
+    case "innards":
+      return (
+        <SubmersibleHero width={width} height={height} accent={game.accent} />
+      );
+    case "high-seas":
+      return <BoatHero width={width} height={height} accent={game.accent} />;
+    case "underwater":
+      return (
+        <SubHeroExterior width={width} height={height} accent={game.accent} />
+      );
+    case "bonus":
+      return <BabyHero width={width} height={height} accent={game.accent} />;
+    default:
+      return null;
+  }
+}
+
+/** Gentle idle float for object art; off when Reduce Motion is on. */
+function useFloat(): Animated.Value {
+  const [v] = useState(() => new Animated.Value(0));
+  useEffect(() => {
+    let loop: Animated.CompositeAnimation | null = null;
+    let cancelled = false;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .catch(() => false)
+      .then((reduce) => {
+        if (cancelled || reduce) return;
+        loop = Animated.loop(
+          Animated.sequence([
+            Animated.timing(v, {
+              toValue: -5,
+              duration: 2200,
+              easing: Easing.inOut(Easing.sin),
+              useNativeDriver: true,
+            }),
+            Animated.timing(v, {
+              toValue: 0,
+              duration: 2200,
+              easing: Easing.inOut(Easing.sin),
+              useNativeDriver: true,
+            }),
+          ]),
+        );
+        loop.start();
+      });
+    return () => {
+      cancelled = true;
+      loop?.stop();
+    };
+  }, [v]);
+  return v;
+}
+
+// ---- Small icons ------------------------------------------------------------
+function ChevronLeft({ color }: { color: string }) {
+  return (
+    <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M15 18l-6-6 6-6"
+        stroke={color}
+        strokeWidth={2.4}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+function PlayGlyph() {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24">
+      <Path
+        d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5z"
+        fill="#FFFFFF"
+      />
+    </Svg>
+  );
+}
+function HeartGlyph({ color, filled }: { color: string; filled: boolean }) {
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24">
+      <Path
+        d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"
+        fill={filled ? "#E06A55" : "none"}
+        stroke={color}
+        strokeWidth={2.2}
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+function BoltGlyph({ color }: { color: string }) {
+  return (
+    <Svg width={16} height={16} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M13 2L4 14h7l-1 8 9-12h-7z"
+        stroke={color}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+function ClockGlyph() {
+  return (
+    <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
+      <Circle cx={12} cy={12} r={9} stroke={hub.inkFaint} strokeWidth={2.2} />
+      <Path
+        d="M12 7v5l3 2"
+        stroke={hub.inkFaint}
+        strokeWidth={2.2}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+function LockGlyph() {
+  return (
+    <Svg width={17} height={17} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x={5}
+        y={11}
+        width={14}
+        height={10}
+        rx={2.5}
+        stroke="#FFFFFF"
+        strokeWidth={2.2}
+      />
+      <Path
+        d="M8 11V8a4 4 0 0 1 8 0v3"
+        stroke="#FFFFFF"
+        strokeWidth={2.2}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+function TrophyGlyph({ color }: { color: string }) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0z M7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+// ---- Segmented forgiveness control -----------------------------------------
+function ForgivenessSegment({
+  mode,
+  onChange,
+  slug,
+  highLabel,
+  lowLabel,
+  a11yLabel,
+}: {
+  mode: "high" | "low";
+  onChange: (m: "high" | "low") => void;
+  slug: string;
+  highLabel: string;
+  lowLabel: string;
+  a11yLabel: string;
+}) {
+  const [trackW, setTrackW] = useState(0);
+  const [x] = useState(() => new Animated.Value(mode === "high" ? 0 : 1));
+  useEffect(() => {
+    Animated.timing(x, {
+      toValue: mode === "high" ? 0 : 1,
+      duration: 220,
+      easing: Easing.bezier(0.3, 0.7, 0.2, 1),
+      useNativeDriver: true,
+    }).start();
+  }, [mode, x]);
+  const thumbW = Math.max(0, (trackW - 6) / 2);
+  const translateX = x.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, thumbW],
+  });
+  const onLayout = (e: LayoutChangeEvent) => {
+    const w = Math.round(e.nativeEvent.layout.width);
+    setTrackW((prev) => (Math.abs(prev - w) > 1 ? w : prev));
+  };
+  const isHigh = mode === "high";
+  return (
+    <View
+      style={styles.segTrack}
+      onLayout={onLayout}
+      accessibilityRole="radiogroup"
+      accessibilityLabel={a11yLabel}
+      testID={`game-forgiveness-${slug}`}
+    >
+      {trackW > 0 ? (
+        <Animated.View
+          pointerEvents="none"
+          style={[
+            styles.segThumb,
+            { width: thumbW, transform: [{ translateX }] },
+          ]}
+        />
+      ) : null}
+      <Pressable
+        style={styles.segCell}
+        onPress={() => onChange("high")}
+        accessibilityRole="radio"
+        accessibilityState={{ checked: isHigh }}
+        testID={`game-forgiveness-${slug}-high`}
+      >
+        <HeartGlyph color={isHigh ? hub.ink : hub.inkFaint} filled={isHigh} />
+        <Text
+          allowFontScaling={false}
+          style={[styles.segText, { color: isHigh ? hub.ink : hub.inkFaint }]}
+        >
+          {highLabel}
+        </Text>
+      </Pressable>
+      <Pressable
+        style={styles.segCell}
+        onPress={() => onChange("low")}
+        accessibilityRole="radio"
+        accessibilityState={{ checked: !isHigh }}
+        testID={`game-forgiveness-${slug}-low`}
+      >
+        <BoltGlyph color={!isHigh ? hub.ink : hub.inkFaint} />
+        <Text
+          allowFontScaling={false}
+          style={[styles.segText, { color: !isHigh ? hub.ink : hub.inkFaint }]}
+        >
+          {lowLabel}
+        </Text>
+      </Pressable>
+    </View>
+  );
+}
+
+// ---- Screen -----------------------------------------------------------------
 export default function SalihubGameScreen() {
   const t = useT();
   const { slug } = useLocalSearchParams<{ slug: string }>();
   const ent = useEntitlements();
   const game = gameBySlug(String(slug ?? ""));
+  const insets = useSafeAreaInsets();
+  const { width: winW, height: winH } = useWindowDimensions();
+  const fontsReady = useHubFonts();
+  const float = useFloat();
 
-  // Per-game forgiveness setting. Writers can nudge an individual
-  // game harder than the global default (or softer). Always safe
-  // to call before `game` is resolved — the hook is slug-indexed.
+  // Per-game forgiveness. Safe to call before `game` resolves.
   const forgiveness = useForgiveness(String(slug ?? ""));
 
-  // Space + Air persist runs. We fetch the right list so the hero
-  // can show a tiny Top-3 leaderboard above the Play button (and an
-  // empty state before the first run). Refreshed on every screen
-  // focus so a REPLAY → back navigation picks up the newly recorded
-  // best without a full reload.
-  type Run = { score: number; maxLevel: number; endedAt: string; reason: string };
+  // Local high scores, refreshed on every focus so a finished run
+  // shows up when the writer comes back from the game.
   const [runs, setRuns] = useState<Run[] | null>(null);
-  const bestRun = runs && runs.length > 0 ? runs[0] : null;
-  const showScores =
-    game?.slug === "space" ||
-    game?.slug === "air" ||
-    game?.slug === "land" ||
-    game?.slug === "innards" ||
-    game?.slug === "high-seas" ||
-    game?.slug === "underwater" ||
-    game?.slug === "bonus";
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
-      if (game?.slug === "space") {
-        getRuns().then((r) => {
-          if (!cancelled) setRuns(r);
-        });
-      } else if (game?.slug === "air") {
-        getAirRuns().then((r) => {
-          if (!cancelled) setRuns(r);
-        });
-      } else if (game?.slug === "land") {
-        getLandRuns().then((r) => {
-          if (!cancelled) setRuns(r);
-        });
-      } else if (game?.slug === "innards") {
-        getInnardsRuns().then((r) => {
-          if (!cancelled) setRuns(r);
-        });
-      } else if (game?.slug === "high-seas") {
-        getHighSeasRuns().then((r) => {
-          if (!cancelled) setRuns(r);
-        });
-      } else if (game?.slug === "underwater") {
-        getUnderwaterRuns().then((r) => {
-          if (!cancelled) setRuns(r);
-        });
-      } else if (game?.slug === "bonus") {
-        getBonusRuns().then((r) => {
-          if (!cancelled) setRuns(r);
-        });
+      const load = game ? RUN_LOADERS[game.slug] : undefined;
+      if (load) {
+        load()
+          .then((r) => {
+            if (!cancelled) setRuns(r);
+          })
+          .catch(() => {
+            if (!cancelled) setRuns([]);
+          });
       } else {
         setRuns(null);
       }
       return () => {
         cancelled = true;
       };
-    }, [game?.slug]),
+    }, [game]),
   );
 
-  if (!game) {
+  // Light status-bar text over dark art; restore the app default
+  // (dark text) when leaving.
+  const darkHero = game ? !!HERO[game.slug]?.dark : false;
+  useFocusEffect(
+    useCallback(() => {
+      if (!darkHero) return undefined;
+      StatusBar.setBarStyle("light-content", true);
+      return () => StatusBar.setBarStyle("dark-content", true);
+    }, [darkHero]),
+  );
+
+  const [barH, setBarH] = useState(0);
+  const onBarLayout = useCallback((e: LayoutChangeEvent) => {
+    const h = Math.round(e.nativeEvent.layout.height);
+    setBarH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
+  }, []);
+
+  const goBack = useCallback(() => {
+    if (router.canGoBack()) router.back();
+    else router.replace("/salihub" as never);
+  }, []);
+
+  if (!fontsReady) {
     return (
-      <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
-        <Stack.Screen options={{ title: t("salihubGame.unknownTitle") }} />
-        <View style={styles.missing}>
-          <Feather name="help-circle" size={28} color={colors.muted} />
-          <Text style={styles.missingTitle}>{t("salihubGame.unknownTitle")}</Text>
-          <Text style={styles.missingCopy}>
-            {t("salihubGame.unknownCopy")}
-          </Text>
-          <TouchableOpacity
-            style={styles.backBtn}
-            onPress={() => router.replace("/salihub" as any)}
-          >
-            <Feather name="chevron-left" size={14} color={colors.brandPrimary} />
-            <Text style={styles.backBtnText}>{t("salihubGame.backToHub")}</Text>
-          </TouchableOpacity>
-        </View>
-      </SafeAreaView>
+      <View style={[styles.screen, styles.center]}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <ActivityIndicator color={hub.brand} />
+      </View>
     );
   }
 
+  if (!game) {
+    return (
+      <View style={[styles.screen, styles.center, { paddingTop: insets.top }]}>
+        <Stack.Screen options={{ headerShown: false }} />
+        <Text style={styles.missingTitle}>{t("salihubGame.unknownTitle")}</Text>
+        <Text style={styles.missingCopy}>{t("salihubGame.unknownCopy")}</Text>
+        <Pressable
+          style={styles.missingBtn}
+          onPress={() => router.replace("/salihub" as never)}
+          accessibilityRole="button"
+        >
+          <ChevronLeft color={hub.brand} />
+          <Text style={styles.missingBtnText}>
+            {t("salihubGame.backToHub")}
+          </Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  const spec = HERO[game.slug] ?? HERO.bonus;
   const unlocked =
     SHIPPING_TIERS.has(game.tier) &&
     tierMeets(ent.effectiveTier, game.tier as Tier);
   const playable = unlocked && game.status === "ready";
+  const state: "play" | "soon" | "locked" = playable
+    ? "play"
+    : unlocked
+      ? "soon"
+      : "locked";
+
+  // ---- Layout numbers ----
+  const W = Math.min(winW, 600);
+  const small = winH < 700;
+  const artH = small ? 236 : 286;
+  const heroH = insets.top + artH;
+  const index = SALIHUB_GAMES.findIndex((g) => g.slug === game.slug);
+  const best = runs && runs.length > 0 ? runs[0] : null;
+  const mode = forgiveness.mode;
+  const lives = livesForMode(mode);
+  const P = "salihubGame.page";
+
+  // Scene art covers the hero (cropping the sides if needed).
+  const sceneW = Math.max(winW, artH * spec.aspect);
+  const sceneH = sceneW / spec.aspect;
+  // Object art floats centred on its stage.
+  const objW = Math.round((small ? 0.6 : 0.68) * W * (spec.scale ?? 1));
+  const objH = objW / spec.aspect;
+  const objTop = insets.top + Math.max(16, (artH - 28 - objH) / 2);
+
+  const facts = [
+    {
+      key: "tier",
+      label: t(`${P}.factTier`),
+      value: TIER_VERSION[game.tier] ?? "—",
+      sub: unlocked
+        ? (TIER_NAME[game.tier] ?? game.tier)
+        : t(`${P}.lockedTier`, { tier: TIER_NAME[game.tier] ?? game.tier }),
+      color: unlocked ? hub.ink : hub.inkFaint,
+    },
+    {
+      key: "lives",
+      label: t(`${P}.factLives`),
+      value: String(lives),
+      sub:
+        mode === "high" ? t(`${P}.highForgiveness`) : t(`${P}.lowForgiveness`),
+      color: hub.ink,
+    },
+    {
+      key: "best",
+      label: t(`${P}.factBest`),
+      value: best ? best.score.toLocaleString() : "—",
+      sub: best
+        ? t(`${P}.level`, { level: best.maxLevel })
+        : t(`${P}.noRunsShort`),
+      color: best ? spec.ink : hub.disabled,
+    },
+  ];
 
   return (
-    <SafeAreaView style={styles.screen} edges={["top", "bottom"]}>
-      <Stack.Screen
-        options={{
-          headerShown: true,
-          title: `${game.letter} · ${game.title}`,
-          headerStyle: { backgroundColor: game.accentSoft },
-          headerTitleStyle: { color: game.accent, fontWeight: "800" },
-          headerTintColor: game.accent,
-        }}
-      />
-
+    <View style={styles.screen} testID={`salihub-game-${game.slug}`}>
+      <Stack.Screen options={{ headerShown: false }} />
       <ScrollView
-        contentContainerStyle={styles.body}
+        style={styles.screen}
+        contentContainerStyle={{ alignItems: "center" }}
         showsVerticalScrollIndicator={false}
+        contentInsetAdjustmentBehavior="never"
       >
-        {/* Hero */}
-        <View style={[styles.hero, { backgroundColor: game.accentSoft }]}>
-          <View style={[styles.letterBadge, { backgroundColor: game.accent }]}>
-            <Text style={styles.letterBadgeText}>{game.letter}</Text>
-          </View>
-          {game.slug === "space" ? (
-            <View style={styles.shipHero}>
-              <ShipLaunchpad width={280} height={200} igniting />
-            </View>
-          ) : game.slug === "air" ? (
-            <View style={styles.shipHero}>
-              <JetHero width={280} height={180} accent={game.accent} />
-            </View>
-          ) : game.slug === "land" ? (
-            <View style={styles.shipHero}>
-              <RacecarHero width={280} height={160} accent={game.accent} />
-            </View>
-          ) : game.slug === "innards" ? (
-            <View style={styles.shipHero}>
-              <SubmersibleHero width={280} height={160} accent={game.accent} />
-            </View>
-          ) : game.slug === "high-seas" ? (
-            <View style={styles.shipHero}>
-              <BoatHero width={280} height={160} accent={game.accent} />
-            </View>
-          ) : game.slug === "underwater" ? (
-            <View style={styles.shipHero}>
-              <SubHeroExterior width={280} height={160} accent={game.accent} />
-            </View>
-          ) : game.slug === "bonus" ? (
-            <View style={styles.shipHero}>
-              <BabyHero width={280} height={160} accent={game.accent} />
-            </View>
+        {/* ===== Hero ===== */}
+        <View
+          style={[
+            styles.hero,
+            { height: heroH, width: winW, backgroundColor: spec.top },
+          ]}
+        >
+          {spec.kind === "scene" ? (
+            <>
+              <View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  top: insets.top + (artH - sceneH) / 2,
+                  left: (winW - sceneW) / 2,
+                }}
+              >
+                <HeroArt game={game} width={sceneW} height={sceneH} />
+              </View>
+              <LinearGradient
+                pointerEvents="none"
+                colors={[spec.top, spec.top, `${spec.top}00`]}
+                locations={[0, insets.top / (insets.top + 36), 1]}
+                style={[styles.topFade, { height: insets.top + 36 }]}
+              />
+            </>
           ) : (
-            <Text style={[styles.glyph, { color: game.accent }]}>{game.glyph}</Text>
+            <>
+              <LinearGradient
+                pointerEvents="none"
+                colors={spec.stage ?? [spec.top, spec.top, hub.ground]}
+                locations={[0, 0.55, 1]}
+                style={StyleSheet.absoluteFill}
+              />
+              <Animated.View
+                pointerEvents="none"
+                style={{
+                  position: "absolute",
+                  top: objTop + (spec.nudge ?? 0),
+                  left: (winW - objW) / 2,
+                  transform: [{ translateY: float }],
+                }}
+              >
+                <HeroArt game={game} width={objW} height={objH} />
+              </Animated.View>
+            </>
           )}
-          <Text style={[styles.title, { color: game.accent }]}>
-            {game.title}
-          </Text>
-          <Text style={styles.tagline}>{t(`saliGame.${game.slug}.tagline`)}</Text>
-          <View style={styles.tierChip}>
-            <Feather
-              name={unlocked ? "unlock" : "lock"}
-              size={11}
-              color={unlocked ? game.accent : colors.muted}
-            />
-            <Text
-              style={[
-                styles.tierChipText,
-                { color: unlocked ? game.accent : colors.muted },
-              ]}
-            >
-              {tierLabel(game.tier)}
-            </Text>
-          </View>
         </View>
 
-        {/* Hero copy */}
-        <View style={styles.copyBlock}>
-          <Text style={styles.copyEyebrow}>{t("salihubGame.howItPlays")}</Text>
-          <Text style={styles.copyBody}>{t(`saliGame.${game.slug}.hero`)}</Text>
-        </View>
-
-        {/* Local high scores — Space + Air both persist runs. Shows
-            the writer's top three runs as a compact leaderboard, with
-            an empty state so the slot never just vanishes. */}
-        {showScores ? (
-          <View style={styles.bestBlock}>
-            <View style={styles.bestHeaderRow}>
-              <Feather name="award" size={13} color={game.accent} />
-              <Text style={[styles.bestLabel, { color: game.accent }]}>
-                {t("salihubGame.highScores")}
-              </Text>
-              {bestRun ? (
-                <Text style={styles.bestHeaderMeta}>
-                  {t("salihubGame.bestLevel", { level: bestRun.maxLevel })}
+        {/* ===== Sheet ===== */}
+        <View style={[styles.sheet, { width: winW, paddingBottom: barH + 28 }]}>
+          <View style={{ width: W - 40, maxWidth: 520 }}>
+            {/* Identity */}
+            <View style={styles.idRow}>
+              <LinearGradient
+                colors={[spec.iconTop, game.accent]}
+                start={{ x: 0.15, y: 0 }}
+                end={{ x: 0.85, y: 1 }}
+                style={[
+                  styles.iconTile,
+                  { boxShadow: `0px 6px 14px ${game.accent}47` },
+                ]}
+              >
+                <Text allowFontScaling={false} style={styles.iconLetter}>
+                  {game.letter}
                 </Text>
-              ) : null}
+              </LinearGradient>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text
+                  allowFontScaling={false}
+                  style={[styles.eyebrow, { color: spec.ink }]}
+                >
+                  {t(`${P}.eyebrow`, {
+                    n: index + 1,
+                    total: SALIHUB_GAMES.length,
+                  })}
+                </Text>
+                <Text
+                  style={[
+                    styles.title,
+                    { fontSize: game.title.length > 12 ? 26 : 30 },
+                  ]}
+                  numberOfLines={2}
+                  accessibilityRole="header"
+                >
+                  {game.title}
+                </Text>
+                <Text style={styles.tagline} numberOfLines={2}>
+                  {t(`saliGame.${game.slug}.tagline`)}
+                </Text>
+              </View>
             </View>
-            {runs && runs.length > 0 ? (
-              <View style={styles.hsList}>
-                {runs.slice(0, 3).map((r, i) => {
-                  // User-supplied run name only exists on High Seas
-                  // runs today; other games' Run types don't carry
-                  // a `name` field. Narrow via a safe property read
-                  // so adding names to other games later is a
-                  // one-line change.
-                  const runName =
-                    typeof (r as { name?: unknown }).name === "string"
-                      ? ((r as { name?: string }).name as string).trim()
-                      : "";
-                  return (
-                    <View
-                      key={`${r.endedAt}-${i}`}
-                      style={[
-                        styles.hsRow,
-                        { borderColor: i === 0 ? game.accent : colors.border },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.hsRank,
-                          i === 0 ? { color: game.accent } : null,
-                        ]}
+
+            {/* At a glance */}
+            <View style={styles.facts}>
+              {facts.map((f, i) => (
+                <View
+                  key={f.key}
+                  style={[styles.fact, i > 0 && styles.factDivider]}
+                  accessible
+                  accessibilityLabel={`${f.label}: ${f.value}, ${f.sub}`}
+                >
+                  <Text allowFontScaling={false} style={styles.factLabel}>
+                    {f.label}
+                  </Text>
+                  <Text
+                    allowFontScaling={false}
+                    style={[styles.factValue, { color: f.color }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                  >
+                    {f.value}
+                  </Text>
+                  <Text
+                    allowFontScaling={false}
+                    style={styles.factSub}
+                    numberOfLines={1}
+                  >
+                    {f.sub}
+                  </Text>
+                </View>
+              ))}
+            </View>
+
+            {/* About */}
+            <View style={styles.section}>
+              <Text style={styles.h2}>{t(`${P}.about`)}</Text>
+              <Text style={styles.body}>{t(`saliGame.${game.slug}.hero`)}</Text>
+            </View>
+
+            {/* Forgiveness */}
+            <View style={styles.section} testID="game-forgiveness-row">
+              <Text style={styles.h2}>{t(`${P}.forgiveness`)}</Text>
+              <View style={{ marginTop: 10 }}>
+                <ForgivenessSegment
+                  mode={mode}
+                  onChange={(m) => {
+                    void forgiveness.setMode(m);
+                  }}
+                  slug={game.slug}
+                  highLabel={t(`${P}.forgHigh`)}
+                  lowLabel={t(`${P}.forgLow`)}
+                  a11yLabel={t("salihubGame.forgivenessFor", {
+                    title: game.title,
+                  })}
+                />
+              </View>
+              <Text style={styles.note}>
+                {mode === "high"
+                  ? t(`${P}.forgNoteHigh`)
+                  : t(`${P}.forgNoteLow`)}
+              </Text>
+            </View>
+
+            {/* High scores */}
+            <View style={styles.section}>
+              <View style={styles.scoresHead}>
+                <Text style={styles.h2}>{t(`${P}.scores`)}</Text>
+                {best ? (
+                  <Text style={styles.scoresMeta}>{t(`${P}.onThisPhone`)}</Text>
+                ) : null}
+              </View>
+              <View style={styles.card}>
+                {runs && runs.length > 0 ? (
+                  runs.slice(0, 3).map((r, i) => {
+                    const runName =
+                      typeof r.name === "string" ? r.name.trim() : "";
+                    return (
+                      <View
+                        key={`${r.endedAt}-${i}`}
+                        style={[styles.runRow, i > 0 && styles.runDivider]}
                       >
-                        {i === 0 ? "★" : `#${i + 1}`}
-                      </Text>
-                      <View style={styles.hsMain}>
-                        {runName.length > 0 ? (
-                          <Text style={styles.hsName} numberOfLines={1}>
-                            “{runName}”
+                        <View
+                          style={[
+                            styles.rank,
+                            {
+                              backgroundColor:
+                                i === 0 ? game.accent : "#F3EADF",
+                            },
+                          ]}
+                        >
+                          <Text
+                            allowFontScaling={false}
+                            style={[
+                              styles.rankText,
+                              { color: i === 0 ? "#FFFFFF" : hub.inkMuted },
+                            ]}
+                          >
+                            {i === 0 ? "★" : String(i + 1)}
                           </Text>
-                        ) : null}
-                        <Text style={styles.hsScore}>
-                          {r.score.toLocaleString()}
-                        </Text>
+                        </View>
+                        <View style={{ flex: 1, minWidth: 0 }}>
+                          <Text style={styles.runScore}>
+                            {r.score.toLocaleString()}
+                          </Text>
+                          {runName.length > 0 ? (
+                            <Text style={styles.runName} numberOfLines={1}>
+                              “{runName}”
+                            </Text>
+                          ) : null}
+                        </View>
+                        <View style={{ alignItems: "flex-end" }}>
+                          <Text style={styles.runMeta}>
+                            {t(`${P}.level`, { level: r.maxLevel })}
+                          </Text>
+                          <Text style={styles.runWhen}>
+                            {relativeDate(r.endedAt)}
+                          </Text>
+                        </View>
                       </View>
-                      <Text style={styles.hsMeta} numberOfLines={1}>
-                        L{r.maxLevel} · {relativeDate(r.endedAt)}
+                    );
+                  })
+                ) : (
+                  <View style={styles.emptyRow}>
+                    <View
+                      style={[styles.emptyIcon, { backgroundColor: spec.wash }]}
+                    >
+                      <TrophyGlyph color={spec.ink} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.emptyTitle}>
+                        {t(`${P}.noRunsTitle`)}
+                      </Text>
+                      <Text style={styles.emptyBody}>
+                        {t(`${P}.noRunsBody`)}
                       </Text>
                     </View>
-                  );
-                })}
+                  </View>
+                )}
               </View>
-            ) : (
-              <Text style={styles.hsEmpty}>
-                {t("salihubGame.noRunsYet")}
-              </Text>
-            )}
-          </View>
-        ) : null}
-
-        {/* Play / status row */}
-        <View style={styles.actionBlock}>
-          {/* Per-game forgiveness toggle — mirrors the hub-level
-              dial but lets the writer tune this one game harder
-              or softer. Always visible (even on "Coming soon" so
-              writers can pre-set a preference). */}
-          <View style={styles.forgivenessRow} testID="game-forgiveness-row">
-            <View style={styles.forgivenessHeaderInline}>
-              <Feather name="heart" size={11} color={game.accent} />
-              <Text style={[styles.forgivenessInlineLabel, { color: game.accent }]}>
-                {t("salihubGame.forgivenessFor", { title: game.title })}
-              </Text>
             </View>
-            <ForgivenessToggle
-              mode={forgiveness.mode}
-              onChange={(m) => {
-                void forgiveness.setMode(m);
-              }}
-              accent={game.accent}
-              compact
-              testID={`game-forgiveness-${game.slug}`}
-            />
           </View>
+        </View>
+      </ScrollView>
 
-          {playable ? (
-            <TouchableOpacity
-              style={[styles.playBtn, { backgroundColor: game.accent }]}
-              onPress={() => {
-                // Future: route into the actual game surface under
-                // /salihub/<slug>/play. For scaffold, Play is only
-                // reachable when status === "ready".
-                router.push(`/salihub/${game.slug}/play` as any);
-              }}
+      {/* ===== Floating back button (the only back control) ===== */}
+      <Pressable
+        onPress={goBack}
+        accessibilityRole="button"
+        accessibilityLabel={t(`${P}.a11yBack`)}
+        hitSlop={8}
+        testID="salihub-game-back"
+        style={({ pressed }) => [
+          styles.back,
+          {
+            top: insets.top + 6,
+            backgroundColor: darkHero
+              ? "rgba(18,14,40,0.48)"
+              : "rgba(255,255,255,0.82)",
+            borderColor: darkHero
+              ? "rgba(255,255,255,0.2)"
+              : "rgba(255,255,255,0.95)",
+            transform: [{ scale: pressed ? 0.94 : 1 }],
+          },
+        ]}
+      >
+        <ChevronLeft color={darkHero ? "#FFFFFF" : hub.ink} />
+      </Pressable>
+
+      {/* ===== Sticky action bar ===== */}
+      <View
+        onLayout={onBarLayout}
+        style={[styles.bar, { paddingBottom: Math.max(14, insets.bottom) }]}
+      >
+        <View style={{ width: W - 40, maxWidth: 520, alignSelf: "center" }}>
+          {state === "play" ? (
+            <Pressable
+              onPress={() => router.push(`/salihub/${game.slug}/play` as never)}
+              accessibilityRole="button"
+              accessibilityLabel={t(`${P}.a11yPlay`, { title: game.title })}
               testID={`salihub-play-${game.slug}`}
+              style={({ pressed }) => [
+                styles.primary,
+                {
+                  backgroundColor: game.accent,
+                  boxShadow: `0px 8px 18px ${game.accent}47`,
+                  transform: [{ scale: pressed ? 0.97 : 1 }],
+                },
+              ]}
             >
-              <Feather name="play" size={16} color="#fff" />
-              <Text style={styles.playBtnText}>{t("salihubGame.play")}</Text>
-            </TouchableOpacity>
-          ) : (
-            <View style={styles.comingBlock}>
-              <View style={styles.comingPill}>
-                <Feather name="clock" size={12} color={colors.muted} />
-                <Text style={styles.comingPillText}>
-                  {unlocked ? t("salihubGame.comingSoon") : t("salihubGame.lockedForNow")}
-                </Text>
-              </View>
-              <Text style={styles.comingCopy}>
-                {unlocked
-                  ? t("salihubGame.unlockedNotShipped")
-                  : t("salihubGame.lockedUpgradeLine", { tier: tierLabel(game.tier) })}
+              <PlayGlyph />
+              <Text allowFontScaling={false} style={styles.primaryText}>
+                {t("salihubGame.play")}
               </Text>
-              {/* When the slot is unlocked by tier but the game
-                  surface isn't shipped yet, let the writer open the
-                  MGC skeleton with a debug play area so they can
-                  still play with the controls. */}
-              {unlocked ? (
-                <TouchableOpacity
+            </Pressable>
+          ) : state === "soon" ? (
+            <>
+              <View style={styles.soonRow}>
+                <View style={styles.soonPill}>
+                  <ClockGlyph />
+                  <Text allowFontScaling={false} style={styles.soonText}>
+                    {t("salihubGame.comingSoon")}
+                  </Text>
+                </View>
+                <Pressable
                   onPress={() =>
-                    router.push(`/salihub/${game.slug}/play` as any)
+                    router.push(`/salihub/${game.slug}/play` as never)
                   }
-                  style={[styles.previewBtn, { borderColor: game.accent }]}
+                  accessibilityRole="button"
+                  accessibilityLabel={t(`${P}.a11yPreview`)}
                   testID={`salihub-preview-${game.slug}`}
+                  style={({ pressed }) => [
+                    styles.previewBtn,
+                    {
+                      borderColor: game.accent,
+                      transform: [{ scale: pressed ? 0.96 : 1 }],
+                    },
+                  ]}
                 >
-                  <Feather name="tool" size={13} color={game.accent} />
-                  <Text style={[styles.previewBtnText, { color: game.accent }]}>
-                    {t("salihubGame.previewMgc")}
+                  <Text
+                    allowFontScaling={false}
+                    style={[styles.previewText, { color: spec.ink }]}
+                  >
+                    {t(`${P}.preview`)}
                   </Text>
-                </TouchableOpacity>
-              ) : null}
-              {!unlocked ? (
-                <TouchableOpacity
-                  onPress={() => router.push("/versions" as any)}
-                  style={[styles.upgradeBtn, { borderColor: game.accent }]}
-                  testID={`salihub-upgrade-${game.slug}`}
-                >
-                  <Feather name="arrow-right" size={13} color={game.accent} />
-                  <Text style={[styles.upgradeBtnText, { color: game.accent }]}>
-                    {t("salihubGame.seeTierUnlocks", { tier: tierLabel(game.tier) })}
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
-            </View>
+                </Pressable>
+              </View>
+              <Text style={styles.barNote}>{t(`${P}.soonNote`)}</Text>
+            </>
+          ) : (
+            <>
+              <Pressable
+                onPress={() => router.push("/versions" as never)}
+                accessibilityRole="button"
+                testID={`salihub-upgrade-${game.slug}`}
+                style={({ pressed }) => [
+                  styles.primary,
+                  {
+                    backgroundColor: hub.ink,
+                    transform: [{ scale: pressed ? 0.97 : 1 }],
+                  },
+                ]}
+              >
+                <LockGlyph />
+                <Text allowFontScaling={false} style={styles.lockText}>
+                  {t(`${P}.unlockWith`, { tier: tierLabel(game.tier) })}
+                </Text>
+              </Pressable>
+              <Text style={styles.barNote}>
+                {t(`${P}.youreOn`, {
+                  current: tierLabel(ent.effectiveTier),
+                  tier: tierLabel(game.tier),
+                })}
+              </Text>
+            </>
           )}
         </View>
-
-        {/* Back to hub */}
-        <TouchableOpacity
-          style={styles.backHub}
-          onPress={() => router.replace("/salihub" as any)}
-        >
-          <Feather name="chevron-left" size={14} color={colors.brandPrimary} />
-          <Text style={styles.backHubText}>{t("salihubGame.backToHub")}</Text>
-        </TouchableOpacity>
-      </ScrollView>
-    </SafeAreaView>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    backgroundColor: colors.background,
-  },
-  body: {
-    paddingBottom: 32,
-  },
-  hero: {
-    padding: 22,
+  screen: { flex: 1, backgroundColor: hub.ground },
+  center: { alignItems: "center", justifyContent: "center", gap: 10 },
+  hero: { overflow: "hidden" },
+  topFade: { position: "absolute", left: 0, right: 0, top: 0 },
+  sheet: {
+    marginTop: -28,
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    backgroundColor: hub.ground,
+    paddingTop: 22,
     alignItems: "center",
-    gap: 6,
-    borderBottomLeftRadius: 22,
-    borderBottomRightRadius: 22,
+    boxShadow: "0px -6px 20px rgba(40, 20, 10, 0.10)",
   },
-  letterBadge: {
-    width: 56,
-    height: 56,
+  idRow: { flexDirection: "row", alignItems: "center", gap: 14 },
+  iconTile: {
+    width: 64,
+    height: 64,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  iconLetter: {
+    ...font.display,
+    fontSize: 34,
+    lineHeight: 40,
+    color: "#FFFFFF",
+  },
+  eyebrow: { ...font.bodyHeavy, fontSize: 11, letterSpacing: 1.2 },
+  title: { ...font.display, color: hub.ink, marginTop: 2, lineHeight: 34 },
+  tagline: { ...font.body, fontSize: 15, color: hub.inkFaint, marginTop: 2 },
+  facts: {
+    flexDirection: "row",
+    marginTop: 20,
+    paddingVertical: 12,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: hub.line,
+  },
+  fact: { flex: 1, alignItems: "center", paddingHorizontal: 4 },
+  factDivider: { borderLeftWidth: 1, borderLeftColor: hub.line },
+  factLabel: {
+    ...font.bodyHeavy,
+    fontSize: 11,
+    letterSpacing: 0.8,
+    color: hub.inkFaint,
+  },
+  factValue: {
+    ...font.displaySemi,
+    fontSize: 21,
+    lineHeight: 27,
+    marginTop: 2,
+  },
+  factSub: { ...font.body, fontSize: 12, color: hub.inkFaint },
+  section: { marginTop: 24 },
+  h2: { ...font.bodyHeavy, fontSize: 18, color: hub.ink },
+  body: {
+    ...font.body,
+    fontSize: 15,
+    lineHeight: 23,
+    color: hub.inkSoft,
+    marginTop: 6,
+  },
+  note: { ...font.body, fontSize: 13, color: hub.inkFaint, marginTop: 8 },
+  segTrack: {
+    flexDirection: "row",
+    height: 44,
+    padding: 3,
+    borderRadius: 13,
+    backgroundColor: "#EFE3D4",
+  },
+  segThumb: {
+    position: "absolute",
+    top: 3,
+    bottom: 3,
+    left: 3,
+    borderRadius: 10,
+    backgroundColor: "#FFFFFF",
+    boxShadow: "0px 2px 6px rgba(60, 30, 10, 0.14)",
+  },
+  segCell: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+  },
+  segText: { ...font.bodyHeavy, fontSize: 15 },
+  scoresHead: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+  },
+  scoresMeta: { ...font.bodyBold, fontSize: 13, color: hub.inkFaint },
+  card: {
+    marginTop: 10,
+    borderRadius: 16,
+    backgroundColor: hub.card,
+    borderWidth: 1,
+    borderColor: "#EFE3D4",
+    overflow: "hidden",
+  },
+  runRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  runDivider: { borderTopWidth: 1, borderTopColor: "#F1E6D9" },
+  rank: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  rankText: { ...font.bodyHeavy, fontSize: 13 },
+  runScore: { ...font.displaySemi, fontSize: 18, color: hub.ink },
+  runName: { ...font.bodyBold, fontSize: 13, color: hub.inkFaint },
+  runMeta: { ...font.bodyBold, fontSize: 13, color: hub.inkFaint },
+  runWhen: { ...font.body, fontSize: 13, color: hub.inkFaint },
+  emptyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    padding: 14,
+  },
+  emptyIcon: {
+    width: 36,
+    height: 36,
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-    marginTop: 6,
   },
-  letterBadgeText: {
-    color: "#fff",
-    fontSize: 30,
-    fontWeight: "900",
-    letterSpacing: 0.4,
-  },
-  glyph: {
-    fontSize: 54,
-    fontWeight: "700",
-    marginTop: 6,
-  },
-  shipHero: {
-    marginTop: 10,
+  emptyTitle: { ...font.bodyHeavy, fontSize: 15, color: hub.ink },
+  emptyBody: { ...font.body, fontSize: 13, color: hub.inkFaint },
+  back: {
+    position: "absolute",
+    left: 16,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
     alignItems: "center",
     justifyContent: "center",
+    boxShadow: "0px 2px 10px rgba(30, 15, 5, 0.14)",
   },
-  title: {
-    fontSize: 28,
-    fontWeight: "800",
-    letterSpacing: -0.4,
-    marginTop: 4,
+  bar: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    bottom: 0,
+    paddingTop: 12,
+    backgroundColor: "rgba(251, 243, 232, 0.96)",
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "rgba(214, 190, 165, 0.8)",
   },
-  tagline: {
-    color: colors.muted,
-    fontSize: 13,
-  },
-  tierChip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: colors.surface,
-    marginTop: 8,
-  },
-  tierChipText: {
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 0.4,
-  },
-  copyBlock: {
-    paddingHorizontal: 22,
-    paddingTop: 22,
-    gap: 6,
-  },
-  copyEyebrow: {
-    color: colors.brandPrimary,
-    fontSize: 11,
-    letterSpacing: 1.6,
-    fontWeight: "800",
-  },
-  copyBody: {
-    color: colors.onSurface,
-    fontSize: 15,
-    lineHeight: 22,
-  },
-  bestBlock: {
-    paddingHorizontal: 22,
-    paddingTop: 14,
-  },
-  bestHeaderRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    marginBottom: 8,
-  },
-  bestLabel: {
-    fontSize: 10,
-    fontWeight: "900",
-    letterSpacing: 1.4,
-  },
-  bestHeaderMeta: {
-    color: colors.muted,
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1.1,
-    marginLeft: "auto",
-  },
-  hsList: {
-    gap: 6,
-  },
-  hsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    borderWidth: 1,
-    backgroundColor: colors.surface,
-  },
-  hsRank: {
-    width: 28,
-    color: colors.muted,
-    fontSize: 12,
-    fontWeight: "900",
-    letterSpacing: 1,
-  },
-  hsScore: {
-    color: colors.onSurface,
-    fontSize: 15,
-    fontWeight: "900",
-    letterSpacing: 0.4,
-  },
-  // Wraps a user-supplied run name over its score so the leaderboard
-  // row reads as "foggy morning draft / 1,284" instead of just a
-  // bare number. Flex so the meta column still right-aligns.
-  hsMain: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: "column",
-    gap: 2,
-  },
-  hsName: {
-    color: colors.onSurface,
-    fontSize: 11,
-    fontWeight: "700",
-    fontStyle: "italic",
-    opacity: 0.85,
-  },
-  hsMeta: {
-    color: colors.muted,
-    fontSize: 11,
-    fontWeight: "700",
-    flex: 1,
-    textAlign: "right",
-  },
-  hsEmpty: {
-    color: colors.muted,
-    fontSize: 12,
-    fontStyle: "italic",
-    paddingVertical: 10,
-  },
-  actionBlock: {
-    paddingHorizontal: 22,
-    paddingTop: 22,
-    gap: 14,
-  },
-  forgivenessRow: {
-    gap: 8,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
-  },
-  forgivenessHeaderInline: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 5,
-  },
-  forgivenessInlineLabel: {
-    fontSize: 11,
-    fontWeight: "900",
-    letterSpacing: 0.6,
-    textTransform: "uppercase",
-  },
-  playBtn: {
+  primary: {
+    height: 54,
+    borderRadius: 27,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
-    paddingVertical: 15,
-    borderRadius: 999,
-  },
-  playBtnText: {
-    color: "#fff",
-    fontSize: 16,
-    fontWeight: "800",
-    letterSpacing: 0.4,
-  },
-  comingBlock: {
     gap: 10,
   },
-  comingPill: {
-    alignSelf: "flex-start",
+  primaryText: { ...font.bodyHeavy, fontSize: 18, color: "#FFFFFF" },
+  lockText: { ...font.bodyHeavy, fontSize: 16, color: "#FFFFFF" },
+  soonRow: { flexDirection: "row", gap: 10 },
+  soonPill: {
+    flex: 1,
+    height: 54,
+    borderRadius: 27,
+    backgroundColor: "#EFE3D4",
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: colors.surface,
-    borderWidth: 1,
-    borderColor: colors.border,
+    justifyContent: "center",
+    gap: 8,
   },
-  comingPillText: {
-    color: colors.muted,
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 0.4,
-    textTransform: "uppercase",
-  },
-  comingCopy: {
-    color: colors.muted,
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  upgradeBtn: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 999,
-    borderWidth: 1.5,
-  },
-  upgradeBtnText: {
-    fontSize: 13,
-    fontWeight: "800",
-    letterSpacing: 0.2,
-  },
+  soonText: { ...font.bodyHeavy, fontSize: 16, color: hub.inkFaint },
   previewBtn: {
-    alignSelf: "flex-start",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 999,
+    height: 54,
+    paddingHorizontal: 18,
+    borderRadius: 27,
     borderWidth: 1.5,
-    borderStyle: "dashed",
-    marginTop: 4,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
   },
-  previewBtnText: {
-    fontSize: 13,
-    fontWeight: "800",
-    letterSpacing: 0.2,
+  previewText: { ...font.bodyHeavy, fontSize: 15 },
+  barNote: {
+    ...font.body,
+    fontSize: 12,
+    color: hub.inkFaint,
+    textAlign: "center",
+    marginTop: 8,
   },
-  backHub: {
-    alignSelf: "center",
+  missingTitle: { ...font.display, fontSize: 22, color: hub.ink },
+  missingCopy: {
+    ...font.body,
+    fontSize: 15,
+    color: hub.inkFaint,
+    textAlign: "center",
+    paddingHorizontal: 32,
+  },
+  missingBtn: {
     flexDirection: "row",
     alignItems: "center",
     gap: 4,
-    marginTop: 26,
-  },
-  backHubText: {
-    color: colors.brandPrimary,
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  missing: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 10,
-    padding: 30,
-  },
-  missingTitle: {
-    color: colors.onSurface,
-    fontSize: 18,
-    fontWeight: "800",
-  },
-  missingCopy: {
-    color: colors.muted,
-    fontSize: 13,
-    textAlign: "center",
-  },
-  backBtn: {
-    marginTop: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
     paddingVertical: 10,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: colors.brandPrimary,
+    paddingHorizontal: 14,
   },
-  backBtnText: {
-    color: colors.brandPrimary,
-    fontSize: 13,
-    fontWeight: "700",
-  },
+  missingBtnText: { ...font.bodyHeavy, fontSize: 15, color: hub.brand },
 });
