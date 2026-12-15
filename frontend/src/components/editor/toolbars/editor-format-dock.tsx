@@ -11,6 +11,7 @@
 
 import Feather from "@react-native-vector-icons/feather";
 import * as Haptics from "expo-haptics";
+import { LinearGradient } from "expo-linear-gradient";
 import { memo, type ReactNode, type RefObject, useEffect, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View } from "react-native";
 import { actions, type RichEditor } from "react-native-pell-rich-editor";
@@ -195,6 +196,15 @@ function EditorFormatDockBase({
               </View>
             ))}
           </ScrollView>
+          {/* Soft fade on the right edge: shows there are more tools to
+              scroll to, instead of a hard clipped button. */}
+          <LinearGradient
+            pointerEvents="none"
+            colors={[`${colors.surface}00`, colors.surface]}
+            start={{ x: 0, y: 0.5 }}
+            end={{ x: 1, y: 0.5 }}
+            style={styles.edgeFade}
+          />
         </Animated.View>
       </View>
     </View>
@@ -218,7 +228,8 @@ const useStyles = makeStyles((colors) => ({
     shadowOffset: { width: 0, height: 6 },
     elevation: 8,
   },
-  scroll: { gap: 6, alignItems: "center", paddingRight: 2 },
+  scroll: { gap: 6, alignItems: "center", paddingRight: 22 },
+  edgeFade: { position: "absolute", top: 0, bottom: 0, right: 0, width: 28 },
   group: {
     flexDirection: "row",
     alignItems: "center",

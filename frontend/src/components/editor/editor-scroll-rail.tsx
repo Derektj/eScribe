@@ -155,7 +155,7 @@ function EditorScrollRailBase({
     });
 
   const railStyle = useAnimatedStyle(() => ({
-    opacity: 0.45 + 0.55 * Math.max(active.value, awake.value),
+    opacity: 0.6 + 0.4 * Math.max(active.value, awake.value),
   }));
   const trackStyle = useAnimatedStyle(() => ({
     width: 4 + active.value * 4,
@@ -199,7 +199,7 @@ function EditorScrollRailBase({
             <Animated.View
               style={[
                 styles.track,
-                { top: PAD, height: trackH, backgroundColor: ink, opacity: 0.08 },
+                { top: PAD, height: trackH, backgroundColor: accent ? brand : ink, opacity: accent ? 0.18 : 0.08 },
                 trackStyle,
               ]}
             />

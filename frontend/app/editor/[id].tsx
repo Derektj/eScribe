@@ -136,6 +136,38 @@ const LAYOUT_PROBE_SCRIPT = `(() => {
   true;
 })();`;
 
+// pell only re-measures the WebView height when the writer types or
+// the HTML is replaced. Our injected styles (reading theme, fonts,
+// page-break markers, legend) change the height silently, which left
+// the end of long documents clipped. This watcher reports the real
+// height whenever it changes.
+const HEIGHT_WATCH_SCRIPT = `(() => {
+  try {
+    if (window.__meeHeightWatch) return;
+    window.__meeHeightWatch = true;
+    var last = 0;
+    function report() {
+      var el = document.querySelector('.pell-content');
+      if (!el || !window.ReactNativeWebView) return;
+      var h = Math.max(el.scrollHeight, (document.querySelector('.content') || el).scrollHeight);
+      if (Math.abs(h - last) > 2) {
+        last = h;
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'OFFSET_HEIGHT', data: h }));
+      }
+    }
+    setInterval(report, 600);
+    if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', report);
+    report();
+  } catch (e) {}
+  true;
+})();`;
+
+// Styles for the page-settings chip at the top of the document. They
+// must live in a real stylesheet: the editor's contentCSSText is
+// scoped inside .pell-content, but the chip sits outside it, so it was
+// rendering as raw run-together text.
+const LEGEND_CSS = `.mee-doc-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:4px 10px 14px;padding:6px 10px;border-radius:12px;background:rgba(185,175,151,0.12);color:#7A6E55;font-family:-apple-system,system-ui,sans-serif;font-size:10px;letter-spacing:1px;font-weight:700;text-transform:uppercase;user-select:none;-webkit-user-select:none;pointer-events:none;line-height:1.5}.mee-doc-legend .mee-legend-label{color:#9B8E7A}.mee-doc-legend .mee-legend-pill{display:inline-block;padding:2px 8px;margin-right:6px;background:rgba(255,255,255,0.7);border-radius:999px;color:#5B4F38}@media print{.mee-doc-legend{display:none!important}}`;
+
 // Darken / lighten a #RRGGBB colour by `amt` (-1..1) for the desk
 // behind the paper, so every reading theme gets a matching backdrop.
 function shade(hex: string, amt: number): string {
@@ -1186,7 +1218,7 @@ export default function EditorScreen() {
               var s = document.getElementById('freetype-theme') || document.createElement('style');
               s.id = 'freetype-theme';
               s.textContent = ${JSON.stringify(
-                `html, body { background: ${t.bg} !important; } body { color: ${t.text} !important; font-size: ${scaledSize}px !important; line-height: ${prefs.lineSpacing} !important; } blockquote { color: ${t.muted} !important; }`,
+                `html, body { background: ${t.bg} !important; } body { color: ${t.text} !important; font-size: ${scaledSize}px !important; line-height: ${prefs.lineSpacing} !important; } h1, h2, h3 { line-height: 1.25 !important; } blockquote { color: ${t.muted} !important; }`,
               )};
               document.head.appendChild(s);
               true;
@@ -1269,6 +1301,12 @@ export default function EditorScreen() {
       try {
         var body = document.body;
         if (!body) return;
+        if (!document.getElementById('mee-legend-css')) {
+          var st = document.createElement('style');
+          st.id = 'mee-legend-css';
+          st.textContent = ${JSON.stringify(LEGEND_CSS)};
+          document.head.appendChild(st);
+        }
         var old = body.querySelector('.mee-doc-legend');
         if (old && old.parentNode === body) body.removeChild(old);
         var tmp = document.createElement('div');
@@ -1737,6 +1775,9 @@ export default function EditorScreen() {
                       try {
                         editorRef.current?.injectJavascript?.(TAP_BRIDGE_SCRIPT);
                       } catch {}
+                      try {
+                        editorRef.current?.injectJavascript?.(HEIGHT_WATCH_SCRIPT);
+                      } catch {}
                     }}
                     editorStyle={{
                       backgroundColor: themeSpec.bg,
@@ -1965,6 +2006,7 @@ export default function EditorScreen() {
               headings={railHeadings}
               pageBreaks={railPages}
               ink={READING_THEMES[readingTheme].text}
+              accent="#EA580C"
             />
           ) : null}
 
