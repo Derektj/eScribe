@@ -33,6 +33,7 @@
 
 import Feather from "@react-native-vector-icons/feather";
 import Constants from "expo-constants";
+import { LinearGradient } from "expo-linear-gradient";
 import { router, useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
 import RetroCarIcon from "@/src/components/retro-car-icon";
@@ -49,6 +50,7 @@ import {
   Text,
   TextInput,
   TouchableOpacity,
+  useWindowDimensions,
   View,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -88,6 +90,7 @@ function formatLockTimeLeft(untilMs: number): string {
 
 export default function StartScreen() {
   const insets = useSafeAreaInsets();
+  const { width: winW, height: winH } = useWindowDimensions();
   const t = useT();
   const EXIT_LABEL = useExitLabel();
   const lic = useLicense();
@@ -106,11 +109,10 @@ export default function StartScreen() {
   // Start pill tap ritual. Paired with `hapticHorn()` below.
   const playEngineChime = useEngineChime();
 
-  const version =
-    (Constants.expoConfig?.version ??
-      // @ts-expect-error Constants.manifest is loose typed on older SDKs
-      Constants.manifest?.version ??
-      "1.0.0") as string;
+  const version = (Constants.expoConfig?.version ??
+    // @ts-expect-error Constants.manifest is loose typed on older SDKs
+    Constants.manifest?.version ??
+    "1.0.0") as string;
 
   useFocusEffect(
     useCallback(() => {
@@ -217,9 +219,7 @@ export default function StartScreen() {
   // Pill & hint labels — pull from i18n so a writer who switched
   // their language profile sees "Starten", "開始", etc. instead of
   // the baseline English.
-  const startPillLabel = lic.loading
-    ? t("start.loading")
-    : t("start.start");
+  const startPillLabel = lic.loading ? t("start.loading") : t("start.start");
 
   const startPillHint = lic.loading
     ? t("start.checkingKit")
@@ -227,194 +227,215 @@ export default function StartScreen() {
       ? t("start.kickStart")
       : t("start.pickVersion");
 
-  return (
-    <View
-      style={[
-        styles.wrap,
-        {
-          paddingTop: insets.top,
-          paddingBottom: Math.max(insets.bottom, 20),
-        },
-      ]}
-      testID="start-screen"
-    >
-      <View style={styles.content}>
-        <TypewriterMark title={t("start.title")} titleStyle={styles.name} />
-        <Text style={styles.tagline}>{t("start.tagline")}</Text>
+  const wide = winW > winH && winH < 520;
+  const ownedLine =
+    !lic.loading && lic.hasLicense
+      ? `${TIER_INFO[lic.paidTier].name} · ${tierVersion(lic.paidTier)}`
+      : `App build ${version}`;
 
-        {/* Owned-tier chip — only shown for licensed writers so they
-            can see what they own at a glance without opening the
-            Versions page. First-run writers see nothing here. */}
-        {!lic.loading && lic.hasLicense ? (
-          <View style={styles.ownedChip} testID="start-owned-chip">
-            <Feather name="check" size={10} color={colors.onSuccess} />
-            <Text style={styles.ownedChipText}>
-              {TIER_INFO[lic.paidTier].name} · {t("versions.ownedChip")}
-            </Text>
+  const hero = (
+    <View style={[styles.hero, wide && { flex: 1 }]}>
+      <TypewriterMark title={t("start.title")} titleStyle={styles.name} />
+      <Text style={styles.tagline}>{t("start.tagline")}</Text>
+
+      {/* Owned-tier chip, only for licensed writers. */}
+      {!lic.loading && lic.hasLicense ? (
+        <View style={styles.ownedChip} testID="start-owned-chip">
+          <LinearGradient
+            colors={["#FFF7ED", "#FFEDD5"]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 0, y: 1 }}
+            style={StyleSheet.absoluteFill}
+          />
+          <View style={styles.ownedTick}>
+            <Feather name="check" size={9} color="#fff" />
           </View>
-        ) : null}
+          <Text style={styles.ownedChipText}>
+            {TIER_INFO[lic.paidTier].name} · {t("versions.ownedChip")}
+          </Text>
+        </View>
+      ) : null}
+    </View>
+  );
 
-        <View style={styles.rule} />
-        <Text style={styles.version} testID="start-version">
-          {!lic.loading && lic.hasLicense
-            ? `${TIER_INFO[lic.paidTier].name} · ${tierVersion(lic.paidTier)}`
-            : `App build ${version}`}
-        </Text>
-        <Text style={styles.credit}>{t("start.credit")}</Text>
-        <Pressable onPress={openGca} hitSlop={8} testID="start-website">
-          <Text style={styles.website}>www.gcazone.com</Text>
-        </Pressable>
-        <Pressable
-          onPress={() => router.push("/eula" as any)}
-          hitSlop={8}
-          testID="start-eula-link"
+  const dock = (
+    <View style={[styles.dock, wide && styles.dockWide]}>
+      {/* Unlock pill: only when a lock is set and not yet unlocked. */}
+      {locked ? (
+        <Squishy
+          style={styles.unlockPill}
+          onPress={() => setUnlockOpen(true)}
+          testID="start-pill-unlock"
         >
-          <Text style={styles.eulaLink}>{t("start.eulaLink")}</Text>
-        </Pressable>
+          <Feather name="lock" size={15} color={ORANGE} />
+          <Text style={styles.unlockPillText}>
+            Enter {sec.mode === "pin" ? "PIN" : "Passcode"}
+          </Text>
+        </Squishy>
+      ) : null}
+
+      {/* Primary: Start (turn the key → Drive, or pick a version). */}
+      <Squishy
+        style={styles.startBtn}
+        onPress={goStart}
+        disabled={lic.loading}
+        testID="start-pill-start"
+      >
+        <LinearGradient
+          colors={["#FB923C", "#EA580C", "#C2410C"]}
+          locations={[0, 0.55, 1]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 0, y: 1 }}
+          style={StyleSheet.absoluteFill}
+        />
+        <LinearGradient
+          colors={["rgba(255,255,255,0.28)", "rgba(255,255,255,0)"]}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 0, y: 0.6 }}
+          style={StyleSheet.absoluteFill}
+          pointerEvents="none"
+        />
+        <View style={styles.startIcon}>
+          {lic.loading ? (
+            <ActivityIndicator color="#fff" size="small" />
+          ) : lic.hasLicense ? (
+            <RetroCarIcon size={20} color="#fff" />
+          ) : (
+            <Feather name="arrow-right" size={18} color="#fff" />
+          )}
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.startText}>{startPillLabel}</Text>
+          <Text style={styles.startSub} numberOfLines={1}>
+            {lic.loading
+              ? t("start.checkingKit")
+              : lic.hasLicense
+                ? "Pick a template and write"
+                : "Choose your version to begin"}
+          </Text>
+        </View>
+        <Feather name="chevron-right" size={20} color="rgba(255,255,255,0.9)" />
+      </Squishy>
+
+      {/* Fast lane: straight to the library (Kick Start). */}
+      {!lic.loading && lic.hasLicense ? (
+        <Squishy
+          style={styles.kickBtn}
+          onPress={goKickStart}
+          testID="start-pill-kick-start"
+          accessibilityRole="button"
+          accessibilityLabel={startPillHint}
+        >
+          <Feather name="zap" size={14} color={ORANGE} />
+          <Text style={styles.kickText}>{startPillHint}</Text>
+          <Text style={styles.kickSub}>· your library</Text>
+        </Squishy>
+      ) : null}
+
+      {/* Secondary tiles */}
+      <View style={styles.tileRow}>
+        <Tile
+          icon="info"
+          label={t("start.about")}
+          onPress={goAbout}
+          testID="start-pill-about"
+        />
+        <Tile
+          icon="layers"
+          label={t("start.versions")}
+          onPress={goVersions}
+          testID="start-pill-versions"
+        />
+        <Tile
+          icon="book-open"
+          label="Guide"
+          accessibilityLabel={t("start.documentation")}
+          onPress={() => router.push("/docs" as any)}
+          testID="start-pill-docs"
+        />
+        <Tile
+          icon="globe"
+          label="Language"
+          onPress={() => setShowLangPicker(true)}
+          testID="start-pill-globe"
+          accessibilityLabel="Change language profile"
+        />
       </View>
 
-      <View style={styles.footer}>
-        {/* Unlock pill — only when a lock is configured AND the
-            session hasn't unlocked yet. */}
-        {locked ? (
-          <TouchableOpacity
-            style={styles.unlockPill}
-            onPress={() => setUnlockOpen(true)}
-            testID="start-pill-unlock"
-          >
-            <Feather name="lock" size={14} color={colors.onBrandPrimary} />
-            <Text style={styles.unlockPillText}>
-              Enter {sec.mode === "pin" ? "PIN" : "Passcode"}
+      {/* Exit / Minimize: tap arms (3 s), tap again or long-press quits. */}
+      <Pressable
+        onPress={onExitPress}
+        onLongPress={onExitLongPress}
+        delayLongPress={450}
+        hitSlop={8}
+        style={[styles.exitBtn, exitArmed && styles.exitBtnArmed]}
+        testID="start-pill-exit"
+      >
+        <Feather
+          name={exitArmed ? "power" : "x"}
+          size={13}
+          color={exitArmed ? "#fff" : MUTED}
+        />
+        <Text style={[styles.exitText, exitArmed && { color: "#fff" }]}>
+          {exitArmed ? t("common.retry") : EXIT_LABEL}
+        </Text>
+      </Pressable>
+    </View>
+  );
+
+  return (
+    <View style={styles.wrap} testID="start-screen">
+      {/* Warm glossy wash, same as the loading screen. */}
+      <LinearGradient
+        colors={[
+          "rgba(251,146,60,0)",
+          "rgba(251,146,60,0.14)",
+          "rgba(251,146,60,0.2)",
+          "rgba(251,146,60,0.05)",
+          "rgba(251,146,60,0)",
+        ]}
+        locations={[0, 0.25, 0.4, 0.62, 1]}
+        start={{ x: 0.5, y: 0 }}
+        end={{ x: 0.5, y: 1 }}
+        style={StyleSheet.absoluteFill}
+        pointerEvents="none"
+      />
+
+      <View
+        style={[
+          styles.body,
+          {
+            paddingTop: insets.top + (wide ? 8 : 12),
+            paddingBottom: Math.max(insets.bottom, 14),
+            paddingLeft: insets.left + 20,
+            paddingRight: insets.right + 20,
+          },
+          wide && styles.bodyWide,
+        ]}
+      >
+        {hero}
+        <View style={wide ? { flex: 1, justifyContent: "center" } : undefined}>
+          {dock}
+          <View style={styles.meta}>
+            <Text style={styles.version} testID="start-version">
+              {ownedLine}
             </Text>
-          </TouchableOpacity>
-        ) : null}
-
-        <View style={styles.pillGrid}>
-          {/* Row 0 — centered language chip sitting above the gap
-              between Start and About. A simple globe icon is the
-              universally recognized affordance for "change
-              language" (seen in browsers, OS keyboards, and nearly
-              every multi-language app on the planet). */}
-          <TouchableOpacity
-            style={styles.pillSpeaker}
-            onPress={() => setShowLangPicker(true)}
-            hitSlop={8}
-            accessibilityLabel="Change language profile"
-            testID="start-pill-globe"
-          >
-            <Feather
-              name="globe"
-              size={22}
-              color={colors.brandPrimary}
-            />
-          </TouchableOpacity>
-
-          {/* Row 1 — Start (primary) · About */}
-          <View style={styles.pillRow}>
-            <TouchableOpacity
-              style={[styles.pill, styles.pillPrimary]}
-              onPress={goStart}
-              disabled={lic.loading}
-              testID="start-pill-start"
-            >
-              {lic.hasLicense ? (
-                <RetroCarIcon size={16} color={colors.onBrandPrimary} />
-              ) : (
-                <Feather
-                  name="arrow-right"
-                  size={13}
-                  color={colors.onBrandPrimary}
-                />
-              )}
-              <Text style={styles.pillPrimaryText}>{startPillLabel}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.pill, styles.pillSecondary]}
-              onPress={goAbout}
-              testID="start-pill-about"
-            >
-              <Feather name="info" size={13} color={colors.onSurface} />
-              <Text style={styles.pillSecondaryText}>{t("start.about")}</Text>
-            </TouchableOpacity>
+            <Text style={styles.metaDot}>·</Text>
+            <Text style={styles.credit}>{t("start.credit")}</Text>
           </View>
-
-          {/* Middle centre pill — "Kick Start". A fast-lane for
-              returning writers who want to jump past the template
-              picker and land in their existing Documents tab (step
-              1) instead of Drive (template selection). The engine
-              metaphor: Start = turn the key → Drive. Kick Start =
-              skip the warm-up, straight to your library. Hidden
-              while the licence check is in flight. */}
-          {!lic.loading ? (
-            <TouchableOpacity
-              style={styles.pillCentre}
-              onPress={goKickStart}
-              hitSlop={6}
-              testID="start-pill-kick-start"
-              accessibilityRole="button"
-              accessibilityLabel={startPillHint}
+          <View style={styles.meta}>
+            <Pressable onPress={openGca} hitSlop={8} testID="start-website">
+              <Text style={styles.website}>gcazone.com</Text>
+            </Pressable>
+            <Text style={styles.metaDot}>·</Text>
+            <Pressable
+              onPress={() => router.push("/eula" as any)}
+              hitSlop={8}
+              testID="start-eula-link"
             >
-              <Text style={styles.pillCentreText}>{startPillHint}</Text>
-            </TouchableOpacity>
-          ) : (
-            <Text style={styles.pillHint}> </Text>
-          )}
-
-          {/* Row 2 — Versions · Exit */}
-          <View style={styles.pillRow}>
-            <TouchableOpacity
-              style={[styles.pill, styles.pillSecondary]}
-              onPress={goVersions}
-              testID="start-pill-versions"
-            >
-              <Feather name="layers" size={13} color={colors.onSurface} />
-              <Text style={styles.pillSecondaryText}>{t("start.versions")}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[
-                styles.pill,
-                exitArmed ? styles.pillDanger : styles.pillSecondary,
-              ]}
-              onPress={onExitPress}
-              onLongPress={onExitLongPress}
-              delayLongPress={450}
-              testID="start-pill-exit"
-            >
-              <Feather
-                name={exitArmed ? "power" : "x"}
-                size={13}
-                color={exitArmed ? colors.onBrandPrimary : colors.onSurface}
-              />
-              <Text
-                style={
-                  exitArmed
-                    ? styles.pillPrimaryText
-                    : styles.pillSecondaryText
-                }
-              >
-                {exitArmed ? t("common.retry") : EXIT_LABEL}
-              </Text>
-            </TouchableOpacity>
+              <Text style={styles.eulaLink}>{t("start.eulaLink")}</Text>
+            </Pressable>
           </View>
-
-          {/* Bottom centre pill — Documentation / user manual.
-              Opens /docs, which renders the English manual and
-              lets writers download it as a .txt. Localized label
-              per profile so every writer, regardless of tier,
-              can find the manual in their own language. */}
-          <TouchableOpacity
-            style={styles.pillCentre}
-            onPress={() => router.push("/docs" as any)}
-            hitSlop={6}
-            testID="start-pill-docs"
-            accessibilityRole="button"
-            accessibilityLabel={t("start.documentation")}
-          >
-            <Feather name="book-open" size={12} color={colors.onSurface} />
-            <Text style={styles.pillCentreText}>
-              {t("start.documentation")}
-            </Text>
-          </TouchableOpacity>
         </View>
       </View>
 
@@ -638,7 +659,11 @@ function UnlockSheet({
               <ActivityIndicator color={colors.onBrandPrimary} size="small" />
             ) : (
               <>
-                <Feather name="unlock" size={14} color={colors.onBrandPrimary} />
+                <Feather
+                  name="unlock"
+                  size={14}
+                  color={colors.onBrandPrimary}
+                />
                 <Text style={sheetStyles.submitText}>Unlock</Text>
               </>
             )}
@@ -677,7 +702,11 @@ function UnlockSheet({
                   disabled={busy || !recoveryInput.trim()}
                   testID="unlock-recovery-submit"
                 >
-                  <Feather name="check" size={13} color={colors.onBrandPrimary} />
+                  <Feather
+                    name="check"
+                    size={13}
+                    color={colors.onBrandPrimary}
+                  />
                   <Text style={sheetStyles.recoverySubmitText}>
                     Use recovery code
                   </Text>
@@ -715,200 +744,253 @@ function UnlockSheet({
 // Styles
 // ---------------------------------------------------------------------
 
+const ORANGE = "#EA580C";
+const INK = "#1C1917";
+const MUTED = "#78716C";
+const SHADOW = {
+  shadowColor: "#7C2D12",
+  shadowOpacity: 0.1,
+  shadowRadius: 18,
+  shadowOffset: { width: 0, height: 8 },
+  elevation: 4,
+};
+
+/** Pressable that squishes a little on touch. */
+function Squishy({
+  style,
+  children,
+  ...rest
+}: React.ComponentProps<typeof Pressable> & {
+  style?: any;
+  children: React.ReactNode;
+}) {
+  return (
+    <Pressable
+      {...rest}
+      style={({ pressed }) => [
+        style,
+        pressed && { transform: [{ scale: 0.97 }], opacity: 0.92 },
+        rest.disabled && { opacity: 0.6 },
+      ]}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
+function Tile({
+  icon,
+  label,
+  onPress,
+  testID,
+  accessibilityLabel,
+}: {
+  icon: string;
+  label: string;
+  onPress: () => void;
+  testID: string;
+  accessibilityLabel?: string;
+}) {
+  return (
+    <Squishy
+      style={styles.tile}
+      onPress={onPress}
+      testID={testID}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? label}
+    >
+      <View style={styles.tileIcon}>
+        <Feather name={icon as any} size={17} color={ORANGE} />
+      </View>
+      <Text style={styles.tileText} numberOfLines={1}>
+        {label}
+      </Text>
+    </Squishy>
+  );
+}
+
 const styles = StyleSheet.create({
-  wrap: {
-    flex: 1,
-    backgroundColor: "#FBF6E9",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingHorizontal: 24,
-  },
-  content: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    width: "100%",
-    maxWidth: 360,
-  },
-  logoBox: {
-    width: 240,
-    height: 50,
-    marginBottom: 20,
-    alignItems: "center",
-    justifyContent: "center",
-  },
+  wrap: { flex: 1, backgroundColor: "#FBF6E9" },
+  body: { flex: 1, justifyContent: "space-between" },
+  bodyWide: { flexDirection: "row", alignItems: "center", gap: 24 },
+  hero: { flex: 1, alignItems: "center", justifyContent: "center" },
   name: {
-    color: colors.onSurface,
-    fontSize: 26,
-    fontWeight: "700",
-    letterSpacing: -0.4,
+    color: INK,
+    fontSize: 28,
+    fontWeight: "800",
+    letterSpacing: -0.6,
     textAlign: "center",
   },
   tagline: {
-    color: colors.muted,
-    fontSize: 11,
-    letterSpacing: 2.2,
-    marginTop: 8,
+    color: ORANGE,
+    fontSize: 10.5,
+    letterSpacing: 2.4,
+    marginTop: 10,
     textTransform: "uppercase",
-    fontWeight: "600",
+    fontWeight: "800",
     textAlign: "center",
   },
   ownedChip: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 4,
-    marginTop: 12,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    gap: 6,
+    marginTop: 16,
+    paddingLeft: 6,
+    paddingRight: 12,
+    paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: colors.success,
+    overflow: "hidden",
+    borderWidth: 1,
+    borderColor: "#FED7AA",
+  },
+  ownedTick: {
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: ORANGE,
+    alignItems: "center",
+    justifyContent: "center",
   },
   ownedChipText: {
-    color: colors.onSuccess,
+    color: "#9A3412",
     fontSize: 11,
     fontWeight: "800",
-    letterSpacing: 0.6,
+    letterSpacing: 0.8,
     textTransform: "uppercase",
   },
-  rule: {
-    width: 40,
-    height: 2,
-    backgroundColor: colors.brandPrimary,
-    marginTop: 22,
-    marginBottom: 10,
+
+  dock: {
+    width: "100%",
+    maxWidth: 440,
+    alignSelf: "center",
+    padding: 14,
+    gap: 10,
+    borderRadius: 28,
+    backgroundColor: "rgba(255,255,255,0.82)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.9)",
+    ...SHADOW,
   },
-  version: {
-    color: colors.muted,
-    fontSize: 12,
-    letterSpacing: 1.6,
-    fontWeight: "700",
+  dockWide: { maxWidth: 400 },
+  unlockPill: {
+    height: 48,
+    borderRadius: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1.5,
+    borderColor: ORANGE,
+    backgroundColor: "#FFF7ED",
   },
-  credit: {
-    color: colors.onSurface,
+  unlockPillText: { color: ORANGE, fontSize: 15, fontWeight: "800" },
+  startBtn: {
+    height: 68,
+    borderRadius: 20,
+    overflow: "hidden",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingHorizontal: 14,
+    shadowColor: ORANGE,
+    shadowOpacity: 0.35,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 6,
+  },
+  startIcon: {
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.2)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.3)",
+  },
+  startText: {
+    color: "#fff",
+    fontSize: 19,
+    fontWeight: "900",
+    letterSpacing: -0.2,
+  },
+  startSub: {
+    color: "rgba(255,255,255,0.85)",
     fontSize: 12,
     fontWeight: "600",
-    marginTop: 8,
-    letterSpacing: 0.4,
+    marginTop: 1,
   },
-  website: {
-    color: colors.brandPrimary,
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 0.4,
-    marginTop: 4,
-    textDecorationLine: "underline",
-  },
-  eulaLink: {
-    color: colors.muted,
-    fontSize: 11,
-    fontWeight: "700",
-    letterSpacing: 0.4,
-    marginTop: 6,
-    textDecorationLine: "underline",
-  },
-  footer: {
-    width: "100%",
-    maxWidth: 360,
-    alignItems: "stretch",
-    gap: 8,
-  },
-  unlockPill: {
+  kickBtn: {
+    height: 44,
+    borderRadius: 14,
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 6,
-    paddingVertical: 12,
-    borderRadius: 999,
-    backgroundColor: colors.brandPrimary,
+    gap: 7,
+    backgroundColor: "#FFEDD5",
   },
-  unlockPillText: {
-    color: colors.onBrandPrimary,
-    fontSize: 14,
-    fontWeight: "700",
-    letterSpacing: 0.4,
-  },
-  pillGrid: {
-    gap: 10,
-  },
-  // Centered globe chip sitting above the gap between Start
-  // and About. A circular affordance so it reads as the
-  // universal "change language" icon, not as a ladder pill.
-  pillSpeaker: {
-    alignSelf: "center",
-    alignItems: "center",
-    justifyContent: "center",
-    width: 40,
-    height: 40,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-    marginBottom: 2,
-  },
-  // Centre-line single-pill chip. Used by "Kick Start" (middle)
-  // and "Documentation" (bottom) so the Start screen reads as
-  // 3 single pills alternating with 2 rows of 2. Smaller than the
-  // primary pills so it clearly ranks as a secondary affordance.
-  pillCentre: {
-    alignSelf: "center",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 6,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  pillCentreText: {
-    color: colors.onSurface,
-    fontSize: 12,
-    fontWeight: "700",
-    letterSpacing: 0.3,
-  },
-  pillRow: {
-    flexDirection: "row",
-    gap: 10,
-  },
-  pill: {
+  kickText: { color: "#9A3412", fontSize: 14, fontWeight: "800" },
+  kickSub: { color: "#C2410C", fontSize: 13, fontWeight: "600", opacity: 0.75 },
+  tileRow: { flexDirection: "row", gap: 8 },
+  tile: {
     flex: 1,
+    minWidth: 0,
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 16,
+    backgroundColor: "#FFFFFF",
+    borderWidth: 1,
+    borderColor: "rgba(28,25,23,0.06)",
+  },
+  tileIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "#FFF7ED",
+  },
+  tileText: {
+    color: INK,
+    fontSize: 11.5,
+    fontWeight: "700",
+    paddingHorizontal: 2,
+  },
+  exitBtn: {
+    alignSelf: "center",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 999,
+  },
+  exitBtnArmed: { backgroundColor: "#DC2626" },
+  exitText: { color: MUTED, fontSize: 12.5, fontWeight: "700" },
+
+  meta: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
+    flexWrap: "wrap",
     gap: 6,
-    paddingVertical: 14,
-    borderRadius: 999,
+    marginTop: 8,
   },
-  pillPrimary: {
-    backgroundColor: colors.brandPrimary,
-  },
-  pillPrimaryText: {
-    color: colors.onBrandPrimary,
-    fontSize: 15,
-    fontWeight: "800",
-    letterSpacing: 0.3,
-  },
-  pillSecondary: {
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: "rgba(255,255,255,0.55)",
-  },
-  pillSecondaryText: {
-    color: colors.onSurface,
-    fontSize: 15,
-    fontWeight: "700",
-    letterSpacing: 0.3,
-  },
-  pillDanger: {
-    backgroundColor: colors.danger,
-  },
-  pillHint: {
-    color: colors.muted,
+  metaDot: { color: "#D6D3D1", fontSize: 11 },
+  version: {
+    color: MUTED,
     fontSize: 11,
-    textAlign: "center",
-    marginTop: 4,
-    fontStyle: "italic",
+    fontWeight: "700",
+    letterSpacing: 0.4,
+  },
+  credit: { color: MUTED, fontSize: 11, fontWeight: "600" },
+  website: { color: ORANGE, fontSize: 11.5, fontWeight: "800" },
+  eulaLink: {
+    color: MUTED,
+    fontSize: 11,
+    fontWeight: "600",
+    textDecorationLine: "underline",
   },
 });
 
