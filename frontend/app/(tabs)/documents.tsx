@@ -71,7 +71,7 @@ import { useBackground } from "@/src/lib/background";
 import { tierRank, useEntitlements } from "@/src/lib/entitlements";
 import { TIER_INFO, type Tier } from "@/src/lib/iap";
 import { useRestorePortraitOnFocus } from "@/src/lib/orientation";
-import { makeStyles, useTheme, type ThemeColors } from "@/src/theme";
+import { useTheme, type ThemeColors } from "@/src/theme";
 
 // ─── Constants ───────────────────────────────────────────────────────────
 
@@ -91,6 +91,18 @@ const NEXT_SORT: Record<SortMode, SortMode> = {
 };
 
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
+// The MEE orange (same as the app-wide scroll bar), used on this page
+// instead of the per-version tint.
+const ORANGE = {
+  brand: "#EA580C",
+  onBrand: "#FFFFFF",
+  brandPrimary: "#EA580C",
+  onBrandPrimary: "#FFFFFF",
+  brandSecondary: "#F97316",
+  onBrandSecondary: "#FFFFFF",
+  brandTertiary: "#FFEDD5",
+  onBrandTertiary: "#9A3412",
+};
 // Fixed row heights (row + its bottom gap). The rail relies on them.
 const SECTION_H = 44;
 const CARD_H = 100;
@@ -228,9 +240,11 @@ function rowHeight(r: Row) {
 // ─── Screen ──────────────────────────────────────────────────────────────
 
 export default function DocumentsScreen() {
-  const styles = useStyles();
   useRestorePortraitOnFocus();
-  const { colors } = useTheme();
+  const { colors: themeColors } = useTheme();
+  // This page always wears the app's orange, whatever the version tint.
+  const colors = useMemo<ThemeColors>(() => ({ ...themeColors, ...ORANGE }), [themeColors]);
+  const styles = useMemo(() => stylesFor(colors), [colors]);
   const router = useRouter();
   const qc = useQueryClient();
   const insets = useSafeAreaInsets();
@@ -1688,7 +1702,7 @@ function DocMenu({
 
 // ─── Styles ──────────────────────────────────────────────────────────────
 
-const useStyles = makeStyles((colors) => ({
+const stylesFor = (colors: ThemeColors) => StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.surface },
   top: { paddingHorizontal: SIDE, paddingTop: 10, paddingBottom: 8, gap: 12 },
   titleRow: { flexDirection: "row", alignItems: "center", gap: 10 },
@@ -1807,7 +1821,8 @@ const useStyles = makeStyles((colors) => ({
     justifyContent: "center",
   },
   lockedBannerText: { flex: 1, color: colors.onBrandTertiary, fontSize: 13, lineHeight: 18 },
-}));
+});
+
 
 const SHADOW = {
   shadowColor: "#2B1B14",
