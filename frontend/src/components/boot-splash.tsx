@@ -318,18 +318,24 @@ export function BootSplash({ onDone }: Props) {
                 style={StyleSheet.absoluteFill}
               />
             </Animated.View>
+            {/* Position (JS-driven, follows the line) and blink (native)
+                live on separate views: mixing the two on one view makes
+                iOS throw "moved to native" errors. */}
             <Animated.View
-              style={[
-                styles.nib,
-                {
-                  opacity: nib.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [1, 0.35],
-                  }),
-                  transform: [{ translateX: fillW }],
-                },
-              ]}
-            />
+              style={[styles.nibSlot, { transform: [{ translateX: fillW }] }]}
+            >
+              <Animated.View
+                style={[
+                  styles.nib,
+                  {
+                    opacity: nib.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [1, 0.35],
+                    }),
+                  },
+                ]}
+              />
+            </Animated.View>
           </View>
           <Text style={styles.status} testID="boot-splash-status">
             {STATUS[phase]}
@@ -399,9 +405,12 @@ const styles = StyleSheet.create({
     borderRadius: 2,
     overflow: "hidden",
   },
-  nib: {
+  nibSlot: {
     position: "absolute",
     left: -5,
+    top: -3,
+  },
+  nib: {
     width: 10,
     height: 10,
     borderRadius: 5,
