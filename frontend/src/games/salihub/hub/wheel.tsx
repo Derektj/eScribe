@@ -203,7 +203,16 @@ export default function Wheel({
 
       {/* Rotating layer: slices, rim, pegs and labels */}
       <Animated.View
-        style={[StyleSheet.absoluteFill, { transform: [{ rotate: spin }] }]}
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          // Exactly the wheel's square, so it turns about the wheel's
+          // own centre (the outer box is taller because of the stand).
+          width: size,
+          height: size,
+          transform: [{ rotate: spin }],
+        }}
       >
         <Svg
           width={size}

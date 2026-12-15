@@ -74,6 +74,15 @@ import { TIER_ORDER, type Tier } from "@/src/lib/tier";
 
 const ALL_SLUGS: readonly string[] = SALIHUB_GAMES.map((g) => g.slug);
 const PER_SLICE = 360 / SALIHUB_GAMES.length;
+
+// Spin feel. Tuned to read as a real prize wheel: weighty, smooth,
+// a clear slow-down over the last slices, about 5.4s from tap to stop.
+const WINDUP_DEG = 9;
+const WINDUP_MS = 260;
+const SPIN_TURNS = 7;
+const SPIN_MS = 5100;
+// Quick release, long coast, soft stop (an ease-out-quart-like curve).
+const SPIN_EASE = Easing.bezier(0.17, 0.67, 0.2, 1);
 const MAX_CONTENT_W = 520;
 // Below this first-screen height the Elite row moves into the header
 // (ribbon icon) so the wheel keeps its size on small phones.
@@ -169,12 +178,11 @@ export default function SalihubScreen() {
       lastPegBucketRef.current = bucket;
       if (spinPhaseRef.current !== "spinning") return;
       const now = Date.now();
-      if (now - lastClickAtRef.current <= 55) return;
+      if (now - lastClickAtRef.current <= 60) return;
       lastClickAtRef.current = now;
-      sounds.play("click");
-      if (Platform.OS !== "web") Haptics.selectionAsync().catch(() => {});
+      sounds.play("click"); // the sound hook pairs each tick with a haptic
       pointerTilt.stopAnimation();
-      pointerTilt.setValue(-18);
+      pointerTilt.setValue(-14);
       Animated.timing(pointerTilt, {
         toValue: 0,
         duration: 110,
@@ -206,53 +214,58 @@ export default function SalihubScreen() {
       const targetIndex = SALIHUB_GAMES.findIndex(
         (g) => g.slug === target.slug,
       );
-      const targetOffset = (((-targetIndex * PER_SLICE) % 360) + 360) % 360;
+      // Rest somewhere inside the slice, not dead centre every time,
+      // so each landing feels earned. Stays well clear of the pegs.
+      const jitter = (Math.random() * 2 - 1) * PER_SLICE * 0.28;
+      const targetOffset =
+        (((-targetIndex * PER_SLICE + jitter) % 360) + 360) % 360;
       const current = spinRotValueRef.current;
       const currentMod = ((current % 360) + 360) % 360;
       let delta = targetOffset - currentMod;
       if (delta < 0) delta += 360;
-      const endValue = current + 12 * 360 + delta;
+      const endValue = current + SPIN_TURNS * 360 + delta;
 
       setSheetSlug(null);
       setLandedSlug(null);
       spinPhaseRef.current = "spinning";
       setSpinPhase("spinning");
-      Animated.timing(spinRot, {
-        toValue: endValue,
-        duration: 5600,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }).start(({ finished }) => {
+      // A short pull-back (the hand winding up), then the release:
+      // fast at first, a long smooth coast, and a gentle final creep
+      // past the last pegs. No bounce, no overshoot.
+      Animated.sequence([
+        Animated.timing(spinRot, {
+          toValue: current - WINDUP_DEG,
+          duration: WINDUP_MS,
+          easing: Easing.inOut(Easing.quad),
+          useNativeDriver: true,
+        }),
+        Animated.timing(spinRot, {
+          toValue: endValue,
+          duration: SPIN_MS,
+          easing: SPIN_EASE,
+          useNativeDriver: true,
+        }),
+      ]).start(({ finished }) => {
         if (!finished) return;
         setLandedSlug(target.slug);
         spinPhaseRef.current = "landed";
         setSpinPhase("landed");
-        sounds.play("landed");
-        if (Platform.OS !== "web") {
-          Haptics.notificationAsync(
-            Haptics.NotificationFeedbackType.Success,
-          ).catch(() => {});
-        }
+        sounds.play("landed"); // chime + success haptic
       });
+      later(() => {
+        if (spinPhaseRef.current === "spinning") sounds.play("launch");
+      }, WINDUP_MS - 40);
     },
-    [picks, slotCount, spinRot, sounds],
+    [picks, slotCount, spinRot, sounds, later],
   );
 
-  // Turn the wheel forward to the next full turn, then zero it, so
-  // the next spin starts from a clean, upright wheel.
+  // Keep the wheel exactly where it stopped. Dropping whole turns
+  // from the value looks identical on screen, so the next spin starts
+  // from a small number without the wheel visibly moving.
   const snapWheelHome = useCallback(() => {
     const current = spinRotValueRef.current;
-    const remainder = current - Math.floor(current / 360) * 360;
-    if (remainder === 0) {
-      spinRot.setValue(0);
-      return;
-    }
-    Animated.timing(spinRot, {
-      toValue: current + (360 - remainder),
-      duration: 350,
-      easing: Easing.out(Easing.quad),
-      useNativeDriver: true,
-    }).start(() => spinRot.setValue(0));
+    const rest = current - Math.floor(current / 360) * 360;
+    spinRot.setValue(rest);
   }, [spinRot]);
 
   const celebrate = useCallback(
@@ -289,7 +302,7 @@ export default function SalihubScreen() {
     spinPhaseRef.current = "idle";
     setSpinPhase("idle");
     snapWheelHome();
-    later(() => startSpin(passed), 420);
+    later(() => startSpin(passed), 260);
   }, [landedSlug, snapWheelHome, startSpin, later]);
 
   const handleDismissResult = useCallback(() => {
