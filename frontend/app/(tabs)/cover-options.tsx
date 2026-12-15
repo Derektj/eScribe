@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/src/components/app-header";
 import { CoverArtStudio } from "@/src/components/cover-art-studio";
+import { CoverColourGrid, MoreColoursTile } from "@/src/components/cover-colour-grid";
 import { FontPreviewImage } from "@/src/components/font-preview-image";
 import { api } from "@/src/lib/api";
 import { useBackground } from "@/src/lib/background";
@@ -351,6 +352,7 @@ function CoverEditor({
   const [presets, setPresets] = useState<CoverPreset[]>([]);
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetName, setPresetName] = useState("");
+  const [gridOpen, setGridOpen] = useState(false);
 
   useEffect(() => {
     if (!visible) return;
@@ -363,6 +365,7 @@ function CoverEditor({
     }
     setSavingPreset(false);
     setPresetName("");
+    setGridOpen(false);
   }, [coverId, prefs.coverOptionId, prefs.coverConfig, visible]);
 
   const reloadPresets = useCallback(async () => {
@@ -456,6 +459,24 @@ function CoverEditor({
   }, [full?.html, config]);
 
   const cover = allCovers.find((c) => c.id === coverId);
+
+  // The cover's own colours (its --mee-* block), so the colour grid can
+  // show what is in use before the writer has changed anything.
+  const baseColours = useMemo(() => {
+    const grab = (name: string) =>
+      full?.html?.match(new RegExp(`--mee-${name}\\s*:\\s*([^;"']+)`, "i"))?.[1]?.trim() ?? "";
+    return { bg: grab("bg"), ink: grab("ink"), accent: grab("accent"), muted: grab("muted") };
+  }, [full?.html]);
+
+  const hasCustomColours =
+    !!(config.bg || config.ink || config.accent) &&
+    !COVER_PALETTES.some(
+      (p) =>
+        p.bg === config.bg &&
+        p.ink === config.ink &&
+        p.accent === config.accent &&
+        p.muted === config.muted,
+    );
 
   const activePaletteKey = COVER_PALETTES.find(
     (p) =>
@@ -585,6 +606,12 @@ function CoverEditor({
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={{ paddingHorizontal: spacing.xl }}
             >
+              {/* All colours: first, so it is seen without scrolling. */}
+              <MoreColoursTile
+                open={gridOpen}
+                active={hasCustomColours}
+                onPress={() => setGridOpen((o) => !o)}
+              />
               {COVER_PALETTES.map((p) => {
                 const active = activePaletteKey === p.key;
                 return (
@@ -615,6 +642,18 @@ function CoverEditor({
                 );
               })}
             </ScrollView>
+            {gridOpen ? (
+              <CoverColourGrid
+                colours={{
+                  bg: config.bg,
+                  ink: config.ink,
+                  accent: config.accent,
+                  muted: config.muted,
+                }}
+                base={baseColours}
+                onChange={(next) => setConfig((prev) => ({ ...prev, ...next }))}
+              />
+            ) : null}
 
             {/* Font */}
             <Text style={styles.groupLabel}>COVER FONT</Text>
