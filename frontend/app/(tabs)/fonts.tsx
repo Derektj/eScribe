@@ -148,6 +148,19 @@ function previewUri(family: string, text: string, size: number, width: number, h
   return `${base}/api/fonts/preview.png?${params.toString()}`;
 }
 
+function licenceLabel(code: string) {
+  if (code === "APACHE") return "Apache";
+  if (code === "UBUNTU") return "Ubuntu";
+  if (code === "PUBLIC") return "Public domain";
+  return code;
+}
+
+function licenceCountsAll(all: FontItem[], code: string) {
+  let n = 0;
+  for (const f of all) if (f.license === code) n++;
+  return n;
+}
+
 type Row =
   | { kind: "section"; key: string; cat: CatKey; label: string; count: number }
   | { kind: "font"; key: string; font: FontItem; locked: boolean };
@@ -169,6 +182,8 @@ export default function FontsScreen() {
 
   const [tab, setTab] = useState<Tab>("fonts");
   const [cat, setCat] = useState<CatKey>("all");
+  const [licence, setLicence] = useState<"ALL" | FontLicense>("ALL");
+  const [showFilter, setShowFilter] = useState(false);
   const [search, setSearch] = useState("");
   // The box updates instantly; the list follows a beat behind.
   const q = useDeferredValue(search).trim().toLowerCase();
@@ -207,7 +222,7 @@ export default function FontsScreen() {
   const userRank = tierRank(ent.effectiveTier);
   const isLocked = useCallback((f: FontItem) => userRank < tierRank(f.min_tier as Tier), [userRank]);
 
-  const matches = useMemo(() => {
+  const searched = useMemo(() => {
     if (!q) return all;
     return all.filter(
       (f) =>
@@ -218,6 +233,23 @@ export default function FontsScreen() {
         f.license_name.toLowerCase().includes(q),
     );
   }, [all, q]);
+
+  // Licence counts follow the search, so the filter sheet never offers
+  // an empty choice without saying so.
+  const licenceCounts = useMemo(() => {
+    const m: Record<string, number> = { ALL: searched.length };
+    for (const f of searched) m[f.license] = (m[f.license] ?? 0) + 1;
+    return m;
+  }, [searched]);
+  const licenceCodes = useMemo(
+    () => Array.from(new Set(all.map((f) => f.license))).sort((a, b) => (licenceCountsAll(all, b) - licenceCountsAll(all, a))),
+    [all],
+  );
+
+  const matches = useMemo(
+    () => (licence === "ALL" ? searched : searched.filter((f) => f.license === licence)),
+    [searched, licence],
+  );
 
   const catCounts = useMemo(() => {
     const m: Record<string, number> = { all: matches.length };
@@ -361,10 +393,11 @@ export default function FontsScreen() {
   );
 
   const searching = q.length > 0;
+  const filtered = searching || licence !== "ALL";
 
   const listHeader = (
     <View onLayout={(e: LayoutChangeEvent) => setHeaderH(e.nativeEvent.layout.height)}>
-      {!searching && cat === "all" ? (
+      {!filtered && cat === "all" ? (
         <DefaultHero
           family={prefs.fontFamily}
           font={defaultFont}
@@ -379,9 +412,11 @@ export default function FontsScreen() {
           }}
         />
       ) : null}
-      {searching ? (
+      {filtered ? (
         <Text style={styles.resultLine} numberOfLines={1}>
-          {matches.length} {matches.length === 1 ? "font matches" : "fonts match"} “{search.trim()}”
+          {matches.length} {matches.length === 1 ? "font" : "fonts"}
+          {searching ? ` matching “${search.trim()}”` : ""}
+          {licence !== "ALL" ? ` · ${licence === "APACHE" ? "Apache" : licence === "UBUNTU" ? "Ubuntu" : licence} licence` : ""}
         </Text>
       ) : null}
     </View>
@@ -426,11 +461,15 @@ export default function FontsScreen() {
   ) : (
     <View style={styles.centered} testID="fonts-empty-search">
       <Feather name="search" size={26} color={colors.muted} />
-      <Text style={styles.centeredText}>No fonts match “{search.trim()}”.</Text>
+      <Text style={styles.centeredText}>
+        {searching ? `No fonts match “${search.trim()}”` : "No fonts here"}
+        {licence !== "ALL" ? ` with the ${licenceLabel(licence)} licence` : ""}.
+      </Text>
       <Pressable
         onPress={() => {
           setSearch("");
           setCat("all");
+          setLicence("ALL");
         }}
         style={styles.ghostBtn}
       >
@@ -466,7 +505,16 @@ export default function FontsScreen() {
       {tab === "fonts" ? (
         <Animated.View key="fonts" entering={FadeIn.duration(180)} style={{ flex: 1 }}>
           <View style={styles.tools}>
-            <SearchBar value={search} onChange={setSearch} colors={colors} />
+            <SearchBar
+              value={search}
+              onChange={setSearch}
+              colors={colors}
+              filterActive={licence !== "ALL"}
+              onFilter={() => {
+                tap();
+                setShowFilter(true);
+              }}
+            />
           </View>
           <View style={styles.catWrap}>
             <ScrollView
@@ -477,6 +525,23 @@ export default function FontsScreen() {
               keyboardShouldPersistTaps="handled"
               testID="fonts-category-chips"
             >
+              {licence !== "ALL" ? (
+                <Animated.View entering={FadeIn.duration(160)}>
+                  <Pressable
+                    onPress={() => {
+                      tap();
+                      setLicence("ALL");
+                    }}
+                    style={styles.activeFilter}
+                    testID="fonts-licence-clear"
+                    accessibilityLabel={`Licence filter ${licenceLabel(licence)}. Tap to remove.`}
+                  >
+                    <Feather name="shield" size={12} color={colors.brandPrimary} />
+                    <Text style={styles.activeFilterText}>{licenceLabel(licence)}</Text>
+                    <Feather name="x" size={13} color={colors.brandPrimary} />
+                  </Pressable>
+                </Animated.View>
+              ) : null}
               {CATS.map((c) => {
                 const on = cat === c.key;
                 const n = catCounts[c.key] ?? 0;
@@ -568,6 +633,25 @@ export default function FontsScreen() {
         onLicense={(code) => {
           setPreviewFont(null);
           // Let the sheet finish closing before the next modal opens (iOS).
+          setTimeout(() => openLicense(code), 450);
+        }}
+      />
+
+      <FilterSheet
+        visible={showFilter}
+        value={licence}
+        codes={licenceCodes}
+        counts={licenceCounts}
+        names={licenseMap}
+        colors={colors}
+        onChange={(v) => {
+          tap();
+          setLicence(v);
+          listRef.current?.scrollToOffset({ offset: 0, animated: false });
+        }}
+        onClose={() => setShowFilter(false)}
+        onAbout={(code) => {
+          setShowFilter(false);
           setTimeout(() => openLicense(code), 450);
         }}
       />
@@ -919,10 +1003,14 @@ function SearchBar({
   value,
   onChange,
   colors,
+  filterActive,
+  onFilter,
 }: {
   value: string;
   onChange: (v: string) => void;
   colors: ThemeColors;
+  filterActive: boolean;
+  onFilter: () => void;
 }) {
   const focus = useSharedValue(0);
   const inputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -967,7 +1055,134 @@ function SearchBar({
           </Pressable>
         </Animated.View>
       ) : null}
+      <View style={[localStyles.searchDivider, { backgroundColor: colors.border }]} />
+      <Pressable
+        onPress={onFilter}
+        hitSlop={8}
+        style={({ pressed }) => [
+          localStyles.filterBtn,
+          { backgroundColor: filterActive ? colors.brandPrimary : colors.brandTertiary },
+          pressed && { opacity: 0.7 },
+        ]}
+        testID="fonts-filter-button"
+        accessibilityRole="button"
+        accessibilityLabel={filterActive ? "Filter by licence, one filter on" : "Filter by licence"}
+      >
+        <Feather name="sliders" size={15} color={filterActive ? "#fff" : colors.brandPrimary} />
+        {filterActive ? <View style={[localStyles.filterDot, { borderColor: "#fff", backgroundColor: "#1C1917" }]} /> : null}
+      </Pressable>
     </Animated.View>
+  );
+}
+
+function FilterSheet({
+  visible,
+  value,
+  codes,
+  counts,
+  names,
+  colors,
+  onChange,
+  onClose,
+  onAbout,
+}: {
+  visible: boolean;
+  value: "ALL" | FontLicense;
+  codes: FontLicense[];
+  counts: Record<string, number>;
+  names: Map<string, LicenseDetail>;
+  colors: ThemeColors;
+  onChange: (v: "ALL" | FontLicense) => void;
+  onClose: () => void;
+  onAbout: (code: FontLicense) => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const options: ("ALL" | FontLicense)[] = ["ALL", ...codes];
+  const shown = counts[value] ?? 0;
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <Pressable style={localStyles.scrim} onPress={onClose}>
+        <Pressable style={[localStyles.sheet, { paddingBottom: insets.bottom + 14 }]} onPress={() => {}} testID="fonts-filter-sheet">
+          <View style={[localStyles.grab, { backgroundColor: colors.border }]} />
+          <View style={localStyles.sheetHead}>
+            <View style={[localStyles.panelIcon, { backgroundColor: colors.brandTertiary }]}>
+              <Feather name="sliders" size={15} color={colors.brandPrimary} />
+            </View>
+            <View style={{ flex: 1 }}>
+              <Text style={[localStyles.sheetEyebrow, { color: colors.brandPrimary }]}>FILTER</Text>
+              <Text style={[localStyles.sheetTitle, { color: colors.onSurface, fontSize: 19 }]}>Licence</Text>
+            </View>
+            {value !== "ALL" ? (
+              <Pressable onPress={() => onChange("ALL")} hitSlop={10} testID="fonts-filter-reset">
+                <Text style={[localStyles.resetText, { color: colors.brandPrimary }]}>Reset</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          <Text style={[localStyles.filterIntro, { color: colors.muted }]}>
+            Every font here is free to use. Licences only differ in the small print.
+          </Text>
+          {options.map((o) => {
+            const on = o === value;
+            const n = counts[o] ?? 0;
+            const sub = o === "ALL" ? "Show every font" : names.get(o)?.name ?? "";
+            return (
+              <Pressable
+                key={o}
+                onPress={() => onChange(o)}
+                style={({ pressed }) => [
+                  localStyles.filterRow,
+                  { borderColor: on ? colors.brandPrimary : colors.border, backgroundColor: on ? "#FFF7ED" : "#FFFFFF" },
+                  pressed && !on && { backgroundColor: colors.surfaceSecondary },
+                  n === 0 && !on && { opacity: 0.45 },
+                ]}
+                testID={`filter-chip-${o}`}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: on }}
+              >
+                <View style={[localStyles.radio, { borderColor: on ? colors.brandPrimary : colors.borderStrong }]}>
+                  {on ? <View style={[localStyles.radioDot, { backgroundColor: colors.brandPrimary }]} /> : null}
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[localStyles.filterLabel, { color: on ? colors.brandPrimary : colors.onSurface }]}>
+                    {o === "ALL" ? "All licences" : licenceLabel(o)}
+                  </Text>
+                  {sub ? (
+                    <Text style={[localStyles.filterSub, { color: colors.muted }]} numberOfLines={1}>
+                      {sub}
+                    </Text>
+                  ) : null}
+                </View>
+                <Text style={[localStyles.filterCount, { color: on ? colors.brandPrimary : colors.muted }]}>{n}</Text>
+                {o !== "ALL" ? (
+                  <Pressable
+                    onPress={() => onAbout(o)}
+                    hitSlop={8}
+                    style={localStyles.filterInfo}
+                    accessibilityLabel={`About the ${licenceLabel(o)} licence`}
+                  >
+                    <Feather name="info" size={16} color={colors.muted} />
+                  </Pressable>
+                ) : (
+                  <View style={localStyles.filterInfo} />
+                )}
+              </Pressable>
+            );
+          })}
+          <Squish onPress={onClose} to={0.96} style={localStyles.applyWrap} testID="fonts-filter-done">
+            <LinearGradient
+              colors={[colors.brandSecondary, colors.brandPrimary]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 0, y: 1 }}
+              style={localStyles.applyBtn}
+            >
+              <Text style={[localStyles.applyText, { color: "#fff" }]}>
+                Show {shown} {shown === 1 ? "font" : "fonts"}
+              </Text>
+            </LinearGradient>
+          </Squish>
+        </Pressable>
+      </Pressable>
+    </Modal>
   );
 }
 
@@ -1508,6 +1723,18 @@ const stylesFor = (colors: ThemeColors) =>
       backgroundColor: "#FFFFFF",
     },
     catOn: { backgroundColor: colors.brandPrimary, borderColor: colors.brandPrimary },
+    activeFilter: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 5,
+      height: 34,
+      paddingHorizontal: 11,
+      borderRadius: 17,
+      borderWidth: 1.5,
+      borderColor: colors.brandPrimary,
+      backgroundColor: "#FFF7ED",
+    },
+    activeFilterText: { color: colors.brandPrimary, fontSize: 13.5, fontWeight: "800" },
     catText: { color: colors.onSurfaceSecondary, fontSize: 13.5, fontWeight: "700" },
     catTextOn: { color: "#fff" },
     catCount: { color: colors.muted, fontSize: 11.5, fontWeight: "700" },
@@ -1627,6 +1854,28 @@ const localStyles = StyleSheet.create({
     ...(Platform.OS === "web" ? ({ outlineStyle: "none" } as any) : null),
   },
   searchClear: { width: 22, height: 22, borderRadius: 11, alignItems: "center", justifyContent: "center" },
+  searchDivider: { width: 1, height: 22, marginLeft: 2 },
+  filterBtn: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center", marginRight: -8 },
+  filterDot: { position: "absolute", top: 3, right: 3, width: 9, height: 9, borderRadius: 4.5, borderWidth: 1.5 },
+  resetText: { fontSize: 14, fontWeight: "800" },
+  filterIntro: { fontSize: 13, lineHeight: 18, marginBottom: 12 },
+  filterRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    paddingLeft: 14,
+    paddingRight: 6,
+    height: 60,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    marginBottom: 8,
+  },
+  radio: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  radioDot: { width: 10, height: 10, borderRadius: 5 },
+  filterLabel: { fontSize: 15, fontWeight: "800" },
+  filterSub: { fontSize: 12, marginTop: 1 },
+  filterCount: { fontSize: 14, fontWeight: "800" },
+  filterInfo: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
 
   seg: { flexDirection: "row", height: 42, borderRadius: 21, padding: 4 },
   segPill: {
