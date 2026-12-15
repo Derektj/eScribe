@@ -3,7 +3,8 @@
 // The offshore racer runs left across open water. It heaves and
 // pitches on a slow swell (two loops of different lengths, so the
 // motion never looks mechanical), while three bands of water slide
-// past at different speeds: far swell lines, a wave band behind the
+// past at different speeds (tilt the phone and the boat leans into
+// the turn): far swell lines, a wave band behind the
 // hull and a closer band that laps over the waterline. Foam peels
 // off the four outboards and spray kicks up at the bow.
 //
@@ -28,6 +29,7 @@ import Svg, {
 
 import { shade } from "./color";
 import { Marquee, useLoop, type SceneProps } from "./motion";
+import { useTilt } from "./tilt";
 
 // Water speed past the hull in px/s.
 const SEA_SPEED = 150;
@@ -307,6 +309,18 @@ export default function SeaScene({
     inputRange: [0, 1],
     outputRange: ["-1.6deg", "1.4deg"],
   });
+  // Tilt: the boat leans into the turn and drifts a little that way.
+  const { roll } = useTilt(active);
+  const heel = roll.interpolate({
+    inputRange: [-1, 1],
+    outputRange: ["-4deg", "4deg"],
+    extrapolate: "clamp",
+  });
+  const carve = roll.interpolate({
+    inputRange: [-1, 1],
+    outputRange: [-10, 10],
+    extrapolate: "clamp",
+  });
 
   return (
     <View
@@ -492,7 +506,12 @@ export default function SeaScene({
           top: boatTop,
           width: boatW,
           height: boatH,
-          transform: [{ translateY: lift }, { rotate: rock }],
+          transform: [
+            { translateX: carve },
+            { translateY: lift },
+            { rotate: rock },
+            { rotate: heel },
+          ],
         }}
       >
         <Boat width={boatW} accent={accent} />

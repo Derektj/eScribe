@@ -7,6 +7,10 @@
 // rate the road moves, the body rides its suspension, the three
 // tailpipes flicker and dust kicks up behind the rear tyre.
 //
+// Tilt the phone right and the car surges forward, nose up, flames
+// stretched and speed streaks showing; tilt left and it settles back
+// with the nose dipped, like braking.
+//
 // The car is a refined redraw of src/games/land/racecar-hero.tsx
 // (same silhouette, wings, triple exhausts, side stacks, fins and
 // nose plate). That file is untouched because the game itself still
@@ -30,6 +34,7 @@ import Svg, {
 
 import { shade } from "./color";
 import { Marquee, useLoop, type SceneProps } from "./motion";
+import { useTilt } from "./tilt";
 
 // Road speed in px/s. Every layer derives its speed from this.
 const ROAD_SPEED = 290;
@@ -426,12 +431,14 @@ function Flame({
   k,
   delay,
   active,
+  boost,
 }: {
   x: number;
   y: number;
   k: number;
   delay: number;
   active: boolean;
+  boost: Animated.AnimatedInterpolation<number>;
 }) {
   const p = useLoop(150, active, { pingpong: true, delay });
   const w = 46 * k;
@@ -448,10 +455,10 @@ function Flame({
         transform: [
           { translateX: w / 2 },
           {
-            scaleX: p.interpolate({
-              inputRange: [0, 1],
-              outputRange: [0.6, 1.1],
-            }),
+            scaleX: Animated.multiply(
+              p.interpolate({ inputRange: [0, 1], outputRange: [0.6, 1.1] }),
+              boost,
+            ),
           },
           { translateX: -w / 2 },
         ],
@@ -547,6 +554,28 @@ export default function LandScene({
   const carLeft = (W - carW) / 2 - carW * 0.04;
 
   const bob = useLoop(300, active, { pingpong: true });
+  // Tilt right = on the throttle, tilt left = braking.
+  const { roll } = useTilt(active);
+  const surge = roll.interpolate({
+    inputRange: [-1, 1],
+    outputRange: [-12, 14],
+    extrapolate: "clamp",
+  });
+  const pitchCar = roll.interpolate({
+    inputRange: [-1, 0, 1],
+    outputRange: ["1.4deg", "0deg", "-1.2deg"],
+    extrapolate: "clamp",
+  });
+  const boost = roll.interpolate({
+    inputRange: [-1, 0, 1],
+    outputRange: [0.6, 1, 1.7],
+    extrapolate: "clamp",
+  });
+  const streaks = roll.interpolate({
+    inputRange: [0, 1],
+    outputRange: [0, 0.7],
+    extrapolate: "clamp",
+  });
   const bodyY = bob.interpolate({ inputRange: [0, 1], outputRange: [0, -1.4] });
 
   const tileHill = W;
@@ -740,79 +769,146 @@ export default function LandScene({
         )}
       </Marquee>
 
-      {/* Car shadow */}
-      <Svg
-        width={carW}
-        height={18}
-        style={{ position: "absolute", left: carLeft, top: wheelBottom - 9 }}
-      >
-        <Defs>
-          <RadialGradient id="lsShadow" cx="50%" cy="50%" rx="50%" ry="50%">
-            <Stop offset="0" stopColor="#000000" stopOpacity="0.45" />
-            <Stop offset="1" stopColor="#000000" stopOpacity="0" />
-          </RadialGradient>
-        </Defs>
-        <Ellipse
-          cx={carW * 0.52}
-          cy={9}
-          rx={carW * 0.44}
-          ry={8}
-          fill="url(#lsShadow)"
-        />
-      </Svg>
-
-      {/* Dust behind the rear tyre */}
-      {[0, 320, 640].map((d) => (
-        <Dust
-          key={d}
-          x={carLeft + 230 * k}
-          y={wheelBottom - 8}
-          k={k}
-          delay={d}
-          active={active}
-        />
-      ))}
-
-      {/* The car */}
-      <View
+      {/* Speed streaks when you tilt to accelerate */}
+      <Animated.View
+        pointerEvents="none"
         style={{
           position: "absolute",
-          left: carLeft,
-          top: carTop,
-          width: carW,
-          height: carH,
+          left: 0,
+          top: 0,
+          width: W,
+          height: H,
+          opacity: streaks,
         }}
       >
+        <Marquee
+          width={W}
+          height={H - roadTop + 30}
+          top={roadTop - 40}
+          tileW={170}
+          duration={260}
+          active={active}
+        >
+          {() => (
+            <Svg width={170} height={H - roadTop + 30}>
+              <Path
+                d="M 10 12 L 90 12 M 60 34 L 160 34 M 20 62 L 110 62"
+                stroke="#FFFFFF"
+                strokeWidth={1.5}
+                strokeLinecap="round"
+                opacity={0.7}
+              />
+            </Svg>
+          )}
+        </Marquee>
+      </Animated.View>
+
+      <Animated.View
+        style={{
+          position: "absolute",
+          left: 0,
+          top: 0,
+          width: W,
+          height: H,
+          transform: [{ translateX: surge }],
+        }}
+      >
+        {/* Car shadow */}
+        <Svg
+          width={carW}
+          height={18}
+          style={{ position: "absolute", left: carLeft, top: wheelBottom - 9 }}
+        >
+          <Defs>
+            <RadialGradient id="lsShadow" cx="50%" cy="50%" rx="50%" ry="50%">
+              <Stop offset="0" stopColor="#000000" stopOpacity="0.45" />
+              <Stop offset="1" stopColor="#000000" stopOpacity="0" />
+            </RadialGradient>
+          </Defs>
+          <Ellipse
+            cx={carW * 0.52}
+            cy={9}
+            rx={carW * 0.44}
+            ry={8}
+            fill="url(#lsShadow)"
+          />
+        </Svg>
+
+        {/* Dust behind the rear tyre */}
+        {[0, 320, 640].map((d) => (
+          <Dust
+            key={d}
+            x={carLeft + 230 * k}
+            y={wheelBottom - 8}
+            k={k}
+            delay={d}
+            active={active}
+          />
+        ))}
+
+        {/* The car */}
         <Animated.View
           style={{
             position: "absolute",
-            left: 0,
-            top: 0,
-            transform: [{ translateY: bodyY }],
+            left: carLeft,
+            top: carTop,
+            width: carW,
+            height: carH,
+            transform: [{ rotate: pitchCar }],
           }}
         >
-          <CarBody size={carW} accent={accent} />
-          <Flame x={146} y={335.5} k={k} delay={0} active={active} />
-          <Flame x={136} y={356.5} k={k} delay={60} active={active} />
-          <Flame x={156} y={377.5} k={k} delay={30} active={active} />
+          <Animated.View
+            style={{
+              position: "absolute",
+              left: 0,
+              top: 0,
+              transform: [{ translateY: bodyY }],
+            }}
+          >
+            <CarBody size={carW} accent={accent} />
+            <Flame
+              x={146}
+              y={335.5}
+              k={k}
+              delay={0}
+              active={active}
+              boost={boost}
+            />
+            <Flame
+              x={136}
+              y={356.5}
+              k={k}
+              delay={60}
+              active={active}
+              boost={boost}
+            />
+            <Flame
+              x={156}
+              y={377.5}
+              k={k}
+              delay={30}
+              active={active}
+              boost={boost}
+            />
+          </Animated.View>
+          <SpinningWheel
+            cx={280}
+            cy={420}
+            r={70}
+            k={k}
+            accent={accent}
+            active={active}
+          />
+          <SpinningWheel
+            cx={820}
+            cy={430}
+            r={55}
+            k={k}
+            accent={accent}
+            active={active}
+          />
         </Animated.View>
-        <SpinningWheel
-          cx={280}
-          cy={420}
-          r={70}
-          k={k}
-          accent={accent}
-          active={active}
-        />
-        <SpinningWheel
-          cx={820}
-          cy={430}
-          r={55}
-          k={k}
-          accent={accent}
-          active={active}
-        />
-      </View>
+      </Animated.View>
     </View>
   );
 }

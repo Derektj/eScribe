@@ -97,12 +97,21 @@ export function useLoop(
             useNativeDriver: true,
           }),
         ])
-      : Animated.timing(v, {
-          toValue: 1,
-          duration,
-          easing: ease,
-          useNativeDriver: true,
-        });
+      : // A zero-length step back to 0 closes every pass, so the loop
+        // never depends on a reset between iterations.
+        Animated.sequence([
+          Animated.timing(v, {
+            toValue: 1,
+            duration,
+            easing: ease,
+            useNativeDriver: true,
+          }),
+          Animated.timing(v, {
+            toValue: 0,
+            duration: 0,
+            useNativeDriver: true,
+          }),
+        ]);
     v.setValue(0);
     const loop = Animated.loop(run);
     const timer = setTimeout(() => loop.start(), delay);

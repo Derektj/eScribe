@@ -275,7 +275,7 @@ export default function AirScene({
   active,
 }: SceneProps) {
   // Phone tilt banks the jet (0 when unavailable).
-  const tilt = useTilt(active);
+  const tilt = useTilt(active).roll;
   const art = H - B - T;
   const horizon = T + art * 0.66;
   const vpX = W / 2;
