@@ -43,6 +43,7 @@ import Svg, { Circle, Path, Rect } from "react-native-svg";
 
 import { SALIHUB_GAMES, gameBySlug, type SaliGame } from "@/src/games/registry";
 import { font, hub, useHubFonts } from "@/src/games/salihub/hub/theme";
+import { LIVING_HEROES } from "@/src/games/salihub/heroes";
 import ShipLaunchpad from "@/src/games/space/ship-launchpad";
 import JetHero from "@/src/games/air/jet-hero";
 import RacecarHero from "@/src/games/land/racecar-hero";
@@ -523,6 +524,15 @@ export default function SalihubGameScreen() {
     }, [darkHero]),
   );
 
+  // Living scenes only animate while this screen is focused.
+  const [focused, setFocused] = useState(true);
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
+
   const [barH, setBarH] = useState(0);
   const onBarLayout = useCallback((e: LayoutChangeEvent) => {
     const h = Math.round(e.nativeEvent.layout.height);
@@ -564,6 +574,7 @@ export default function SalihubGameScreen() {
   }
 
   const spec = HERO[game.slug] ?? HERO.bonus;
+  const LivingScene = LIVING_HEROES[game.slug];
   const unlocked =
     SHIPPING_TIERS.has(game.tier) &&
     tierMeets(ent.effectiveTier, game.tier as Tier);
@@ -638,7 +649,16 @@ export default function SalihubGameScreen() {
             { height: heroH, width: winW, backgroundColor: spec.top },
           ]}
         >
-          {spec.kind === "scene" ? (
+          {LivingScene ? (
+            <LivingScene
+              width={winW}
+              height={heroH}
+              topInset={insets.top}
+              bottomCover={28}
+              accent={game.accent}
+              active={focused}
+            />
+          ) : spec.kind === "scene" ? (
             <>
               <View
                 pointerEvents="none"
