@@ -25,7 +25,7 @@ import Feather from "@react-native-vector-icons/feather";
 import { useQuery } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
-import { useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useBottomTabBarHeight } from "expo-router/build/react-navigation/bottom-tabs";
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -181,6 +181,12 @@ export default function FontsScreen() {
   const prefs = useWriterPrefs();
 
   const [tab, setTab] = useState<Tab>("fonts");
+  // Drive's Font and Spacing shortcuts land here with ?view=…&focus=…
+  // (k changes on every tap so the same link works twice in a row).
+  const params = useLocalSearchParams<{ view?: string; focus?: string; k?: string }>();
+  useEffect(() => {
+    if (params.view === "fonts" || params.view === "page") setTab(params.view);
+  }, [params.view, params.k]);
   const [cat, setCat] = useState<CatKey>("all");
   const [licence, setLicence] = useState<"ALL" | FontLicense>("ALL");
   const [showFilter, setShowFilter] = useState(false);
@@ -604,7 +610,12 @@ export default function FontsScreen() {
         </Animated.View>
       ) : (
         <Animated.View key="page" entering={FadeIn.duration(180)} style={{ flex: 1 }}>
-          <PagePanel colors={colors} bottomPad={bottomChrome + 40} />
+          <PagePanel
+            colors={colors}
+            bottomPad={bottomChrome + 40}
+            focus={params.view === "page" ? params.focus : undefined}
+            focusKey={params.k}
+          />
         </Animated.View>
       )}
 
@@ -1250,8 +1261,43 @@ function Segmented<K extends string>({
 
 // ─── Page & size ─────────────────────────────────────────────────────────
 
-function PagePanel({ colors, bottomPad }: { colors: ThemeColors; bottomPad: number }) {
+type PageFocus = "size" | "page" | "density";
+
+function PagePanel({
+  colors,
+  bottomPad,
+  focus,
+  focusKey,
+}: {
+  colors: ThemeColors;
+  bottomPad: number;
+  focus?: string;
+  focusKey?: string;
+}) {
   const prefs = useWriterPrefs();
+  // Scroll to the panel a shortcut asked for and give it a brief glow.
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const panelY = useRef<Partial<Record<PageFocus, number>>>({});
+  const [lit, setLit] = useState<PageFocus | null>(null);
+  const [laidOut, setLaidOut] = useState(0);
+  const onPanel = (k: PageFocus) => (e: { nativeEvent: { layout: { y: number } } }) => {
+    panelY.current[k] = e.nativeEvent.layout.y;
+    setLaidOut((n) => n + 1);
+  };
+  const handled = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const f = focus as PageFocus | undefined;
+    if (!f || !(f in { size: 1, page: 1, density: 1 })) return;
+    const y = panelY.current[f];
+    if (y == null || handled.current === `${f}:${focusKey}`) return;
+    handled.current = `${f}:${focusKey}`;
+    scrollRef.current?.scrollTo({ y: Math.max(0, y - 10), animated: true });
+    setLit(f);
+    const id = setTimeout(() => setLit(null), 1600);
+    return () => clearTimeout(id);
+  }, [focus, focusKey, laidOut]);
+  const glow = (k: PageFocus) =>
+    lit === k ? { borderColor: colors.brandPrimary, borderWidth: 2 } : null;
   const sizeIdx = Math.max(0, FONT_SIZES.indexOf(prefs.fontSize));
   const setSize = (n: FontSize) => {
     tap();
@@ -1267,11 +1313,12 @@ function PagePanel({ colors, bottomPad }: { colors: ThemeColors; bottomPad: numb
 
   return (
     <ScrollView
+      ref={scrollRef}
       contentContainerStyle={[localStyles.pageScroll, { paddingBottom: bottomPad }]}
       showsVerticalScrollIndicator={false}
     >
       {/* Text size */}
-      <View style={localStyles.panel}>
+      <View style={[localStyles.panel, glow("size")]} onLayout={onPanel("size")}>
         <PanelHead icon="type" title="Text size" hint="Body text in new documents" colors={colors} />
         {/* Drawn in the writer's default font, at the chosen size. */}
         <View style={localStyles.sample}>
@@ -1335,7 +1382,7 @@ function PagePanel({ colors, bottomPad }: { colors: ThemeColors; bottomPad: numb
       </View>
 
       {/* Page size */}
-      <View style={localStyles.panel}>
+      <View style={[localStyles.panel, glow("page")]} onLayout={onPanel("page")}>
         <PanelHead icon="file" title="Page size" hint={PAGE_NOTE[prefs.pageSize]} colors={colors} />
         <View style={localStyles.pages} testID="fonts-page-chips">
           {PAGE_SIZES.map((p) => {
@@ -1390,7 +1437,7 @@ function PagePanel({ colors, bottomPad }: { colors: ThemeColors; bottomPad: numb
       </View>
 
       {/* Density */}
-      <View style={localStyles.panel}>
+      <View style={[localStyles.panel, glow("density")]} onLayout={onPanel("density")} testID="fonts-density-panel">
         <PanelHead icon="align-justify" title="Template density" hint={DENSITY_DESCRIPTION[prefs.density]} colors={colors} />
         <View style={localStyles.pages}>
           {DENSITIES.map((d) => {

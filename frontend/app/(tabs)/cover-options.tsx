@@ -12,8 +12,9 @@
 
 import Feather from "@react-native-vector-icons/feather";
 import { useQuery } from "@tanstack/react-query";
+import { useLocalSearchParams } from "expo-router";
 import { useBottomTabBarHeight } from "expo-router/build/react-navigation/bottom-tabs";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -401,6 +402,26 @@ export default function CoverOptionsScreen() {
   const [contentH, setContentH] = useState(0);
   const [headerH, setHeaderH] = useState(0);
   const [cardH, setCardH] = useState<Record<string, number>>({});
+
+  // Drive's Cover shortcut lands here with ?focus=current: open the
+  // cover in use straight in its editor, or jump to the styles when
+  // there is none yet. k changes per tap so repeat taps work.
+  const params = useLocalSearchParams<{ focus?: string; k?: string }>();
+  const handledFocus = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (params.focus !== "current" || !params.k || isLoading) return;
+    if (handledFocus.current === params.k) return;
+    handledFocus.current = params.k;
+    setKindFilter("all");
+    if (selectedCover) {
+      openEditor(selectedCover.id);
+    } else if (photoCover) {
+      setStudioOpen(true);
+    } else if (headerH > 0) {
+      listRef.current?.scrollToOffset({ offset: headerH - 8, animated: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.focus, params.k, isLoading, headerH]);
   const railHeadings = useMemo<RailHeading[]>(() => {
     let y = headerH;
     return shownKinds.map((k) => {

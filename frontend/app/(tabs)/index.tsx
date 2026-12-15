@@ -55,6 +55,12 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/src/components/app-header";
+import { GoDock, GO_BUBBLE, useGoDockState } from "@/src/components/drive/go-dock";
+import {
+  NextDocSheet,
+  type SheetTemplate,
+} from "@/src/components/drive/next-doc-sheet";
+import { SaliHubBanner } from "@/src/components/drive/salihub-banner";
 import {
   EditorScrollRail,
   type RailHeading,
@@ -82,7 +88,7 @@ import {
 } from "@/src/lib/user-templates";
 import { useWriterPrefs } from "@/src/lib/writer-prefs";
 import { storage } from "@/src/utils/storage";
-import { useTheme, type ThemeColors } from "@/src/theme";
+import { mee, useTheme, type ThemeColors } from "@/src/theme";
 
 // ─── Constants ───────────────────────────────────────────────────────────
 
@@ -171,6 +177,9 @@ export default function DriveScreen() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [tourOpen, setTourOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [pageSize, setPageSize] = useState({ w: 0, h: 0 });
+  const goDock = useGoDockState();
 
   // Landscape templates rotate the phone; put it back upright when the
   // writer returns here.
@@ -388,10 +397,94 @@ export default function DriveScreen() {
       ? `My template · ${selectedUserTpl.wordCount} words`
       : "Blank page";
 
+  // Everything the "next document" sheet can switch to.
+  const sheetTemplates = useMemo<SheetTemplate[]>(() => {
+    const out: SheetTemplate[] = [];
+    if (!available.some((tp) => tp.id === "freestyle")) {
+      out.push({
+        id: "freestyle",
+        name: "Freestyle",
+        icon: "edit-3",
+        meta: "Blank page",
+      });
+    }
+    for (const u of userTemplates) {
+      out.push({
+        id: `user:${u.id}`,
+        name: u.name,
+        icon: "file-text",
+        meta: "My template",
+      });
+    }
+    for (const tp of available) {
+      out.push({
+        id: tp.id,
+        name: tp.name,
+        icon: tp.icon || "file",
+        meta: `${tp.category || "Other"}${tp.orientation === "landscape" ? " · Landscape" : ""}`,
+      });
+    }
+    return out;
+  }, [available, userTemplates]);
+
   // ── Actions ──
   const openVersions = useCallback(() => {
     router.push("/versions?firstRun=0" as any);
   }, [router]);
+
+  // Cover, Paper, Font and Spacing open the exact spot they describe.
+  // From the sheet, wait for it to slide away first (iOS drops a
+  // navigation that starts while a Modal is still closing).
+  const fromSheet = useCallback(
+    (fn: () => void) => {
+      tap();
+      if (!sheetOpen) {
+        fn();
+        return;
+      }
+      setSheetOpen(false);
+      setTimeout(fn, 420);
+    },
+    [sheetOpen],
+  );
+  const openCover = useCallback(
+    () =>
+      fromSheet(() =>
+        router.navigate({
+          pathname: "/(tabs)/cover-options",
+          params: { focus: "current", k: String(Date.now()) },
+        } as any),
+      ),
+    [fromSheet, router],
+  );
+  const openFont = useCallback(
+    () =>
+      fromSheet(() =>
+        router.navigate({
+          pathname: "/(tabs)/fonts",
+          params: { view: "fonts", k: String(Date.now()) },
+        } as any),
+      ),
+    [fromSheet, router],
+  );
+  const openSpacing = useCallback(
+    () =>
+      fromSheet(() =>
+        router.navigate({
+          pathname: "/(tabs)/fonts",
+          params: { view: "page", focus: "density", k: String(Date.now()) },
+        } as any),
+      ),
+    [fromSheet, router],
+  );
+  const openPaper = useCallback(
+    () => fromSheet(() => setTab("paper")),
+    [fromSheet],
+  );
+  const openSheet = useCallback(() => {
+    tap();
+    setSheetOpen(true);
+  }, []);
 
   const pickTemplate = useCallback(
     (id: string) => {
@@ -742,7 +835,8 @@ export default function DriveScreen() {
   const sidePad = { paddingLeft: insets.left, paddingRight: insets.right };
   const tierName = TIER_INFO[ent.effectiveTier].name;
   const dockH = short ? 56 : DOCK_H;
-  const bottomPad = dockH + 24;
+  // Tucked into the play button, the dock no longer covers the list end.
+  const bottomPad = goDock.mini ? GO_BUBBLE + 20 : dockH + 24;
 
   const listHeader = (
     <View
@@ -760,12 +854,16 @@ export default function DriveScreen() {
         font={`${prefs.fontFamily} · ${prefs.fontSize} pt`}
         density={DENSITY_LABEL[prefs.density]}
         compact={contentW < 360}
-        onCover={() => router.push("/(tabs)/cover-options" as any)}
-        onPaper={() => {
-          tap();
-          setTab("paper");
-        }}
-        onFont={() => router.push("/(tabs)/fonts" as any)}
+        onChange={openSheet}
+        onCover={openCover}
+        onPaper={openPaper}
+        onFont={openFont}
+        onSpacing={openSpacing}
+      />
+
+      <SaliHubBanner
+        accent={mee.lagoon}
+        onPress={() => router.push("/salihub" as any)}
       />
 
       <ScrollView
@@ -787,15 +885,6 @@ export default function DriveScreen() {
           colors={colors}
           onPress={handleImportFile}
           testID="home-import-pill"
-        />
-        <Shortcut
-          icon="target"
-          title="SaliHub"
-          hint="Mini games for breaks"
-          colors={colors}
-          dark
-          onPress={() => router.push("/salihub" as any)}
-          testID="home-salihub-pill"
         />
         <Shortcut
           icon="layers"
@@ -918,6 +1007,10 @@ export default function DriveScreen() {
         styles.container,
         { backgroundColor: bg, paddingTop: insets.top },
       ]}
+      onLayout={(e: LayoutChangeEvent) => {
+        const { width: w, height: h } = e.nativeEvent.layout;
+        setPageSize((p) => (p.w === w && p.h === h ? p : { w, h }));
+      }}
     >
       <View style={sidePad}>
         <AppHeader />
@@ -1128,8 +1221,8 @@ export default function DriveScreen() {
 
       {/* ── Start writing dock ── */}
       {!isLoading && !failed ? (
-        <View
-          style={[
+        <GoDock
+          wrapStyle={[
             styles.dockWrap,
             sidePad,
             short && {
@@ -1137,7 +1230,20 @@ export default function DriveScreen() {
               paddingRight: insets.right + SIDE + 28,
             },
           ]}
-          pointerEvents="box-none"
+          area={pageSize}
+          bounds={{
+            top: insets.top + 64,
+            bottom: 14,
+            left: insets.left + 12,
+            right: insets.right + 30,
+          }}
+          mini={goDock.mini}
+          spot={goDock.spot}
+          onSave={goDock.save}
+          busy={busy || createDoc.isPending}
+          onGo={launchGo}
+          gradient={[colors.brandSecondary, colors.brandPrimary]}
+          label={templateName}
         >
           <View
             style={[
@@ -1197,8 +1303,10 @@ export default function DriveScreen() {
                 </>
               )}
             </Squish>
+            {/* Grip: hints that the dock can be swiped away. */}
+            <View style={styles.dockGrip} pointerEvents="none" />
           </View>
-        </View>
+        </GoDock>
       ) : null}
 
       {busyMsg ? (
@@ -1212,6 +1320,25 @@ export default function DriveScreen() {
           </Animated.View>
         </View>
       ) : null}
+
+      <NextDocSheet
+        visible={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        colors={colors}
+        accent={mee.lagoon}
+        templates={sheetTemplates}
+        selectedId={prefs.templateId}
+        onPickTemplate={(id) => prefs.setTemplateId(id)}
+        coverName={coverName}
+        paperName={paperTpl ? paperTpl.name.replace(/^Monogram · /, "") : ""}
+        onCover={openCover}
+        onPaper={openPaper}
+        onFont={openFont}
+        onStart={() => {
+          setSheetOpen(false);
+          setTimeout(() => void launchGo(), 420);
+        }}
+      />
 
       <DriveTour visible={tourOpen} colors={colors} onClose={closeTour} />
     </View>
@@ -1371,9 +1498,11 @@ function NextDocCard({
   font,
   density,
   compact,
+  onChange,
   onCover,
   onPaper,
   onFont,
+  onSpacing,
 }: {
   colors: ThemeColors;
   templateName: string;
@@ -1384,9 +1513,11 @@ function NextDocCard({
   font: string;
   density: string;
   compact: boolean;
+  onChange: () => void;
   onCover: () => void;
   onPaper: () => void;
   onFont: () => void;
+  onSpacing: () => void;
 }) {
   return (
     <Animated.View entering={FadeInDown.duration(380)} style={local.heroWrap}>
@@ -1407,12 +1538,25 @@ function NextDocCard({
             <Feather name="star" size={10} color="#fff" />
             <Text style={local.heroBadgeText}>YOUR NEXT DOCUMENT</Text>
           </View>
-          <Text style={local.heroHint} numberOfLines={1}>
-            Tap to change
-          </Text>
+          <Squish
+            style={local.heroChange}
+            onPress={onChange}
+            to={0.92}
+            testID="home-next-doc-change"
+            accessibilityLabel="Change template and settings"
+          >
+            <Feather name="sliders" size={12} color="#fff" />
+            <Text style={local.heroChangeText}>Change</Text>
+          </Squish>
         </View>
 
-        <View style={local.paper} testID="home-composition-recap">
+        <Squish
+          style={local.paper}
+          onPress={onChange}
+          to={0.97}
+          testID="home-composition-recap"
+          accessibilityLabel={`Template: ${templateName}, ${templateMeta}. Change template and settings`}
+        >
           <View
             style={[local.paperIcon, { backgroundColor: colors.brandTertiary }]}
           >
@@ -1431,11 +1575,15 @@ function NextDocCard({
             </Text>
           </View>
           <View
-            style={[local.paperStep, { backgroundColor: colors.brandPrimary }]}
+            style={[local.paperStep, { backgroundColor: colors.brandTertiary }]}
           >
-            <Feather name="check" size={12} color="#fff" />
+            <Feather
+              name="chevron-right"
+              size={15}
+              color={colors.brandPrimary}
+            />
           </View>
-        </View>
+        </Squish>
 
         <View style={local.heroChips}>
           <HeroChip
@@ -1463,7 +1611,7 @@ function NextDocCard({
             icon="align-justify"
             label="Spacing"
             value={density}
-            onPress={onFont}
+            onPress={onSpacing}
           />
         </View>
       </LinearGradient>
@@ -2144,13 +2292,13 @@ const TOUR: { icon: string; step?: string; title: string; body: string }[] = [
     icon: "sliders",
     step: "2",
     title: "Make it yours (optional)",
-    body: "The orange card shows your mix. Tap Cover, Paper, Font or Spacing to change them. The tabs at the bottom do the same: Environment for backgrounds, Fonts for font and page size, Covers for a cover page.",
+    body: "The orange card shows your mix. Tap Change to swap the template or set text size, spacing and page size. Cover, Paper, Font and Spacing each jump straight to their own spot.",
   },
   {
     icon: "edit-3",
     step: "3",
     title: "Start writing",
-    body: "The dark bar at the bottom always says what you'll get. Tap Start writing and it opens in the editor. Everything you write is kept under Documents.",
+    body: "The dark bar at the bottom always says what you'll get. Tap Start writing and it opens in the editor. Swipe the bar away and it shrinks into a play button you can drag anywhere; hold the button to bring the bar back.",
   },
   {
     icon: "compass",
@@ -2579,6 +2727,17 @@ function stylesFor(colors: ThemeColors) {
       shadowOffset: { width: 0, height: 8 },
       elevation: 10,
     },
+    dockGrip: {
+      position: "absolute",
+      top: 5,
+      alignSelf: "center",
+      left: "50%",
+      marginLeft: -14,
+      width: 28,
+      height: 3,
+      borderRadius: 2,
+      backgroundColor: "rgba(255,255,255,0.22)",
+    },
     dockIcon: {
       width: 44,
       height: 44,
@@ -2718,12 +2877,18 @@ const local = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: 1.2,
   },
-  heroHint: {
-    color: "rgba(255,255,255,0.85)",
-    fontSize: 12,
-    fontWeight: "600",
-    flexShrink: 1,
+  heroChange: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    height: 30,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    backgroundColor: "rgba(0,0,0,0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.35)",
   },
+  heroChangeText: { color: "#fff", fontSize: 12, fontWeight: "800" },
   paper: {
     flexDirection: "row",
     alignItems: "center",
@@ -2747,9 +2912,9 @@ const local = StyleSheet.create({
   },
   paperMeta: { color: "#78716C", fontSize: 12, marginTop: 2 },
   paperStep: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
   },
