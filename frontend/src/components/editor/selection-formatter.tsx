@@ -65,6 +65,9 @@ const AA_SIZE = 50;
 const AA_MARGIN = 10;
 const AA_RIGHT_GUTTER = 38;
 const AA_POS_KEY = "editor.aa_position";
+// Width kept clear on the right of each Aa menu list for the scroll
+// bar: 20px track + 4px edge offset + 6px breathing room.
+const SCROLL_LANE = 30;
 
 type ImportPosition = "above" | "below" | "same";
 
@@ -716,7 +719,9 @@ export function SelectionFormatter({
               keyExtractor={(item) => item.family}
               extraData={`${currentFamily}-${fontTick}-${extraFonts.length}`}
               style={{ maxHeight: 460 }}
-              thickScrollbar
+              // Reserve a lane for the scroll bar so it never sits on
+              // top of the row text.
+              contentContainerStyle={{ paddingRight: SCROLL_LANE }}
               renderItem={({ item }) => {
                 const locked =
                   tierRank(effectiveTier) < tierRank(item.minTier);
@@ -811,7 +816,9 @@ export function SelectionFormatter({
               keyExtractor={(item) => String(item)}
               extraData={currentSize}
               style={{ maxHeight: 460 }}
-              thickScrollbar
+              // Reserve a lane for the scroll bar so it never sits on
+              // top of the row text.
+              contentContainerStyle={{ paddingRight: SCROLL_LANE }}
               renderItem={({ item }) => {
                 const isCurrent = currentSize === item;
                 return (
@@ -937,10 +944,9 @@ export function SelectionFormatter({
                 ]}
                 keyExtractor={(item: any) => item._group ?? item.id}
                 style={{ maxHeight: 460 }}
-                thickScrollbar
                 numColumns={2}
                 columnWrapperStyle={{ gap: 10 }}
-                contentContainerStyle={{ padding: 12, gap: 10 }}
+                contentContainerStyle={{ padding: 12, paddingRight: SCROLL_LANE, gap: 10 }}
                 renderItem={({ item }: { item: any }) => {
                   if (item._group) {
                     const label =
@@ -1088,10 +1094,9 @@ export function SelectionFormatter({
               data={monogramPapers}
               keyExtractor={(item) => item.id}
               style={{ maxHeight: 460 }}
-              thickScrollbar
               numColumns={2}
               columnWrapperStyle={{ gap: 10 }}
-              contentContainerStyle={{ padding: 12, gap: 10 }}
+              contentContainerStyle={{ padding: 12, paddingRight: SCROLL_LANE, gap: 10 }}
               renderItem={({ item }) => {
                 const tpl = (item.min_tier as Tier) ?? "blueprint";
                 const locked = tierRank(effectiveTier) < tierRank(tpl);
