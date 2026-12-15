@@ -32,6 +32,7 @@ import { shade } from "./color";
 import { Marquee, useLoop, type SceneProps } from "./motion";
 import { fitStage, Piece, span } from "./stage";
 import { useTilt } from "./tilt";
+import { useTiltSound } from "./tilt-sound";
 
 const VW = 280;
 const VH = 160;
@@ -253,7 +254,11 @@ export default function InnardsScene({
   const { k, ox, oy } = fitStage(W, H, T, B, { x: -4, y: 36, w: 330, h: 120 });
   const roofH = T + 34;
   const floorTop = oy + 146 * k;
-  const roll = useTilt(active).roll;
+  const tiltSound = useTiltSound("innards");
+  const roll = useTilt(active, {
+    axis: "roll",
+    onTip: tiltSound,
+  }).roll;
 
   const heave = useLoop(3000, active, { pingpong: true });
   const pitchIdle = useLoop(4400, active, { pingpong: true, delay: 500 });

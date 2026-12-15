@@ -16,6 +16,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import type { TelemetryRun } from "./telemetry";
+import { feel } from "@/src/games/salihub/feel";
 
 export type ForensicResult = {
   correct: number;
@@ -104,7 +105,7 @@ export default function ColonyPuzzleOverlay({
             return (
               <Pressable
                 key={o.id}
-                onPress={() => onPick(o.id)}
+                onPress={() => { feel("select"); onPick(o.id); }}
                 style={[styles.option, { backgroundColor: bg }]}
                 testID={`innards-forensic-opt-${o.id}`}
               >

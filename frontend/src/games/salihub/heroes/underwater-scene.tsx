@@ -32,6 +32,7 @@ import Svg, {
 import { Marquee, useLoop, type SceneProps } from "./motion";
 import { fitStage, Piece, span } from "./stage";
 import { useTilt } from "./tilt";
+import { useTiltSound } from "./tilt-sound";
 
 const VW = 280;
 const VH = 160;
@@ -259,7 +260,11 @@ export default function UnderwaterScene({
 }: SceneProps) {
   const { k, ox, oy } = fitStage(W, H, T, B, { x: -12, y: 40, w: 300, h: 104 });
   const floorTop = oy + 132 * k;
-  const roll = useTilt(active).roll;
+  const tiltSound = useTiltSound("underwater");
+  const roll = useTilt(active, {
+    axis: "roll",
+    onTip: tiltSound,
+  }).roll;
 
   const heave = useLoop(3600, active, { pingpong: true });
   const sway = useLoop(5200, active, { pingpong: true, delay: 600 });

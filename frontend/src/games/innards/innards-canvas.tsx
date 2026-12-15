@@ -55,6 +55,7 @@ import type { MirrorCaption } from "./mirror-scene";
 import ColonyPuzzleOverlay, {
   type ForensicResult,
 } from "./colony-puzzle-overlay";
+import { feel } from "@/src/games/salihub/feel";
 
 // ----------------------------------------------------------------- //
 // Dev helper                                                        //
@@ -1778,7 +1779,7 @@ export default function InnardsCanvas({ state }: Props) {
       {/* Beacon tap button — only during the 5s window */}
       {showBeacon && !gameOverReason ? (
         <Pressable
-          onPress={onBeaconTap}
+          onPress={() => { feel("tap"); onBeaconTap(); }}
           style={styles.beaconBtn}
           testID="innards-beacon-btn"
         >
@@ -1800,7 +1801,7 @@ export default function InnardsCanvas({ state }: Props) {
           {samplePods.map((kind) => (
             <Pressable
               key={kind}
-              onPress={() => onSampleTap(kind)}
+              onPress={() => { feel("select"); onSampleTap(kind); }}
               style={styles.samplePod}
               testID={`innards-sample-${kind}`}
             >
@@ -1836,7 +1837,7 @@ export default function InnardsCanvas({ state }: Props) {
       ) : null}
       {level === 11 && !gameOverReason ? (
         <Pressable
-          onPress={onBraceTap}
+          onPress={() => { feel("commit"); onBraceTap(); }}
           disabled={braceVisible || braceCooldownLeft > 0}
           style={[
             styles.braceBtn,

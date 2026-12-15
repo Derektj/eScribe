@@ -32,6 +32,7 @@ import Svg, {
 import { shade } from "./color";
 import { useLoop, type SceneProps } from "./motion";
 import { useTilt } from "./tilt";
+import { useTiltSound } from "./tilt-sound";
 
 const VW = 320;
 const VH = 200;
@@ -275,7 +276,11 @@ export default function AirScene({
   active,
 }: SceneProps) {
   // Phone tilt banks the jet (0 when unavailable).
-  const tilt = useTilt(active).roll;
+  const tiltSound = useTiltSound("air");
+  const tilt = useTilt(active, {
+    axis: "roll",
+    onTip: tiltSound,
+  }).roll;
   const art = H - B - T;
   const horizon = T + art * 0.66;
   const vpX = W / 2;

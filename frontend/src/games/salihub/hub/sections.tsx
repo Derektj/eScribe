@@ -18,6 +18,7 @@ import Svg, { Circle, Path, Rect } from "react-native-svg";
 import type { SaliGame } from "@/src/games/registry";
 import { useT } from "@/src/i18n";
 import GameIcon from "./game-icon";
+import { withFeel } from "../feel";
 import HubSheet from "./sheet";
 import { font, hub, liftShadow, softShadow } from "./theme";
 
@@ -170,7 +171,7 @@ export function HeaderIconButton({
 }) {
   return (
     <Pressable
-      onPress={onPress}
+      onPress={withFeel(onPress, "tap")}
       accessibilityRole="button"
       accessibilityLabel={label}
       hitSlop={6}
@@ -373,7 +374,7 @@ export function PicksBlock({
             <View key={`slot-${i}`} style={[styles.slotCell, { width: basis }]}>
               {g ? (
                 <Pressable
-                  onPress={() => onOpen(g)}
+                  onPress={withFeel(() => onOpen(g))}
                   accessibilityRole="button"
                   accessibilityLabel={`Play ${g.title}`}
                   testID={`salihub-slot-${i}`}
@@ -470,7 +471,7 @@ export function EliteRow({
           : t("salihub.hub.eliteBody");
   return (
     <Pressable
-      onPress={onPress}
+      onPress={withFeel(onPress, "tap")}
       accessibilityRole="button"
       testID="salihub-debrief-open"
       style={({ pressed }) => [styles.elite, pressed && styles.pressedDown]}
@@ -543,7 +544,7 @@ export function ScrollCue({ onPress }: { onPress: () => void }) {
   });
   return (
     <Pressable
-      onPress={onPress}
+      onPress={withFeel(onPress, "select")}
       accessibilityRole="button"
       style={styles.cue}
       hitSlop={8}
@@ -574,7 +575,7 @@ export function ForgivenessCard({
     return (
       <Pressable
         key={m}
-        onPress={() => onSet(m)}
+        onPress={withFeel(() => onSet(m), "select")}
         accessibilityRole="radio"
         accessibilityState={{ selected: on }}
         testID={`salihub-forgiveness-${m}`}
@@ -669,7 +670,7 @@ export function GamesCarousel({
           return (
             <Pressable
               key={g.slug}
-              onPress={() => onOpen(g)}
+              onPress={withFeel(() => onOpen(g))}
               accessibilityRole="button"
               accessibilityLabel={`${g.title}. ${g.tagline}. ${picked ? "Picked" : "Available"}`}
               testID={`salihub-game-card-${g.slug}`}
@@ -824,7 +825,7 @@ function PrimaryButton({
 }) {
   return (
     <Pressable
-      onPress={onPress}
+      onPress={withFeel(onPress, "tap")}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityState={{ disabled: !!disabled }}
@@ -853,7 +854,7 @@ function SecondaryButton({
 }) {
   return (
     <Pressable
-      onPress={onPress}
+      onPress={withFeel(onPress, "tap")}
       disabled={disabled}
       accessibilityRole="button"
       accessibilityState={{ disabled: !!disabled }}
@@ -1047,7 +1048,7 @@ export function SpinResult({
       <View style={styles.resultRoot} testID="salihub-spin-result">
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={onDismiss}
+          onPress={withFeel(onDismiss)}
           accessibilityRole="button"
           accessibilityLabel={t("salihub.a11yCloseNoPick")}
           testID="salihub-result-close"

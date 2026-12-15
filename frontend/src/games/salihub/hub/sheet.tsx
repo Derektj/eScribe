@@ -19,6 +19,7 @@ import {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { hub } from "./theme";
+import { withFeel } from "../feel";
 
 type Props = {
   visible: boolean;
@@ -69,7 +70,7 @@ export default function HubSheet({
       <View style={styles.root}>
         <Pressable
           style={StyleSheet.absoluteFill}
-          onPress={onClose}
+          onPress={withFeel(onClose)}
           accessibilityRole="button"
           accessibilityLabel={closeLabel}
         >

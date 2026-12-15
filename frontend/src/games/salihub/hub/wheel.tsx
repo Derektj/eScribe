@@ -24,6 +24,7 @@ import Svg, {
 import type { SaliGame } from "@/src/games/registry";
 import GameIcon from "./game-icon";
 import { font, hub } from "./theme";
+import { withFeel } from "../feel";
 
 const VB = 300;
 const C = VB / 2;
@@ -278,7 +279,7 @@ export default function Wheel({
               }}
             >
               <Pressable
-                onPress={() => onSlicePress(g)}
+                onPress={withFeel(() => onSlicePress(g), "select")}
                 disabled={!interactive}
                 accessibilityRole="button"
                 accessibilityLabel={`${g.title}. Open details`}

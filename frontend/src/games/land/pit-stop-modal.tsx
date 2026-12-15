@@ -8,6 +8,7 @@
 
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { TireKind, TIRES, TireSpec } from "./championship";
+import { feel } from "@/src/games/salihub/feel";
 
 type Props = {
   wet: boolean;
@@ -45,7 +46,7 @@ export default function PitStopModal({
             return (
               <Pressable
                 key={k}
-                onPress={() => onPick(k)}
+                onPress={() => { feel("select"); onPick(k); }}
                 style={({ pressed }) => [
                   styles.tireBtn,
                   recommended ? styles.tireBtnRecommend : null,
@@ -70,7 +71,7 @@ export default function PitStopModal({
         </View>
 
         <Pressable
-          onPress={onCancel}
+          onPress={() => { feel("tap"); onCancel(); }}
           style={styles.cancelBtn}
           testID="land-pit-stay-out"
         >

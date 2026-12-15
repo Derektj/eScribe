@@ -44,6 +44,8 @@ import Svg, { Circle, Path, Rect } from "react-native-svg";
 import { SALIHUB_GAMES, gameBySlug, type SaliGame } from "@/src/games/registry";
 import { font, hub, useHubFonts } from "@/src/games/salihub/hub/theme";
 import { LIVING_HEROES } from "@/src/games/salihub/heroes";
+import { feel, withFeel } from "@/src/games/salihub/feel";
+import { markEnteringGame, useGameIntro } from "@/src/games/salihub/intro";
 import ShipLaunchpad from "@/src/games/space/ship-launchpad";
 import JetHero from "@/src/games/air/jet-hero";
 import RacecarHero from "@/src/games/land/racecar-hero";
@@ -443,7 +445,10 @@ function ForgivenessSegment({
       ) : null}
       <Pressable
         style={styles.segCell}
-        onPress={() => onChange("high")}
+        onPress={() => {
+          feel("select");
+          onChange("high");
+        }}
         accessibilityRole="radio"
         accessibilityState={{ checked: isHigh }}
         testID={`game-forgiveness-${slug}-high`}
@@ -458,7 +463,10 @@ function ForgivenessSegment({
       </Pressable>
       <Pressable
         style={styles.segCell}
-        onPress={() => onChange("low")}
+        onPress={() => {
+          feel("select");
+          onChange("low");
+        }}
         accessibilityRole="radio"
         accessibilityState={{ checked: !isHigh }}
         testID={`game-forgiveness-${slug}-low`}
@@ -533,6 +541,9 @@ export default function SalihubGameScreen() {
     }, []),
   );
 
+  // Soft 7-second theme, once per entry from the hub.
+  useGameIntro(game?.slug);
+
   const [barH, setBarH] = useState(0);
   const onBarLayout = useCallback((e: LayoutChangeEvent) => {
     const h = Math.round(e.nativeEvent.layout.height);
@@ -561,7 +572,7 @@ export default function SalihubGameScreen() {
         <Text style={styles.missingCopy}>{t("salihubGame.unknownCopy")}</Text>
         <Pressable
           style={styles.missingBtn}
-          onPress={() => router.replace("/salihub" as never)}
+          onPress={withFeel(() => router.replace("/salihub" as never))}
           accessibilityRole="button"
         >
           <ChevronLeft color={hub.brand} />
@@ -888,7 +899,7 @@ export default function SalihubGameScreen() {
 
       {/* ===== Floating back button (the only back control) ===== */}
       <Pressable
-        onPress={goBack}
+        onPress={withFeel(goBack)}
         accessibilityRole="button"
         accessibilityLabel={t(`${P}.a11yBack`)}
         hitSlop={8}
@@ -918,7 +929,11 @@ export default function SalihubGameScreen() {
         <View style={{ width: W - 40, maxWidth: 520, alignSelf: "center" }}>
           {state === "play" ? (
             <Pressable
-              onPress={() => router.push(`/salihub/${game.slug}/play` as never)}
+              onPress={() => {
+                feel("commit");
+                markEnteringGame(game.slug);
+                router.push(`/salihub/${game.slug}/play` as never);
+              }}
               accessibilityRole="button"
               accessibilityLabel={t(`${P}.a11yPlay`, { title: game.title })}
               testID={`salihub-play-${game.slug}`}
@@ -946,9 +961,11 @@ export default function SalihubGameScreen() {
                   </Text>
                 </View>
                 <Pressable
-                  onPress={() =>
-                    router.push(`/salihub/${game.slug}/play` as never)
-                  }
+                  onPress={() => {
+                    feel("tap");
+                    markEnteringGame(game.slug);
+                    router.push(`/salihub/${game.slug}/play` as never);
+                  }}
                   accessibilityRole="button"
                   accessibilityLabel={t(`${P}.a11yPreview`)}
                   testID={`salihub-preview-${game.slug}`}
@@ -973,7 +990,7 @@ export default function SalihubGameScreen() {
           ) : (
             <>
               <Pressable
-                onPress={() => router.push("/versions" as never)}
+                onPress={withFeel(() => router.push("/versions" as never))}
                 accessibilityRole="button"
                 testID={`salihub-upgrade-${game.slug}`}
                 style={({ pressed }) => [

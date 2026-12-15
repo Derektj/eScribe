@@ -30,6 +30,7 @@ import Svg, {
 import { shade } from "./color";
 import { Marquee, useLoop, type SceneProps } from "./motion";
 import { useTilt } from "./tilt";
+import { useTiltSound } from "./tilt-sound";
 
 // Water speed past the hull in px/s.
 const SEA_SPEED = 150;
@@ -310,7 +311,11 @@ export default function SeaScene({
     outputRange: ["-1.6deg", "1.4deg"],
   });
   // Tilt: the boat leans into the turn and drifts a little that way.
-  const { roll } = useTilt(active);
+  const tiltSound = useTiltSound("high-seas");
+  const { roll } = useTilt(active, {
+    axis: "roll",
+    onTip: tiltSound,
+  });
   const heel = roll.interpolate({
     inputRange: [-1, 1],
     outputRange: ["-4deg", "4deg"],

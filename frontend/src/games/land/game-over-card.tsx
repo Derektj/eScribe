@@ -16,6 +16,7 @@ import {
 import { LAND_LEVELS, segmentFinalLap } from "./levels";
 import type { ChampionshipEntrant } from "./championship";
 import ConfettiBurst from "./confetti-burst";
+import { feel, useFeelOnShow } from "@/src/games/salihub/feel";
 
 export type LandLevelStat = {
   level: number;
@@ -98,6 +99,7 @@ export default function LandGameOverCard({
   championshipStandings,
   isChampionshipFinal,
 }: Props) {
+  useFeelOnShow(!!reason, "alert");
   if (!reason) return null;
   // Cap the card height so the sticky footer (INSTANT REMATCH / REPLAY /
   // EXIT) is always visible in landscape (844x390) without scrolling.
@@ -297,7 +299,7 @@ export default function LandGameOverCard({
           {eliteNext ? (
             <TouchableOpacity
               style={styles.eliteBtn}
-              onPress={eliteNext.onPress}
+              onPress={() => { feel("commit"); eliteNext.onPress(); }}
               testID="land-gameover-elite-next"
               accessibilityLabel={eliteNext.label}
             >
@@ -309,7 +311,7 @@ export default function LandGameOverCard({
           ) : (
             <TouchableOpacity
               style={styles.rematchBtn}
-              onPress={rematch}
+              onPress={() => { feel("tap"); rematch(); }}
               testID="land-gameover-rematch"
               accessibilityLabel="Instant rematch"
             >
@@ -318,7 +320,7 @@ export default function LandGameOverCard({
           )}
           <TouchableOpacity
             style={styles.secondaryBtn}
-            onPress={onReplay}
+            onPress={() => { feel("tap"); onReplay(); }}
             testID="land-gameover-replay"
             accessibilityLabel="Replay"
           >
@@ -327,7 +329,7 @@ export default function LandGameOverCard({
           {onExit ? (
             <TouchableOpacity
               style={styles.secondaryBtn}
-              onPress={onExit}
+              onPress={() => { feel("tap"); onExit(); }}
               testID="land-gameover-exit"
               accessibilityLabel="Exit race"
             >

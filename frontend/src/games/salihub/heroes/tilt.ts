@@ -7,7 +7,7 @@
 // the device has no motion sensor (e.g. most desktop browsers).
 
 import { DeviceMotion } from "expo-sensors";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Animated } from "react-native";
 
 import { useReduceMotion } from "./motion";
@@ -25,7 +25,25 @@ export type Tilt = {
   pitch: Animated.Value;
 };
 
-export function useTilt(active: boolean): Tilt {
+// A deliberate tilt: the value passes TRIGGER, and must come back
+// inside REARM before the same direction can fire again. MIN_GAP
+// keeps a shaky hand from machine-gunning the cue.
+const TRIGGER = 0.55;
+const REARM = 0.22;
+const MIN_GAP_MS = 450;
+
+export type TiltCue = {
+  axis: "roll" | "pitch";
+  /** Only react to one direction (e.g. Space: tipping down only). */
+  only?: -1 | 1;
+  onTip: (dir: -1 | 1) => void;
+};
+
+export function useTilt(active: boolean, cue?: TiltCue): Tilt {
+  const cueRef = useRef(cue);
+  useEffect(() => {
+    cueRef.current = cue;
+  });
   const [roll] = useState(() => new Animated.Value(0));
   const [pitch] = useState(() => new Animated.Value(0));
   const reduce = useReduceMotion();
@@ -42,6 +60,8 @@ export function useTilt(active: boolean): Tilt {
     let baseB: number | null = null;
     let r = 0;
     let p = 0;
+    let armed = true;
+    let lastFire = 0;
     DeviceMotion.isAvailableAsync()
       .then((ok) => {
         if (!ok || cancelled) return;
@@ -62,6 +82,28 @@ export function useTilt(active: boolean): Tilt {
           if (Math.abs(np - p) > 0.002) pitch.setValue(np);
           r = nr;
           p = np;
+          const c = cueRef.current;
+          if (c) {
+            const v = c.axis === "roll" ? nr : np;
+            const mag = Math.abs(v);
+            if (!armed && mag < REARM) armed = true;
+            const dir: -1 | 1 = v > 0 ? 1 : -1;
+            const now = Date.now();
+            if (
+              armed &&
+              mag > TRIGGER &&
+              (!c.only || c.only === dir) &&
+              now - lastFire > MIN_GAP_MS
+            ) {
+              armed = false;
+              lastFire = now;
+              try {
+                c.onTip(dir);
+              } catch {
+                // never fatal
+              }
+            }
+          }
         });
       })
       .catch(() => {});

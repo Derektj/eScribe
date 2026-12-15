@@ -33,6 +33,7 @@ import Svg, {
 import { useLoop, type SceneProps } from "./motion";
 import { fitStage, Piece, span, unit } from "./stage";
 import { useTilt } from "./tilt";
+import { useTiltSound } from "./tilt-sound";
 
 const VW = 280;
 const VH = 220;
@@ -328,7 +329,12 @@ export default function SpaceScene({
   const padTop = oy + PAD_Y * k;
 
   // Tip the phone a little (about 15°) for the full wake-up.
-  const { pitch } = useTilt(active);
+  const tiltSound = useTiltSound("space");
+  const { pitch } = useTilt(active, {
+    axis: "pitch",
+    only: 1,
+    onTip: tiltSound,
+  });
   const wake = unit(pitch, [0.05, 0.6]);
   const calm = wake.interpolate({ inputRange: [0, 1], outputRange: [1, 0] });
 

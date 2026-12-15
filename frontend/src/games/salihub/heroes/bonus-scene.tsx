@@ -28,6 +28,7 @@ import Svg, {
 import { useLoop, useReduceMotion, type SceneProps } from "./motion";
 import { fitStage, Piece, span } from "./stage";
 import { useTilt } from "./tilt";
+import { useTiltSound } from "./tilt-sound";
 
 const VW = 280;
 const VH = 160;
@@ -398,7 +399,11 @@ export default function BonusScene({
     "bottom",
   );
   const floorTop = oy + FLOOR * k;
-  const roll = useTilt(active).roll;
+  const tiltSound = useTiltSound("bonus");
+  const roll = useTilt(active, {
+    axis: "roll",
+    onTip: tiltSound,
+  }).roll;
 
   const swing = useLoop(1300, active, { pingpong: true });
   const wobble = useLoop(760, active, { pingpong: true });

@@ -71,6 +71,7 @@ import { useEntitlements } from "@/src/lib/entitlements";
 import { useGlobalForgiveness } from "@/src/lib/forgiveness";
 import { useSalihubPicks } from "@/src/lib/salihub-picks";
 import { TIER_ORDER, type Tier } from "@/src/lib/tier";
+import { warmIntros } from "@/src/games/salihub/intro";
 
 const ALL_SLUGS: readonly string[] = SALIHUB_GAMES.map((g) => g.slug);
 const PER_SLICE = 360 / SALIHUB_GAMES.length;
@@ -108,6 +109,11 @@ export default function SalihubScreen() {
   const forgivenessApi = useGlobalForgiveness(ALL_SLUGS);
   const elu = useElu();
   const sounds = useSalihubSounds();
+  // Decode the seven game intro tunes in the background so each
+  // start page can play its tune instantly and smoothly.
+  useEffect(() => {
+    warmIntros();
+  }, []);
 
   const picks = picksApi.picks;
   const slotCount = picksApi.slotCount;

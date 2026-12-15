@@ -35,6 +35,7 @@ import Svg, {
 import { shade } from "./color";
 import { Marquee, useLoop, type SceneProps } from "./motion";
 import { useTilt } from "./tilt";
+import { useTiltSound } from "./tilt-sound";
 
 // Road speed in px/s. Every layer derives its speed from this.
 const ROAD_SPEED = 290;
@@ -555,7 +556,11 @@ export default function LandScene({
 
   const bob = useLoop(300, active, { pingpong: true });
   // Tilt right = on the throttle, tilt left = braking.
-  const { roll } = useTilt(active);
+  const tiltSound = useTiltSound("land");
+  const { roll } = useTilt(active, {
+    axis: "roll",
+    onTip: tiltSound,
+  });
   const surge = roll.interpolate({
     inputRange: [-1, 1],
     outputRange: [-12, 14],
