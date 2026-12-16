@@ -79,3 +79,20 @@ export function onAction(l: (a: Action) => void): () => void {
     actionListeners.delete(l);
   };
 }
+
+// ---------------------------------------------------------------- stick
+// Pitch and bank change up to 60 times a second. They go straight to
+// the game loop through this shared object, so steering never makes
+// React re-render the screen (that is what made the rocket stutter).
+const stick = { pitch: 0, bank: 0 };
+
+/** Called by the HUD (pad or tilt). Values are -1..1. */
+export function setStick(pitch: number, bank: number) {
+  stick.pitch = pitch;
+  stick.bank = bank;
+}
+
+/** Read by the game loop every frame. */
+export function readStick(): { pitch: number; bank: number } {
+  return stick;
+}

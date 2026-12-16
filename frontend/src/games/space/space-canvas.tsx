@@ -31,7 +31,12 @@
 //     12s to shake. Score weighted by corridor accuracy × fuel
 //     remaining × L2-lock bonus.
 
-import { onAction, publishTelemetry, resetTelemetry } from "./hud/bus";
+import {
+  onAction,
+  publishTelemetry,
+  readStick,
+  resetTelemetry,
+} from "./hud/bus";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutChangeEvent,
@@ -69,6 +74,12 @@ import type { Mission } from "@/src/games/salihub/missions/data";
 import { useEntranceActive } from "@/src/games/salihub/transition/entrance";
 import CreatureSprite from "./creature-sprite";
 import { clamp, clamp01, pseudo, nowSeconds } from "./space-math";
+
+// New-HUD steering feel: screen fractions per second at full stick,
+// and how fast the rocket eases into that speed (per second).
+const STICK_SPEED_X = 0.85;
+const STICK_SPEED_Y = 0.9;
+const STICK_EASE = 9;
 import { styles } from "./space-canvas.styles";
 import type { Sprite, Burst, Creature } from "./space-types";
 import {
@@ -330,6 +341,9 @@ export default function SpaceCanvas({
   const shipYRef = useRef(0.5);
   const shipRotRef = useRef(0);
   const shipXRef = useRef(0.5);
+  // Rocket speed for the analog-stick model (new HUD only).
+  const velXRef = useRef(0);
+  const velYRef = useRef(0);
   const scrollRef = useRef(0);
   const scoreRef = useRef(0);
   const livesRef = useRef(3);
@@ -1461,8 +1475,11 @@ export default function SpaceCanvas({
   }, [phase, briefingPending]);
 
   function step(dt: number) {
-    const c = ctrlRef.current;
-    if (!c) return;
+    const base = ctrlRef.current;
+    if (!base) return;
+    // With the new HUD, pitch and bank come straight from the stick
+    // every frame instead of through a React re-render.
+    const c = externalHud ? { ...base, ...readStick() } : base;
     // Read the *current* level through the ref — the step closure
     // was captured when `phase` flipped to "play", so the enclosed
     // `levelN` prop would freeze at the value it had when gameplay
@@ -1552,15 +1569,34 @@ export default function SpaceCanvas({
     // of the target position within 150 ms. Writers reported a
     // perceptible lag between flicking pitch and the icon moving;
     // at this rate a short joystick nudge feels direct.
-    const targetY = 0.5 - c.pitch * 0.5;
-    shipYRef.current += (targetY - shipYRef.current) * clamp01(dt * 20);
+    if (externalHud) {
+      // Analog stick model: the stick sets the rocket's speed, the
+      // rocket eases into that speed (no jumps), and letting go
+      // glides it to a stop where it is. Kept inside the HUD-free
+      // middle of the screen so it never hides under a control.
+      const k = clamp01(dt * STICK_EASE);
+      velYRef.current += (-c.pitch * STICK_SPEED_Y - velYRef.current) * k;
+      velXRef.current += (c.bank * STICK_SPEED_X - velXRef.current) * k;
+      const ny = shipYRef.current + velYRef.current * dt;
+      const nx = shipXRef.current + velXRef.current * dt;
+      shipYRef.current = clamp(0.2, ny, 0.8);
+      shipXRef.current = clamp(0.24, nx, 0.78);
+      if (shipYRef.current !== ny) velYRef.current = 0;
+      if (shipXRef.current !== nx) velXRef.current = 0;
+      // Lean into the turn (and a touch of nose with climb).
+      const targetRot = (velXRef.current / STICK_SPEED_X) * 24;
+      shipRotRef.current += (targetRot - shipRotRef.current) * clamp01(dt * 12);
+    } else {
+      const targetY = 0.5 - c.pitch * 0.5;
+      shipYRef.current += (targetY - shipYRef.current) * clamp01(dt * 20);
 
-    // Bank → horizontal drift + visual rotation. Authority boost
-    // + fast rotation LERP so sideways nudges dodge visibly.
-    const bankDrift = c.bank * 1.4;
-    shipXRef.current = clamp(0.1, shipXRef.current + bankDrift * dt, 0.9);
-    const targetRot = c.bank * 28;
-    shipRotRef.current += (targetRot - shipRotRef.current) * clamp01(dt * 18);
+      // Bank → horizontal drift + visual rotation. Authority boost
+      // + fast rotation LERP so sideways nudges dodge visibly.
+      const bankDrift = c.bank * 1.4;
+      shipXRef.current = clamp(0.1, shipXRef.current + bankDrift * dt, 0.9);
+      const targetRot = c.bank * 28;
+      shipRotRef.current += (targetRot - shipRotRef.current) * clamp01(dt * 18);
+    }
 
     // --- L9 gravity --------------------------------------------
     if (spec.theme === "black-hole")

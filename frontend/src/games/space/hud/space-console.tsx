@@ -58,7 +58,14 @@ import {
   hapticSelection,
   setHapticsEnabled,
 } from "@/src/games/space/haptics";
-import { sendAction, useSpaceTelemetry } from "./bus";
+import { sendAction, setStick, useSpaceTelemetry } from "./bus";
+
+type HudState = { score: number; lives: number };
+/** The game reports its score every frame: only re-render on a change. */
+function mergeHud(prev: HudState, p: Partial<HudState>): HudState {
+  const next = { ...prev, ...p };
+  return next.score === prev.score && next.lives === prev.lives ? prev : next;
+}
 
 // ---------------------------------------------------------------- tokens
 const C = {
@@ -251,8 +258,9 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
     const tele = useSpaceTelemetry();
 
     // ---- control state
-    const [pitch, setPitch] = useState(0);
-    const [bank, setBank] = useState(0);
+    // Pitch and bank skip React entirely (see setStick in ./bus).
+    const pitch = 0;
+    const bank = 0;
     const [throttle, setThrottle] = useState(0.55);
     const [direction, setDirection] = useState<"forward" | "reverse">(
       "forward",
@@ -298,7 +306,7 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
     useImperativeHandle(
       ref,
       () => ({
-        setHud: (p) => setHud((prev) => ({ ...prev, ...p })),
+        setHud: (p) => setHud((prev) => mergeHud(prev, p)),
         setLevel: (n) =>
           setLevelState(Math.max(minLevel, Math.min(maxLevel, Math.floor(n)))),
       }),
@@ -341,7 +349,7 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
         level,
         handedness: "right",
         paused,
-        setHud: (p) => setHud((prev) => ({ ...prev, ...p })),
+        setHud: (p) => setHud((prev) => mergeHud(prev, p)),
         setLevel: (n) =>
           setLevelState(Math.max(minLevel, Math.min(maxLevel, Math.floor(n)))),
       }),
@@ -433,10 +441,12 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
         const pr = shape(-(a.pitch - neutral.pitch) / full);
         r += (br - r) * SMOOTH;
         p += (pr - p) * SMOOTH;
-        setBank(Math.round(r * 100) / 100);
-        setPitch(Math.round(p * 100) / 100);
+        setStick(p, r);
       });
-      return () => sub?.remove();
+      return () => {
+        sub?.remove();
+        setStick(0, 0);
+      };
     }, [tiltMode, neutral, paused, prefs.sens]);
 
     // ---- touch pad
@@ -452,8 +462,7 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
         const kx = x * k;
         const ky = y * k;
         knob.setValue({ x: kx, y: ky });
-        setBank(Math.round((kx / travel) * 100) / 100);
-        setPitch(Math.round((-ky / travel) * 100) / 100);
+        setStick(-ky / travel, kx / travel);
       };
       const onRelease = (moved: boolean) => {
         if (!moved) {
@@ -464,17 +473,17 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
             useNativeDriver: false,
             friction: 7,
           }).start();
-          setBank(0);
-          setPitch(0);
+          setStick(0, 0);
           return;
         }
-        // Bank springs back; pitch holds where you left it.
-        Animated.spring(knob.x, {
-          toValue: 0,
+        // Let go: the stick recentres and the rocket glides to a stop
+        // where it is, like any analog stick.
+        Animated.spring(knob, {
+          toValue: { x: 0, y: 0 },
           useNativeDriver: false,
           friction: 7,
         }).start();
-        setBank(0);
+        setStick(0, 0);
       };
       pad.sync(R, onMove, onRelease);
     }, [pad, knob, PAD]);
@@ -1030,10 +1039,7 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
                 hapticSelection();
                 setTiltNote(null);
                 setNeutral(null);
-                if (m === "touch") {
-                  setBank(0);
-                  setPitch(0);
-                }
+                if (m === "touch") setStick(0, 0);
                 savePrefs({ ...prefs, mode: m });
                 if (m === "tilt") setUserPaused(false);
               }}
