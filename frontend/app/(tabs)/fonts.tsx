@@ -32,6 +32,7 @@ import {
   ActivityIndicator,
   Linking,
   Modal,
+  PixelRatio,
   Platform,
   Pressable,
   ScrollView,
@@ -51,6 +52,7 @@ import Animated, {
   FadeOutDown,
   interpolate,
   interpolateColor,
+  runOnJS,
   useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
@@ -58,6 +60,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/src/components/app-header";
@@ -76,6 +79,7 @@ import { tierRank, useEntitlements } from "@/src/lib/entitlements";
 import { TIER_INFO, type Tier } from "@/src/lib/iap";
 import { FONT_SIZES, PAGE_SIZES, useWriterPrefs, type FontSize, type PageSize } from "@/src/lib/writer-prefs";
 import { usesNativeTabs } from "@/src/navigation";
+import * as themeModule from "@/src/theme";
 import { useTheme, type ThemeColors } from "@/src/theme";
 
 // ─── Constants ───────────────────────────────────────────────────────────
@@ -83,17 +87,38 @@ import { useTheme, type ThemeColors } from "@/src/theme";
 type Tab = "fonts" | "page";
 type CatKey = "all" | "serif" | "sans-serif" | "display" | "handwriting" | "monospace";
 
-// The MEE orange (same as the app-wide scroll bar and the Documents
-// page), used here instead of the per-version tint.
+// The softened MEE orange and the lagoon teal, read from the shared
+// theme tokens (src/theme.ts `mee`), with the same values as fallbacks
+// until every branch has the tokens.
+type MeeTokens = Partial<Record<
+  | "orange" | "orangeLight" | "orangeSoft" | "orangeDeep" | "orangeInk" | "orangeTint" | "orangeWash" | "orangeLine"
+  | "lagoon" | "lagoonTint" | "lagoonInk" | "lagoonLight",
+  string
+>>;
+const T: MeeTokens = (themeModule as { mee?: MeeTokens }).mee ?? {};
+const MEE = {
+  orange: T.orange ?? "#D2642D",
+  orangeLight: T.orangeLight ?? "#E07A45",
+  orangeSoft: T.orangeSoft ?? "#EC9A6E",
+  orangeDeep: T.orangeDeep ?? "#B0501F",
+  orangeInk: T.orangeInk ?? "#8A3C17",
+  orangeTint: T.orangeTint ?? "#FBE6D8",
+  orangeWash: T.orangeWash ?? "#FDF4ED",
+  orangeLine: T.orangeLine ?? "#F2CBB2",
+  lagoon: T.lagoon ?? "#1F5E5B",
+  lagoonTint: T.lagoonTint ?? "#E0EFEC",
+  lagoonInk: T.lagoonInk ?? "#123B39",
+  lagoonLight: T.lagoonLight ?? "#3F8A84",
+};
 const ORANGE = {
-  brand: "#EA580C",
+  brand: MEE.orange,
   onBrand: "#FFFFFF",
-  brandPrimary: "#EA580C",
+  brandPrimary: MEE.orange,
   onBrandPrimary: "#FFFFFF",
-  brandSecondary: "#F97316",
+  brandSecondary: MEE.orangeLight,
   onBrandSecondary: "#FFFFFF",
-  brandTertiary: "#FFEDD5",
-  onBrandTertiary: "#9A3412",
+  brandTertiary: MEE.orangeTint,
+  onBrandTertiary: MEE.orangeInk,
 };
 
 const CATS: { key: CatKey; label: string; long: string }[] = [
@@ -122,7 +147,7 @@ const PAGE_NOTE: Record<PageSize, string> = {
 
 // Fixed row heights (row + its bottom gap). The rail relies on them.
 const SECTION_H = 44;
-const FONT_H = 86;
+const FONT_H = 128;
 const SIDE = 20;
 
 // Card previews are drawn by the server on a white card, so keep these
@@ -134,14 +159,26 @@ function tap() {
   if (Platform.OS !== "web") Haptics.selectionAsync().catch(() => {});
 }
 
+// Previews are fetched at the screen's real pixel density (up to 3x) so
+// the letters stay crisp on a Retina phone. The server caps its sizes,
+// so very large previews get a slightly lower density.
+function previewScale(size: number, width: number, height: number) {
+  return Math.max(1, Math.min(3, PixelRatio.get(), 1600 / width, 400 / height, 200 / size));
+}
+// The server draws its text 16 image-pixels from the left edge.
+const SERVER_PAD = 16;
+// Where previews start on screen, in points (lines up with card text).
+const TEXT_X = 14;
+
 function previewUri(family: string, text: string, size: number, width: number, height: number, fg: string, bg: string) {
   const base = process.env.EXPO_PUBLIC_BACKEND_URL ?? "";
+  const k = previewScale(size, width, height);
   const params = new URLSearchParams({
     family,
     text,
-    size: String(Math.round(size)),
-    width: String(Math.round(width)),
-    height: String(Math.round(height)),
+    size: String(Math.round(size * k)),
+    width: String(Math.round(width * k)),
+    height: String(Math.round(height * k)),
     fg,
     bg,
   });
@@ -763,6 +800,7 @@ const FontLine = memo(function FontLine({
     <FontLineImage
       key={uri}
       uri={uri}
+      scale={previewScale(size, width, height)}
       text={text}
       size={size}
       width={width}
@@ -775,6 +813,7 @@ const FontLine = memo(function FontLine({
 
 function FontLineImage({
   uri,
+  scale,
   text,
   size,
   width,
@@ -783,6 +822,7 @@ function FontLineImage({
   placeholderSize,
 }: {
   uri: string;
+  scale: number;
   text: string;
   size: number;
   width: number;
@@ -809,7 +849,7 @@ function FontLineImage({
       {failed ? null : (
         <Animated.Image
           source={{ uri }}
-          style={[{ width, height, position: "absolute", left: 0, top: 0 }, img]}
+          style={[{ width, height, position: "absolute", left: TEXT_X - SERVER_PAD / scale, top: 0 }, img]}
           onLoad={() => {
             o.value = withTiming(1, { duration: 220 });
           }}
@@ -823,8 +863,16 @@ function FontLineImage({
 
 const fontLineStyles = StyleSheet.create({
   // The server pads its text 16px from the left; match it.
-  placeholder: { position: "absolute", left: 16, right: 0, top: 0, fontWeight: "600" },
+  placeholder: { position: "absolute", left: TEXT_X, right: 0, top: 0, fontWeight: "600" },
 });
+
+const CAT_LABEL: Record<string, string> = {
+  serif: "Serif",
+  "sans-serif": "Sans",
+  display: "Display",
+  handwriting: "Script",
+  monospace: "Mono",
+};
 
 const FontCard = memo(function FontCard({
   font,
@@ -843,6 +891,11 @@ const FontCard = memo(function FontCard({
   onPreview: (f: FontItem) => void;
   onLicense: (code: FontLicense) => void;
 }) {
+  const { width: screenW } = useWindowDimensions();
+  // Room for the name: card width minus the eye button and padding.
+  const nameW = Math.round(Math.min(700, screenW) - SIDE * 2 - 10 - 64);
+  // Big, but shrink long names so they fit on one line.
+  const nameSize = Math.round(Math.max(24, Math.min(38, (nameW - TEXT_X - 10) / (font.family.length * 0.62))));
   return (
     <View style={localStyles.cardSlot}>
       <Squish
@@ -857,57 +910,70 @@ const FontCard = memo(function FontCard({
         testID={`font-row-${font.family}`}
         accessibilityLabel={`${font.family}, ${font.category}${isDefault ? ", current default" : ""}. Tap to make it the default.`}
       >
-        <View style={localStyles.cardBody}>
-          <View style={localStyles.nameClip}>
+        <View style={localStyles.cardTop}>
+          <View style={[localStyles.nameClip, { width: nameW }]}>
             <FontLine
               family={font.family}
               text={font.family}
-              size={27}
-              width={300}
-              height={42}
+              size={nameSize}
+              width={nameW}
+              height={58}
               placeholderColor={colors.borderStrong}
+              placeholderSize={Math.min(22, nameSize * 0.7)}
+            />
+            {/* Soft edge in case a very wide font still runs long. */}
+            <LinearGradient
+              pointerEvents="none"
+              colors={["rgba(255,255,255,0)", CARD_BG]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 0 }}
+              style={localStyles.nameFade}
             />
           </View>
-          <View style={localStyles.metaRow}>
-            <Pressable
-              onPress={() => onLicense(font.license)}
-              hitSlop={8}
-              style={[localStyles.licence, { backgroundColor: colors.surfaceTertiary }]}
-              testID={`font-license-${font.family}`}
-              accessibilityLabel={`Licence ${font.license_name}`}
-            >
-              <Text style={[localStyles.licenceText, { color: colors.onSurfaceSecondary }]}>{font.license}</Text>
-            </Pressable>
-            {locked ? (
-              <View style={[localStyles.pill, { backgroundColor: colors.brandTertiary }]}>
-                <Feather name="lock" size={10} color={colors.onBrandTertiary} />
-                <Text style={[localStyles.pillText, { color: colors.onBrandTertiary }]}>
-                  {TIER_INFO[font.min_tier as "author" | "studio" | "carpet"]?.name?.toUpperCase() ?? "LOCKED"}
-                </Text>
-              </View>
-            ) : isDefault ? (
-              <Animated.View entering={FadeIn.duration(200)} style={[localStyles.pill, { backgroundColor: colors.brandPrimary }]}>
-                <Feather name="check" size={10} color="#fff" />
-                <Text style={[localStyles.pillText, { color: "#fff" }]}>DEFAULT</Text>
-              </Animated.View>
-            ) : null}
-            <Text style={[localStyles.metaText, { color: colors.muted }]} numberOfLines={1}>
-              {font.description}
-            </Text>
-          </View>
+          <Pressable
+            onPress={() => onPreview(font)}
+            hitSlop={8}
+            style={({ pressed }) => [
+              localStyles.eye,
+              { backgroundColor: pressed ? colors.brandTertiary : MEE.orangeWash, borderColor: MEE.orangeLine },
+            ]}
+            testID={`font-preview-open-${font.family}`}
+            accessibilityLabel={`Preview ${font.family}`}
+          >
+            <Feather name="eye" size={17} color={colors.brandPrimary} />
+          </Pressable>
         </View>
-        <Pressable
-          onPress={() => onPreview(font)}
-          hitSlop={8}
-          style={({ pressed }) => [
-            localStyles.eye,
-            { backgroundColor: pressed ? colors.brandTertiary : colors.surfaceSecondary },
-          ]}
-          testID={`font-preview-open-${font.family}`}
-          accessibilityLabel={`Preview ${font.family}`}
-        >
-          <Feather name="eye" size={17} color={colors.brandPrimary} />
-        </Pressable>
+        <View style={localStyles.metaRow}>
+          <Text style={[localStyles.catTag, { color: MEE.lagoon }]}>
+            {(CAT_LABEL[font.category] ?? font.category).toUpperCase()}
+          </Text>
+          <View style={[localStyles.metaDot, { backgroundColor: colors.borderStrong }]} />
+          <Pressable
+            onPress={() => onLicense(font.license)}
+            hitSlop={8}
+            style={[localStyles.licence, { backgroundColor: MEE.lagoonTint }]}
+            testID={`font-license-${font.family}`}
+            accessibilityLabel={`Licence ${font.license_name}`}
+          >
+            <Text style={[localStyles.licenceText, { color: MEE.lagoonInk }]}>{licenceLabel(font.license).toUpperCase()}</Text>
+          </Pressable>
+          {locked ? (
+            <View style={[localStyles.pill, { backgroundColor: colors.brandTertiary }]}>
+              <Feather name="lock" size={10} color={colors.onBrandTertiary} />
+              <Text style={[localStyles.pillText, { color: colors.onBrandTertiary }]}>
+                {TIER_INFO[font.min_tier as "author" | "studio" | "carpet"]?.name?.toUpperCase() ?? "LOCKED"}
+              </Text>
+            </View>
+          ) : isDefault ? (
+            <Animated.View entering={FadeIn.duration(200)} style={[localStyles.pill, { backgroundColor: colors.brandPrimary }]}>
+              <Feather name="check" size={10} color="#fff" />
+              <Text style={[localStyles.pillText, { color: "#fff" }]}>YOUR DEFAULT</Text>
+            </Animated.View>
+          ) : null}
+        </View>
+        <Text style={[localStyles.cardDesc, { color: colors.onSurfaceTertiary }]} numberOfLines={1}>
+          {font.description}
+        </Text>
       </Squish>
     </View>
   );
@@ -937,7 +1003,7 @@ function DefaultHero({
   return (
     <Animated.View entering={FadeInDown.duration(380)} style={localStyles.heroWrap}>
       <LinearGradient
-        colors={[colors.brandSecondary, colors.brandPrimary, "#C2410C"]}
+        colors={[colors.brandSecondary, colors.brandPrimary, MEE.orangeDeep]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[localStyles.hero, { shadowColor: colors.brandPrimary }]}
@@ -1142,7 +1208,7 @@ function FilterSheet({
                 onPress={() => onChange(o)}
                 style={({ pressed }) => [
                   localStyles.filterRow,
-                  { borderColor: on ? colors.brandPrimary : colors.border, backgroundColor: on ? "#FFF7ED" : "#FFFFFF" },
+                  { borderColor: on ? colors.brandPrimary : colors.border, backgroundColor: on ? MEE.orangeWash : "#FFFFFF" },
                   pressed && !on && { backgroundColor: colors.surfaceSecondary },
                   n === 0 && !on && { opacity: 0.45 },
                 ]}
@@ -1298,18 +1364,10 @@ function PagePanel({
   }, [focus, focusKey, laidOut]);
   const glow = (k: PageFocus) =>
     lit === k ? { borderColor: colors.brandPrimary, borderWidth: 2 } : null;
-  const sizeIdx = Math.max(0, FONT_SIZES.indexOf(prefs.fontSize));
-  const setSize = (n: FontSize) => {
-    tap();
-    prefs.setFontSize(n);
-  };
-  const step = (d: number) => {
-    const next = FONT_SIZES[Math.min(FONT_SIZES.length - 1, Math.max(0, sizeIdx + d))];
-    if (next !== prefs.fontSize) setSize(next);
-  };
-  const maxMm = 356;
+
   const { width: screenW } = useWindowDimensions();
-  const sampleW = Math.min(700, screenW - SIDE * 2 - 30);
+  const sampleW = Math.round(Math.min(700, screenW) - SIDE * 2 - 30);
+  const densityScale = DENSITY_SCALE[prefs.density];
 
   return (
     <ScrollView
@@ -1317,78 +1375,71 @@ function PagePanel({
       contentContainerStyle={[localStyles.pageScroll, { paddingBottom: bottomPad }]}
       showsVerticalScrollIndicator={false}
     >
+      {/* Live page: every choice below changes it straight away. */}
+      <LivePage
+        page={prefs.pageSize}
+        size={prefs.fontSize}
+        density={densityScale}
+        colors={colors}
+      />
+
       {/* Text size */}
       <View style={[localStyles.panel, glow("size")]} onLayout={onPanel("size")}>
-        <PanelHead icon="type" title="Text size" hint="Body text in new documents" colors={colors} />
+        <View style={localStyles.panelHead}>
+          <View style={{ flex: 1 }}>
+            <Text style={[localStyles.panelTitle, { color: colors.onSurface }]}>Text size</Text>
+            <Text style={[localStyles.panelHint, { color: colors.muted }]} numberOfLines={1}>
+              Slide or tap a size
+            </Text>
+          </View>
+          <View style={localStyles.sizeBadge}>
+            <Text style={[localStyles.sizeNum, { color: colors.brandPrimary }]}>{prefs.fontSize}</Text>
+            <Text style={[localStyles.sizeUnit, { color: colors.brandPrimary }]}>pt</Text>
+          </View>
+        </View>
         {/* Drawn in the writer's default font, at the chosen size. */}
         <View style={localStyles.sample}>
           {prefs.fontFamily ? (
             <FontLine
               family={prefs.fontFamily}
               text="Your story starts here."
-              size={Math.round(prefs.fontSize * 1.33)}
+              size={Math.min(44, Math.round(prefs.fontSize * 1.33))}
               width={sampleW}
-              height={64}
+              height={66}
               placeholderColor={colors.borderStrong}
-              placeholderSize={prefs.fontSize}
+              placeholderSize={Math.min(30, prefs.fontSize)}
             />
           ) : (
-            <Text style={{ color: colors.onSurface, fontSize: prefs.fontSize, paddingLeft: 16 }} numberOfLines={1}>
+            <Text style={{ color: colors.onSurface, fontSize: prefs.fontSize, paddingLeft: TEXT_X }} numberOfLines={1}>
               Your story starts here.
             </Text>
           )}
         </View>
-        <View style={localStyles.stepRow}>
-          <StepBtn icon="minus" disabled={sizeIdx === 0} onPress={() => step(-1)} colors={colors} label="Smaller" />
-          <View style={localStyles.stepValue}>
-            <Text style={[localStyles.stepNum, { color: colors.onSurface }]}>{prefs.fontSize}</Text>
-            <Text style={[localStyles.stepUnit, { color: colors.muted }]}>pt</Text>
-          </View>
-          <StepBtn
-            icon="plus"
-            disabled={sizeIdx === FONT_SIZES.length - 1}
-            onPress={() => step(1)}
-            colors={colors}
-            label="Bigger"
-          />
-        </View>
-        <View style={localStyles.bars} testID="fonts-size-chips">
-          {FONT_SIZES.map((n, i) => {
-            const on = n === prefs.fontSize;
-            const h = 10 + (i / (FONT_SIZES.length - 1)) * 30;
-            return (
-              <Pressable
-                key={n}
-                onPress={() => setSize(n as FontSize)}
-                style={localStyles.barHit}
-                hitSlop={{ top: 8, bottom: 8 }}
-                testID={`size-chip-${n}`}
-                accessibilityLabel={`${n} point`}
-                accessibilityState={{ selected: on }}
-              >
-                <View
-                  style={[
-                    localStyles.bar,
-                    { height: h, backgroundColor: on ? colors.brandPrimary : i < sizeIdx ? "#FDBA74" : colors.surfaceTertiary },
-                  ]}
-                />
-                <Text style={[localStyles.barLabel, { color: on ? colors.brandPrimary : colors.muted }, on && { fontWeight: "800" }]}>
-                  {n}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <SizeSlider
+          value={prefs.fontSize}
+          onChange={(n) => {
+            tap();
+            prefs.setFontSize(n);
+          }}
+          colors={colors}
+        />
       </View>
 
       {/* Page size */}
       <View style={[localStyles.panel, glow("page")]} onLayout={onPanel("page")}>
-        <PanelHead icon="file" title="Page size" hint={PAGE_NOTE[prefs.pageSize]} colors={colors} />
+        <View style={localStyles.panelHead}>
+          <View style={{ flex: 1 }}>
+            <Text style={[localStyles.panelTitle, { color: colors.onSurface }]}>Page size</Text>
+            <Text style={[localStyles.panelHint, { color: colors.muted }]} numberOfLines={1}>
+              {PAGE_NOTE[prefs.pageSize]}
+            </Text>
+          </View>
+        </View>
         <View style={localStyles.pages} testID="fonts-page-chips">
           {PAGE_SIZES.map((p) => {
             const on = prefs.pageSize === p;
             const [w, h] = PAGE_MM[p];
-            const scale = 66 / maxMm;
+            const k = 58 / 356;
             return (
               <Squish
                 key={p}
@@ -1398,37 +1449,29 @@ function PagePanel({
                 }}
                 style={[
                   localStyles.pageTile,
-                  { borderColor: on ? colors.brandPrimary : colors.border, backgroundColor: on ? "#FFF7ED" : "#FFFFFF" },
+                  { borderColor: on ? colors.brandPrimary : colors.border, backgroundColor: on ? MEE.orangeWash : "#FFFFFF" },
                 ]}
                 testID={`page-chip-${p}`}
-                accessibilityLabel={`${p}, ${w} by ${h} millimetres`}
+                accessibilityLabel={`${p}, ${w} by ${h} millimetres${on ? ", selected" : ""}`}
               >
                 <View style={localStyles.pageStage}>
                   <View
                     style={[
                       localStyles.pageShape,
                       {
-                        width: w * scale,
-                        height: h * scale,
+                        width: w * k,
+                        height: h * k,
                         borderColor: on ? colors.brandPrimary : colors.borderStrong,
-                        backgroundColor: on ? "#FFFFFF" : colors.surfaceSecondary,
+                        backgroundColor: "#FFFFFF",
                       },
                     ]}
                   >
-                    {[0.7, 0.9, 0.8, 0.5].map((f, i) => (
-                      <View
-                        key={i}
-                        style={[
-                          localStyles.pageLine,
-                          { width: `${f * 100}%` as any, backgroundColor: on ? "#FDBA74" : colors.border },
-                        ]}
-                      />
-                    ))}
+                    {on ? <View style={[localStyles.pageFold, { backgroundColor: colors.brandPrimary }]} /> : null}
                   </View>
                 </View>
                 <Text style={[localStyles.tileTitle, { color: on ? colors.brandPrimary : colors.onSurface }]}>{p}</Text>
                 <Text style={[localStyles.tileSub, { color: colors.muted }]}>
-                  {w}×{h}
+                  {w}×{h} mm
                 </Text>
               </Squish>
             );
@@ -1438,96 +1481,323 @@ function PagePanel({
 
       {/* Density */}
       <View style={[localStyles.panel, glow("density")]} onLayout={onPanel("density")} testID="fonts-density-panel">
-        <PanelHead icon="align-justify" title="Template density" hint={DENSITY_DESCRIPTION[prefs.density]} colors={colors} />
-        <View style={localStyles.pages}>
-          {DENSITIES.map((d) => {
-            const on = prefs.density === d;
-            const s = DENSITY_SCALE[d];
-            return (
-              <Squish
-                key={d}
-                onPress={() => {
-                  tap();
-                  prefs.setDensity(d);
-                }}
-                style={[
-                  localStyles.pageTile,
-                  { borderColor: on ? colors.brandPrimary : colors.border, backgroundColor: on ? "#FFF7ED" : "#FFFFFF" },
-                ]}
-                testID={`density-chip-${d}`}
-              >
-                <View style={[localStyles.densityStage, { gap: 3 + (s - 0.9) * 40 }]}>
-                  {[1, 0.75, 0.9].map((f, i) => (
-                    <View
-                      key={i}
-                      style={{
-                        width: `${f * 100}%` as any,
-                        height: (i === 0 ? 7 : 4) * s,
-                        borderRadius: 2,
-                        backgroundColor: on ? (i === 0 ? colors.brandPrimary : "#FDBA74") : colors.borderStrong,
-                      }}
-                    />
-                  ))}
-                </View>
-                <Text style={[localStyles.tileTitle, { color: on ? colors.brandPrimary : colors.onSurface }]}>
-                  {DENSITY_LABEL[d]}
-                </Text>
-                <Text style={[localStyles.tileSub, { color: colors.muted }]}>×{s.toFixed(1)}</Text>
-              </Squish>
-            );
-          })}
+        <View style={localStyles.panelHead}>
+          <View style={{ flex: 1 }}>
+            <Text style={[localStyles.panelTitle, { color: colors.onSurface }]}>Template density</Text>
+            <Text style={[localStyles.panelHint, { color: colors.muted }]} numberOfLines={1}>
+              {DENSITY_DESCRIPTION[prefs.density]}
+            </Text>
+          </View>
         </View>
+        <DensitySwitch value={prefs.density} onChange={(d) => { tap(); prefs.setDensity(d); }} colors={colors} />
       </View>
 
       <View style={localStyles.pageNote}>
-        <Feather name="info" size={13} color={colors.muted} />
+        <Feather name="check-circle" size={13} color={MEE.lagoon} />
         <Text style={[localStyles.pageNoteText, { color: colors.muted }]}>
-          These are the starting settings for new documents. Saved automatically.
+          Saved automatically. Used for every new document.
         </Text>
       </View>
     </ScrollView>
   );
 }
 
-function PanelHead({ icon, title, hint, colors }: { icon: string; title: string; hint: string; colors: ThemeColors }) {
+// Pseudo-random but stable line lengths, so the mini page reads like text.
+const LINE_PATTERN = [0.96, 0.92, 0.98, 0.9, 0.95, 0.62, 0.97, 0.93, 0.88, 0.99, 0.94, 0.45];
+
+/** A to-scale page that redraws as text size, page size and density change. */
+function LivePage({
+  page,
+  size,
+  density,
+  colors,
+}: {
+  page: PageSize;
+  size: number;
+  density: number;
+  colors: ThemeColors;
+}) {
+  const [wMm, hMm] = PAGE_MM[page];
+  const PAGE_H = 232;
+  const pxPerMm = PAGE_H / hMm;
+  const pageW = wMm * pxPerMm;
+  const marginMm = 20;
+  const pitchMm = size * 0.3528 * 1.45 * density; // line height in mm
+  const pitch = pitchMm * pxPerMm;
+  const bodyTop = marginMm * pxPerMm + pitch * 2.6; // after a heading
+  const lines = Math.max(1, Math.floor((PAGE_H - bodyTop - marginMm * pxPerMm) / pitch));
+  const textWMm = wMm - marginMm * 2;
+  const totalLines = Math.max(1, Math.floor((hMm - marginMm * 2) / pitchMm));
+  const wordsPerLine = textWMm / (size * 0.3528 * density * 0.5 * 6);
+  const words = Math.round((totalLines * wordsPerLine) / 10) * 10;
+
+  const w = useSharedValue(pageW);
+  useEffect(() => {
+    w.value = withSpring(pageW, { damping: 18, stiffness: 200 });
+  }, [pageW, w]);
+  const pageStyle = useAnimatedStyle(() => ({ width: w.value }));
+
   return (
-    <View style={localStyles.panelHead}>
-      <View style={[localStyles.panelIcon, { backgroundColor: colors.brandTertiary }]}>
-        <Feather name={icon as any} size={15} color={colors.brandPrimary} />
+    <View style={localStyles.panel} testID="fonts-live-page">
+      <View style={localStyles.panelHead}>
+        <View style={{ flex: 1 }}>
+          <Text style={[localStyles.panelTitle, { color: colors.onSurface }]}>Your page</Text>
+          <Text style={[localStyles.panelHint, { color: colors.muted }]} numberOfLines={1}>
+            Drawn to scale, updates as you choose
+          </Text>
+        </View>
       </View>
-      <View style={{ flex: 1 }}>
-        <Text style={[localStyles.panelTitle, { color: colors.onSurface }]}>{title}</Text>
-        <Text style={[localStyles.panelHint, { color: colors.muted }]} numberOfLines={1}>
-          {hint}
-        </Text>
+      <LinearGradient colors={[MEE.orangeWash, MEE.orangeTint]} style={localStyles.stage}>
+        <Animated.View style={[localStyles.livePage, { height: PAGE_H }, pageStyle]}>
+          <View style={{ paddingHorizontal: marginMm * pxPerMm, paddingTop: marginMm * pxPerMm }}>
+            <View
+              style={{
+                width: "58%",
+                height: Math.max(3, pitch * 0.95),
+                borderRadius: 2,
+                backgroundColor: colors.brandPrimary,
+                marginBottom: pitch * 1.65,
+              }}
+            />
+            {Array.from({ length: lines }).map((_, i) => (
+              <View
+                key={i}
+                style={{
+                  width: `${LINE_PATTERN[i % LINE_PATTERN.length] * 100}%` as any,
+                  height: Math.max(1, pitch * 0.4),
+                  marginBottom: pitch - Math.max(1, pitch * 0.4),
+                  borderRadius: 1,
+                  backgroundColor: i % 12 === 11 ? "transparent" : "#CFCAC2",
+                }}
+              />
+            ))}
+          </View>
+        </Animated.View>
+      </LinearGradient>
+      <View style={localStyles.stats}>
+        <Stat value={`${wMm} × ${hMm}`} label="mm" colors={colors} />
+        <Stat value={`≈ ${totalLines}`} label="lines a page" colors={colors} />
+        <Stat value={`≈ ${words}`} label="words a page" colors={colors} />
       </View>
     </View>
   );
 }
 
-function StepBtn({
-  icon,
-  onPress,
-  disabled,
-  colors,
-  label,
-}: {
-  icon: string;
-  onPress: () => void;
-  disabled: boolean;
-  colors: ThemeColors;
-  label: string;
-}) {
+function Stat({ value, label, colors }: { value: string; label: string; colors: ThemeColors }) {
   return (
-    <Squish
-      onPress={onPress}
-      disabled={disabled}
-      to={0.88}
-      style={[localStyles.stepBtn, { backgroundColor: colors.brandTertiary }, disabled && { opacity: 0.4 }]}
-      accessibilityLabel={label}
+    <View style={[localStyles.stat, { backgroundColor: colors.surfaceSecondary }]}>
+      <Text style={[localStyles.statValue, { color: colors.onSurface }]} numberOfLines={1}>
+        {value}
+      </Text>
+      <Text style={[localStyles.statLabel, { color: colors.muted }]} numberOfLines={1}>
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+const KNOB = 30;
+
+/** Snapping slider across FONT_SIZES: drag the knob or tap a stop. */
+function SizeSlider({
+  value,
+  onChange,
+  colors,
+}: {
+  value: number;
+  onChange: (n: FontSize) => void;
+  colors: ThemeColors;
+}) {
+  const n = FONT_SIZES.length;
+  const [w, setW] = useState(0);
+  const span = Math.max(1, w - KNOB);
+  const idx = Math.max(0, FONT_SIZES.indexOf(value as FontSize));
+  const x = useSharedValue(0);
+  const last = useSharedValue(idx);
+  const dragging = useSharedValue(0);
+  useEffect(() => {
+    last.value = idx;
+    if (!dragging.value) x.value = withSpring((idx / (n - 1)) * span, { damping: 20, stiffness: 260 });
+  }, [idx, span, n, x, last, dragging]);
+
+  const pick = useCallback((i: number) => onChange(FONT_SIZES[i]), [onChange]);
+
+  const toIndex = (px: number) => {
+    "worklet";
+    const t = Math.min(1, Math.max(0, (px - KNOB / 2) / span));
+    return Math.round(t * (n - 1));
+  };
+  const pan = Gesture.Pan()
+    .activeOffsetX([-4, 4])
+    .failOffsetY([-12, 12])
+    .onBegin(() => {
+      dragging.value = 1;
+    })
+    .onUpdate((e) => {
+      x.value = Math.min(span, Math.max(0, e.x - KNOB / 2));
+      const i = toIndex(e.x);
+      if (i !== last.value) {
+        last.value = i;
+        runOnJS(pick)(i);
+      }
+    })
+    .onFinalize(() => {
+      dragging.value = 0;
+      x.value = withSpring((last.value / (n - 1)) * span, { damping: 20, stiffness: 260 });
+    });
+  const tapG = Gesture.Tap().onEnd((e) => {
+    const i = toIndex(e.x);
+    x.value = withSpring((i / (n - 1)) * span, { damping: 20, stiffness: 260 });
+    if (i !== last.value) {
+      last.value = i;
+      runOnJS(pick)(i);
+    }
+  });
+  const gesture = Gesture.Race(pan, tapG);
+
+  const knob = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+  const fill = useAnimatedStyle(() => ({ width: x.value + KNOB / 2 }));
+
+  return (
+    <View>
+      <View style={localStyles.sliderEnds}>
+        <Text style={[localStyles.endSmall, { color: colors.muted }]}>A</Text>
+        <Text style={[localStyles.endBig, { color: colors.muted }]}>A</Text>
+      </View>
+      <GestureDetector gesture={gesture}>
+        <View
+          style={localStyles.slider}
+          onLayout={(e) => setW(e.nativeEvent.layout.width)}
+          testID="fonts-size-chips"
+          accessibilityRole="adjustable"
+          accessibilityLabel={`Text size ${value} point`}
+          accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+          onAccessibilityAction={(ev) => {
+            const d = ev.nativeEvent.actionName === "increment" ? 1 : -1;
+            const i = Math.min(n - 1, Math.max(0, idx + d));
+            if (i !== idx) pick(i);
+          }}
+        >
+          <View style={[localStyles.track, { backgroundColor: colors.surfaceTertiary }]} />
+          {w > 0 ? (
+            <>
+              <Animated.View style={[localStyles.trackFill, fill]}>
+                <LinearGradient
+                  colors={[MEE.orangeSoft, colors.brandPrimary]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 0 }}
+                  style={StyleSheet.absoluteFill}
+                />
+              </Animated.View>
+              {FONT_SIZES.map((s, i) => (
+                <View
+                  key={s}
+                  pointerEvents="none"
+                  style={[
+                    localStyles.stop,
+                    {
+                      left: KNOB / 2 + (i / (n - 1)) * span - 2,
+                      backgroundColor: i <= idx ? "rgba(255,255,255,0.9)" : colors.borderStrong,
+                    },
+                  ]}
+                  testID={`size-chip-${s}`}
+                />
+              ))}
+              <Animated.View pointerEvents="none" style={[localStyles.knob, { borderColor: colors.brandPrimary }, knob]}>
+                <View style={[localStyles.knobDot, { backgroundColor: colors.brandPrimary }]} />
+              </Animated.View>
+            </>
+          ) : null}
+        </View>
+      </GestureDetector>
+      <View style={localStyles.stopLabels}>
+        {FONT_SIZES.map((s, i) => (
+          <Pressable
+            key={s}
+            onPress={() => pick(i)}
+            hitSlop={{ top: 6, bottom: 6 }}
+            style={[
+              localStyles.stopLabelHit,
+              w > 0 ? { left: KNOB / 2 + (i / (n - 1)) * span - 14 } : { opacity: 0 },
+            ]}
+            accessibilityLabel={`${s} point`}
+          >
+            <Text
+              style={[
+                localStyles.stopLabel,
+                { color: i === idx ? colors.brandPrimary : colors.muted },
+                i === idx && { fontWeight: "800" },
+              ]}
+            >
+              {s}
+            </Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}
+
+const DENSITY_ICON: Record<Density, number> = { compact: 3, comfortable: 5, roomy: 7 };
+
+function DensitySwitch({
+  value,
+  onChange,
+  colors,
+}: {
+  value: Density;
+  onChange: (d: Density) => void;
+  colors: ThemeColors;
+}) {
+  const [w, setW] = useState(0);
+  const idx = Math.max(0, DENSITIES.indexOf(value));
+  const segW = w > 0 ? (w - 8) / DENSITIES.length : 0;
+  const x = useSharedValue(0);
+  useEffect(() => {
+    x.value = withSpring(idx * segW, { damping: 20, stiffness: 240, overshootClamping: true });
+  }, [idx, segW, x]);
+  const pill = useAnimatedStyle(() => ({ transform: [{ translateX: x.value }] }));
+  return (
+    <View
+      style={[localStyles.dSwitch, { backgroundColor: colors.surfaceSecondary }]}
+      onLayout={(e) => setW(e.nativeEvent.layout.width)}
     >
-      <Feather name={icon as any} size={18} color={colors.brandPrimary} />
-    </Squish>
+      {segW > 0 ? (
+        <Animated.View style={[localStyles.dPill, { width: segW, borderColor: MEE.orangeLine }, pill]} />
+      ) : null}
+      {DENSITIES.map((d) => {
+        const on = d === value;
+        const gap = DENSITY_ICON[d] / 2;
+        return (
+          <Pressable
+            key={d}
+            onPress={() => onChange(d)}
+            style={localStyles.dItem}
+            testID={`density-chip-${d}`}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: on }}
+          >
+            <View style={{ gap, width: 22, height: 16, justifyContent: "center" }}>
+              {[1, 0.7, 0.9].map((f, i) => (
+                <View
+                  key={i}
+                  style={{
+                    width: `${f * 100}%` as any,
+                    height: 2.5,
+                    borderRadius: 1.25,
+                    backgroundColor: on ? colors.brandPrimary : colors.borderStrong,
+                  }}
+                />
+              ))}
+            </View>
+            <Text style={[localStyles.dLabel, { color: on ? colors.brandPrimary : colors.onSurfaceSecondary }]}>
+              {DENSITY_LABEL[d]}
+            </Text>
+            <Text style={[localStyles.dSub, { color: colors.muted }]}>×{DENSITY_SCALE[d].toFixed(1)}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }
 
@@ -1779,7 +2049,7 @@ const stylesFor = (colors: ThemeColors) =>
       borderRadius: 17,
       borderWidth: 1.5,
       borderColor: colors.brandPrimary,
-      backgroundColor: "#FFF7ED",
+      backgroundColor: MEE.orangeWash,
     },
     activeFilterText: { color: colors.brandPrimary, fontSize: 13.5, fontWeight: "800" },
     catText: { color: colors.onSurfaceSecondary, fontSize: 13.5, fontWeight: "700" },
@@ -1815,7 +2085,7 @@ const stylesFor = (colors: ThemeColors) =>
       borderWidth: 1,
       borderStyle: "dashed",
       borderColor: colors.brandPrimary,
-      backgroundColor: "#FFF7ED",
+      backgroundColor: MEE.orangeWash,
     },
     upsellIcon: {
       width: 34,
@@ -2007,71 +2277,125 @@ const localStyles = StyleSheet.create({
   },
 
   // Font cards
-  cardSlot: { height: FONT_H, paddingHorizontal: SIDE, paddingRight: SIDE + 10, paddingBottom: 10 },
+  cardSlot: { height: FONT_H, paddingHorizontal: SIDE, paddingRight: SIDE + 10, paddingBottom: 12 },
   card: {
     flex: 1,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    paddingLeft: 4,
-    paddingRight: 10,
-    borderRadius: 18,
+    paddingRight: 12,
+    paddingBottom: 12,
+    borderRadius: 20,
     borderWidth: 1,
     backgroundColor: CARD_BG,
+    justifyContent: "space-between",
     ...SHADOW,
   },
-  cardDefault: { borderWidth: 1.5, shadowColor: "#EA580C", shadowOpacity: 0.18 },
-  cardBody: { flex: 1, minWidth: 0, justifyContent: "center" },
-  nameClip: { height: 42, overflow: "hidden" },
-  metaRow: { flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 16, marginTop: 1 },
-  metaText: { fontSize: 12, flexShrink: 1, marginTop: 3 },
-  licence: { paddingHorizontal: 7, height: 18, borderRadius: 9, justifyContent: "center", marginTop: 3 },
-  licenceText: { fontSize: 9.5, fontWeight: "800", letterSpacing: 0.5 },
-  pill: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 7, height: 18, borderRadius: 9, marginTop: 3 },
-  pillText: { fontSize: 9.5, fontWeight: "800", letterSpacing: 0.5 },
-  eye: { width: 38, height: 38, borderRadius: 19, alignItems: "center", justifyContent: "center" },
+  cardDefault: { borderWidth: 1.5, shadowColor: MEE.orange, shadowOpacity: 0.2 },
+  cardTop: { flexDirection: "row", alignItems: "center", paddingTop: 4 },
+  nameClip: { height: 58, overflow: "hidden", flexShrink: 1 },
+  nameFade: { position: "absolute", right: 0, top: 0, bottom: 0, width: 18 },
+  metaRow: { flexDirection: "row", alignItems: "center", gap: 7, paddingLeft: TEXT_X },
+  catTag: { fontSize: 10.5, fontWeight: "800", letterSpacing: 1.2 },
+  metaDot: { width: 3, height: 3, borderRadius: 1.5 },
+  cardDesc: { fontSize: 12.5, paddingLeft: TEXT_X, marginTop: 4 },
+  licence: { paddingHorizontal: 8, height: 20, borderRadius: 10, justifyContent: "center" },
+  licenceText: { fontSize: 9.5, fontWeight: "800", letterSpacing: 0.6 },
+  pill: { flexDirection: "row", alignItems: "center", gap: 3, paddingHorizontal: 8, height: 20, borderRadius: 10 },
+  pillText: { fontSize: 9.5, fontWeight: "800", letterSpacing: 0.6 },
+  eye: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", borderWidth: 1, marginLeft: "auto" as any },
 
   // Page & size
   pageScroll: { paddingHorizontal: SIDE, paddingTop: 10, gap: 14, width: "100%", maxWidth: 760, alignSelf: "center" },
   panel: {
-    padding: 14,
-    borderRadius: 22,
+    padding: 16,
+    borderRadius: 24,
     borderWidth: 1,
     borderColor: "rgba(0,0,0,0.05)",
     backgroundColor: "#FFFFFF",
-    gap: 12,
+    gap: 14,
     ...SHADOW,
   },
   panelHead: { flexDirection: "row", alignItems: "center", gap: 10 },
   panelIcon: { width: 32, height: 32, borderRadius: 11, alignItems: "center", justifyContent: "center" },
-  panelTitle: { fontSize: 15.5, fontWeight: "800" },
-  panelHint: { fontSize: 12, marginTop: 1 },
+  panelTitle: { fontSize: 17, fontWeight: "800", letterSpacing: -0.3 },
+  panelHint: { fontSize: 12.5, marginTop: 2 },
+  stage: { height: 262, borderRadius: 18, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  livePage: {
+    backgroundColor: "#FFFFFF",
+    borderRadius: 4,
+    overflow: "hidden",
+    shadowColor: "#2B1B14",
+    shadowOpacity: 0.16,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 6,
+  },
+  stats: { flexDirection: "row", gap: 8 },
+  stat: { flex: 1, borderRadius: 14, paddingVertical: 9, alignItems: "center" },
+  statValue: { fontSize: 14.5, fontWeight: "800", letterSpacing: -0.2 },
+  statLabel: { fontSize: 10.5, fontWeight: "600", marginTop: 1 },
+  sizeBadge: { flexDirection: "row", alignItems: "baseline", gap: 2 },
+  sizeNum: { fontSize: 30, fontWeight: "800", letterSpacing: -1 },
+  sizeUnit: { fontSize: 13, fontWeight: "800" },
   sample: {
-    height: 84,
-    borderRadius: 14,
+    height: 78,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: "rgba(0,0,0,0.06)",
     backgroundColor: CARD_BG,
     justifyContent: "center",
     overflow: "hidden",
   },
-  stepRow: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 22 },
-  stepBtn: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
-  stepValue: { flexDirection: "row", alignItems: "baseline", gap: 3, minWidth: 70, justifyContent: "center" },
-  stepNum: { fontSize: 34, fontWeight: "800", letterSpacing: -1 },
-  stepUnit: { fontSize: 14, fontWeight: "700" },
-  bars: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", height: 62 },
-  barHit: { flex: 1, alignItems: "center", justifyContent: "flex-end", gap: 5 },
-  bar: { width: 10, borderRadius: 5 },
-  barLabel: { fontSize: 10, fontWeight: "600" },
+  sliderEnds: { flexDirection: "row", justifyContent: "space-between", alignItems: "flex-end", paddingHorizontal: 4, marginBottom: 2 },
+  endSmall: { fontSize: 12, fontWeight: "700" },
+  endBig: { fontSize: 20, fontWeight: "700" },
+  slider: { height: 40, justifyContent: "center" },
+  track: { position: "absolute", left: KNOB / 2, right: KNOB / 2, height: 8, borderRadius: 4 },
+  trackFill: { position: "absolute", left: 0, height: 8, borderRadius: 4, overflow: "hidden" },
+  stop: { position: "absolute", width: 4, height: 4, borderRadius: 2 },
+  knob: {
+    position: "absolute",
+    left: 0,
+    width: KNOB,
+    height: KNOB,
+    borderRadius: KNOB / 2,
+    borderWidth: 2.5,
+    backgroundColor: "#FFFFFF",
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: "#2B1B14",
+    shadowOpacity: 0.2,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
+  },
+  knobDot: { width: 8, height: 8, borderRadius: 4 },
+  stopLabels: { height: 18, marginTop: 2 },
+  stopLabelHit: { position: "absolute", width: 28, alignItems: "center" },
+  stopLabel: { fontSize: 10.5, fontWeight: "600" },
   pages: { flexDirection: "row", gap: 8 },
-  pageTile: { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 16, borderWidth: 1.5 },
-  pageStage: { height: 72, justifyContent: "flex-end", alignItems: "center", marginBottom: 6 },
-  pageShape: { borderWidth: 1.5, borderRadius: 4, paddingTop: 7, paddingHorizontal: 5, gap: 4 },
-  pageLine: { height: 2.5, borderRadius: 1.25 },
-  densityStage: { width: "62%" as any, height: 52, justifyContent: "center", marginBottom: 6 },
-  tileTitle: { fontSize: 13.5, fontWeight: "800" },
-  tileSub: { fontSize: 10.5, fontWeight: "600", marginTop: 1 },
+  pageTile: { flex: 1, alignItems: "center", paddingVertical: 12, borderRadius: 18, borderWidth: 1.5 },
+  pageStage: { height: 62, justifyContent: "flex-end", alignItems: "center", marginBottom: 8 },
+  pageShape: { borderWidth: 1.5, borderRadius: 3, overflow: "hidden" },
+  pageFold: { position: "absolute", left: 4, right: 4, top: 5, height: 3, borderRadius: 1.5 },
+  tileTitle: { fontSize: 14, fontWeight: "800" },
+  tileSub: { fontSize: 10, fontWeight: "600", marginTop: 2 },
+  dSwitch: { flexDirection: "row", borderRadius: 20, padding: 4, height: 92 },
+  dPill: {
+    position: "absolute",
+    top: 4,
+    left: 4,
+    bottom: 4,
+    borderRadius: 16,
+    borderWidth: 1.5,
+    backgroundColor: "#FFFFFF",
+    shadowColor: "#2B1B14",
+    shadowOpacity: 0.1,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
+  },
+  dItem: { flex: 1, alignItems: "center", justifyContent: "center", gap: 6 },
+  dLabel: { fontSize: 13.5, fontWeight: "800" },
+  dSub: { fontSize: 10.5, fontWeight: "600", marginTop: -3 },
   pageNote: { flexDirection: "row", alignItems: "center", gap: 6, justifyContent: "center", paddingHorizontal: 10 },
   pageNoteText: { fontSize: 12, textAlign: "center", flexShrink: 1 },
 
@@ -2092,8 +2416,8 @@ const localStyles = StyleSheet.create({
   sheetEyebrow: { fontSize: 10, fontWeight: "800", letterSpacing: 1.6 },
   sheetTitle: { fontSize: 22, fontWeight: "800", letterSpacing: -0.4, marginTop: 1 },
   sheetClose: { width: 34, height: 34, borderRadius: 17, alignItems: "center", justifyContent: "center" },
-  specimen: { marginLeft: -12, paddingVertical: 4 },
-  specimenRule: { height: StyleSheet.hairlineWidth, marginVertical: 10, marginLeft: 12 },
+  specimen: { marginLeft: -TEXT_X, paddingVertical: 4 },
+  specimenRule: { height: StyleSheet.hairlineWidth, marginVertical: 10, marginLeft: TEXT_X },
   sheetDesc: { fontSize: 13.5, lineHeight: 19, marginTop: 8 },
   sheetLicence: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10, paddingVertical: 4 },
   sheetLicenceText: { fontSize: 12.5, fontWeight: "600" },
