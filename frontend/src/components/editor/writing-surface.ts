@@ -257,6 +257,19 @@ body {
   background: var(--mee-accent-soft); border: 0; border-radius: 999px; padding: 8px 14px; min-height: 34px;
 }
 @media print { .pell-content .mee-cover-tools { display: none !important; } }
+/* A cover page is shown like the exported page: laid out at its 940px
+   design width, page shaped (940 x 1216 = 816 x 1056), zoomed to the
+   full width of the page and running edge to edge. */
+.pell-content > section.mee-cover:not(.mee-cover-frame) {
+  zoom: var(--mee-cover-zoom, 0.4);
+  width: 940px !important;
+  max-width: none !important;
+  min-height: 1216px !important;
+  height: auto !important;
+  aspect-ratio: auto !important;
+  box-sizing: border-box;
+  margin: 0 calc(-1 * var(--mee-pad-x) / var(--mee-cover-zoom, 0.4)) calc(18px / var(--mee-cover-zoom, 0.4)) !important;
+}
 .pell-content section.mee-cover h1,
 .pell-content section.mee-cover h2 { overflow-wrap: normal; word-break: normal; hyphens: manual; text-wrap: balance; }
 
@@ -286,21 +299,17 @@ html.mee-st .pell-content .mee-page-break-marker {
 }
 /* A cover page is its own sheet: it fills the page edge to edge, page
    shaped, and gets no paper (the sheets script leaves it plain). */
-html.mee-st .pell-content > section.mee-cover[data-mee-bleed] {
-  max-width: none !important;
-  width: auto !important;
-  margin-left: calc(-1 * var(--mee-pad-x)) !important;
-  margin-right: calc(-1 * var(--mee-pad-x)) !important;
-  aspect-ratio: 816 / 1056 !important;
-  box-sizing: border-box;
-}
-html.mee-st .pell-content > section.mee-cover[data-mee-bleed="top"] { margin-top: calc(-1 * (var(--mee-frame-y) + 4px)) !important; }
-html.mee-st .pell-content > section.mee-cover[data-mee-bleed="mid"] { margin-top: calc(-1 * (var(--mee-frame-y) + 6px)) !important; }
-html.mee-st .pell-content > section.mee-cover[data-mee-bleed-end] { margin-bottom: calc(-1 * (var(--mee-frame-y) + 8px)) !important; }
+html.mee-st .pell-content > section.mee-cover[data-mee-bleed="top"] { margin-top: calc(-1 * (var(--mee-frame-y) + 4px) / var(--mee-cover-zoom, 0.4)) !important; }
+html.mee-st .pell-content > section.mee-cover[data-mee-bleed="mid"] { margin-top: calc(-1 * (var(--mee-frame-y) + 6px) / var(--mee-cover-zoom, 0.4)) !important; }
+html.mee-st .pell-content > section.mee-cover[data-mee-bleed-end] { margin-bottom: calc(-1 * (var(--mee-frame-y) + 8px) / var(--mee-cover-zoom, 0.4)) !important; }
+/* On paper the "Remove cover page" chip sits in the cover's top-right
+   corner, clear of the title. */
 html.mee-st .pell-content > .mee-cover-tools {
-  position: absolute; left: var(--mee-pad-x); right: var(--mee-pad-x); z-index: 3; margin: 10px auto 0 !important;
+  position: absolute; left: 10px; right: 10px; z-index: 3;
+  justify-content: flex-end; max-width: none;
+  margin: calc(8px - var(--mee-frame-y)) 0 0 !important;
 }
-html.mee-st .pell-content > .mee-cover-tools .mee-ct-label { background: rgba(255,255,255,0.85); padding: 4px 8px; border-radius: 999px; }
+html.mee-st .pell-content > .mee-cover-tools .mee-ct-label { display: none; }
 #mee-sheets .mee-sheet.mee-sheet-cover { background: transparent; background-image: none !important; box-shadow: 0 6px 18px rgba(0,0,0,0.10); }
 #mee-sheets { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 0; pointer-events: none; }
 #mee-sheets .mee-sheet {
@@ -380,6 +389,9 @@ export const SURFACE_SCRIPT = `(() => {
       var el = root();
       if (!el) return;
       var cs = getComputedStyle(el);
+      // Covers are drawn at their 940px design width and zoomed to fill
+      // the page width, so they look exactly like the exported page.
+      if (el.clientWidth > 0) document.documentElement.style.setProperty('--mee-cover-zoom', (el.clientWidth / 940).toFixed(4));
       var avail = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
       var f = Math.max(0.35, Math.min(1, avail / FIT_DESIGN));
       var g = f * 0.85;
@@ -408,6 +420,9 @@ export const SURFACE_SCRIPT = `(() => {
       {
         for (var i = 0; i < nodes.length; i++) {
           var n = nodes[i], st = n.style, out = [];
+          // Cover pages are not re-proportioned: they are shown at their
+          // real design size and zoomed to the page (see CSS).
+          if (n.closest && n.closest('section.mee-cover:not(.mee-cover-frame)')) continue;
           f = coverF(n);
           if (f >= 1) continue;
           g = f * 0.85;
