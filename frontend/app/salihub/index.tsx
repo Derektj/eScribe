@@ -22,6 +22,7 @@
 // Everything visual lives in src/games/salihub/hub/ so the screen
 // file keeps only state and flow.
 
+import { RotationVeil } from "@/src/games/salihub/rotation";
 import { Stack, router } from "expo-router";
 import * as Haptics from "expo-haptics";
 import React, {
@@ -899,6 +900,7 @@ export default function SalihubScreen() {
         slotCount={slotCount}
         pickedSlugs={picks}
       />
+      <RotationVeil color="#FBF3E8" />
     </SafeAreaView>
   );
 }

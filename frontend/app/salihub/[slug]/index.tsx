@@ -16,6 +16,7 @@
 // (src/games/salihub/hub/theme.ts), so it looks the same on every
 // phone and does not depend on the app-wide theme.
 
+import { RotationVeil } from "@/src/games/salihub/rotation";
 import { LinearGradient } from "expo-linear-gradient";
 import {
   Stack,
@@ -926,6 +927,7 @@ export default function SalihubGameScreen() {
           }}
         />
       ) : null}
+      <RotationVeil color="#FBF3E8" />
       <StartDoors
         slug={game.slug}
         accent={game.accent}

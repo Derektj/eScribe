@@ -35,7 +35,8 @@ import { gameBySlug } from "@/src/games/registry";
 import { LinearGradient } from "expo-linear-gradient";
 
 import { ArtStage, HERO, HeroArt } from "@/src/games/salihub/art";
-import { playIntroSoft } from "@/src/games/salihub/intro";
+import { RotationVeil } from "@/src/games/salihub/rotation";
+import { startListLoop, stopListLoop } from "@/src/games/salihub/intro";
 import { feel } from "@/src/games/salihub/feel";
 import { useLoop } from "@/src/games/salihub/heroes/motion";
 import { font } from "@/src/games/salihub/hub/theme";
@@ -442,9 +443,11 @@ export function MissionSheet({
   const [progress, setProgress] = useState<MissionProgress | null>(progressNow(slug));
   const [picked, setPicked] = useState<Mission | null>(null);
   const [shown] = useState(() => new Animated.Value(0));
-  // The game's own theme, faded in softly under the list.
+  // The game's own theme loops softly under the list until Start
+  // (or the list closes), with no audible restart.
   useEffect(() => {
-    playIntroSoft(slug);
+    startListLoop(slug);
+    return () => stopListLoop(slug);
   }, [slug]);
 
   useEffect(() => {
@@ -507,6 +510,7 @@ export function MissionSheet({
           }}
         />
       )}
+      <RotationVeil color={k.T.bg[1]} />
     </Animated.View>
   );
 }
