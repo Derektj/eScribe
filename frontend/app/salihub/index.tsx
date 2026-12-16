@@ -23,7 +23,7 @@
 // file keeps only state and flow.
 
 import { RotationVeil } from "@/src/games/salihub/rotation";
-import { Stack, router } from "expo-router";
+import { Stack, router, useFocusEffect } from "expo-router";
 import * as Haptics from "expo-haptics";
 import React, {
   useCallback,
@@ -33,7 +33,6 @@ import React, {
   useState,
 } from "react";
 import {
-  ActivityIndicator,
   Animated,
   Easing,
   Platform,
@@ -114,9 +113,10 @@ const MAX_CONTENT_W = 520;
 // Below this first-screen height the Elite row moves into the header
 // (ribbon icon) so the wheel keeps its size on small phones.
 const COMPACT_BELOW = 640;
-// The loading card stays at least this long the first time the hub
-// opens in an app session, so it reads as a title card, not a flash.
-const LOADER_MIN_MS = 900;
+// The loading card plays on every arrival at the hub and stays at
+// least this long after its wheel has built, so it reads as a title
+// card, not a flash. Return visits in a session build faster.
+const LOADER_HOLD_MS = { first: 450, again: 250 };
 let loaderSeenThisSession = false;
 const SHORT_BELOW = 560;
 const SHORT_WHEEL = 280;
@@ -243,21 +243,44 @@ export default function SalihubScreen() {
   }
   const wheelSize = wheelLock?.size ?? fitWheel;
   const [reveal] = useState(() => new Animated.Value(0));
-  const [minPassed, setMinPassed] = useState(loaderSeenThisSession);
+  const [minPassed, setMinPassed] = useState(false);
+  const [loaderReturning, setLoaderReturning] = useState(
+    loaderSeenThisSession,
+  );
+  const [loaderRun, setLoaderRun] = useState(0);
   // The minimum is counted from when the card has actually appeared
   // on screen, not from mount (the first render can take a while).
   const [loaderShown, setLoaderShown] = useState(false);
   useEffect(() => {
     if (minPassed || !loaderShown) return;
-    const id = setTimeout(() => setMinPassed(true), LOADER_MIN_MS);
+    const id = setTimeout(
+      () => setMinPassed(true),
+      loaderReturning ? LOADER_HOLD_MS.again : LOADER_HOLD_MS.first,
+    );
     return () => clearTimeout(id);
-  }, [minPassed, loaderShown]);
+  }, [minPassed, loaderShown, loaderReturning]);
   const onLoaderShown = useCallback(() => setLoaderShown(true), []);
-  const [loaderMounted, setLoaderMounted] = useState(!loaderSeenThisSession);
+  const [loaderMounted, setLoaderMounted] = useState(true);
   const onLoaderGone = useCallback(() => {
     loaderSeenThisSession = true;
     setLoaderMounted(false);
   }, []);
+  // Coming back to the hub (from a start page, a game, anywhere)
+  // plays the loading card again. The first focus is the mount itself.
+  const focusedOnce = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (!focusedOnce.current) {
+        focusedOnce.current = true;
+        return;
+      }
+      setLoaderReturning(true);
+      setLoaderShown(false);
+      setMinPassed(false);
+      setLoaderMounted(true);
+      setLoaderRun((r) => r + 1);
+    }, []),
+  );
   // ---- First-time tour ----------------------------------------------------
   const stageRef = useRef<React.ComponentRef<typeof View>>(null);
   const picksRef = useRef<React.ComponentRef<typeof View>>(null);
@@ -695,13 +718,24 @@ export default function SalihubScreen() {
     </View>
   );
 
+  // Keyed, so the same loader keeps playing when the page behind it
+  // becomes ready (no restart, no plain spinner first).
+  const loaderEl = loaderMounted ? (
+    <HubLoader
+      key={`loader-${loaderRun}`}
+      returning={loaderReturning}
+      visible={!(ready && wheelLock != null && minPassed)}
+      fontsReady={fontsReady}
+      onGone={onLoaderGone}
+      onShown={onLoaderShown}
+    />
+  ) : null;
+
   if (!ready) {
     return (
       <SafeAreaView style={styles.screen} edges={["bottom"]}>
         <Stack.Screen options={screenOptions} />
-        <View style={styles.loading}>
-          <ActivityIndicator color={hub.brand} />
-        </View>
+        {loaderEl}
       </SafeAreaView>
     );
   }
@@ -880,14 +914,7 @@ export default function SalihubScreen() {
         onDone={finishTour}
       />
 
-      {loaderMounted ? (
-        <HubLoader
-          visible={!(ready && wheelLock != null && minPassed)}
-          fontsReady={fontsReady}
-          onGone={onLoaderGone}
-          onShown={onLoaderShown}
-        />
-      ) : null}
+      {loaderEl}
 
       {confettiAccent ? (
         <ConfettiBurst
@@ -912,7 +939,6 @@ export default function SalihubScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: hub.ground },
-  loading: { flex: 1, alignItems: "center", justifyContent: "center" },
   scroll: { flex: 1 },
   scrollContent: { alignItems: "center", backgroundColor: hub.ground },
   column: { flexGrow: 1 },
