@@ -46,7 +46,9 @@ export const WRITING_SURFACE_CSS = `
   --mee-rule-strong: rgba(28, 28, 26, 0.24);
   --mee-size: 16px;
   --mee-lh: 1.6;
-  --mee-pad-x: 22px;
+  /* Margins grow on wide screens (iPad, phone on its side) so lines
+     stay a comfortable ~70 characters instead of running wall to wall. */
+  --mee-pad-x: max(22px, calc((100vw - 720px) / 2));
 }
 html, body { background: var(--mee-paper); }
 body {
@@ -230,7 +232,7 @@ body {
 
 /* Cover pages: text sits above the ornaments, and big words wrap
    between words instead of splitting into single letters. */
-.pell-content section.mee-cover { max-width: 100%; }
+.pell-content section.mee-cover { max-width: min(100%, 520px); margin-left: auto !important; margin-right: auto !important; }
 /* A cover keeps a page shape (so ornaments pinned to its corners and
    bottom don't pile onto the title) and grows if the text needs it. */
 .pell-content section.mee-cover:not(.mee-cover-frame) { aspect-ratio: 1 / 1.36; height: auto; }
@@ -244,7 +246,7 @@ body {
 }
 .pell-content .mee-cover-tools {
   display: flex; align-items: center; justify-content: space-between;
-  margin: 2px 0 8px; font-family: -apple-system, system-ui, sans-serif;
+  margin: 2px auto 8px; max-width: 520px; font-family: -apple-system, system-ui, sans-serif;
   user-select: none; -webkit-user-select: none;
 }
 .pell-content .mee-ct-label {
@@ -320,6 +322,7 @@ export const SURFACE_SCRIPT = `(() => {
     //     body text stays readable and easy to tap into.
     var FIT_DESIGN = 600;   // width at which nothing needs to change
     var fitStyle = null;
+    var fitTick = 0;
     function fit() {
       var el = root();
       if (!el) return;
@@ -336,9 +339,25 @@ export const SURFACE_SCRIPT = `(() => {
       var nodes = el.querySelectorAll('[style]');
       var id = 0;
       el.querySelectorAll('[data-mee-fit]').forEach(function (n) { n.removeAttribute('data-mee-fit'); });
-      if (f < 1) {
+      // Covers are capped narrower than the page on wide screens, so
+      // they scale against their own width.
+      var coverF = function (n) {
+        var c = n.closest && n.closest('section.mee-cover');
+        if (!c) return f;
+        if (c.__meeF === undefined || c.__meeFTick !== fitTick) {
+          c.__meeF = Math.max(0.35, Math.min(1, (c.getBoundingClientRect().width || avail) / FIT_DESIGN));
+          c.__meeFTick = fitTick;
+        }
+        return Math.min(f, c.__meeF);
+      };
+      fitTick += 1;
+      var gBase = g;
+      {
         for (var i = 0; i < nodes.length; i++) {
           var n = nodes[i], st = n.style, out = [];
+          f = coverF(n);
+          if (f >= 1) continue;
+          g = f * 0.85;
           var fsRatio = 0;
           var fsRaw = st.getPropertyValue('font-size');
           var fsm = /^(-?[0-9.]+)px$/.exec(fsRaw.trim());
@@ -383,8 +402,10 @@ export const SURFACE_SCRIPT = `(() => {
           }
         }
       }
+      f = Math.max(0.35, Math.min(1, avail / FIT_DESIGN));
+      g = gBase;
       fitStyle.textContent = rules.join(' ');
-      unstack(el, f < 1);
+      unstack(el, true);
       coverTools(el);
     }
     // A small "Remove cover page" chip above each cover, so a cover that

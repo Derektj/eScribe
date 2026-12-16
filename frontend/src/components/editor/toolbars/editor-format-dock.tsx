@@ -320,7 +320,9 @@ function EditorFormatDockBase({
 }
 
 const useStyles = makeStyles((colors) => ({
-  outer: { paddingHorizontal: 10, paddingTop: 6 },
+  // Centred and capped on wide screens (iPad, phone on its side) so
+  // the dock sits under the page instead of stretching edge to edge.
+  outer: { paddingHorizontal: 10, paddingTop: 6, width: "100%", maxWidth: 780, alignSelf: "center" },
   dock: {
     flexDirection: "row",
     alignItems: "center",
