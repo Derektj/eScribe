@@ -31,6 +31,7 @@
 //     12s to shake. Score weighted by corridor accuracy × fuel
 //     remaining × L2-lock bonus.
 
+import { onAction, publishTelemetry, resetTelemetry } from "./hud/bus";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutChangeEvent,
@@ -155,6 +156,11 @@ export type SpaceCanvasProps = {
   // so Mission 04's re-entry branches on what the writer really did.
   coordsLocked?: boolean | null;
   onMissionEnd?: (run: MissionRun) => void;
+  // The new landscape HUD (src/games/space/hud) draws the controls,
+  // readouts and Lock Earth button, and the launch is played before
+  // the game by SpaceLaunch. When set: no in-game launch pad, no
+  // cockpit frame, no coord-lock card, and readouts go to the HUD bus.
+  externalHud?: boolean;
 };
 
 export type MissionRun = {
@@ -170,6 +176,21 @@ export type MissionRun = {
 
 // Reason text used when a mission's last level is survived.
 export const MISSION_CLEARED = "Mission cleared.";
+// One short objective per level for the HUD's mission line.
+const MISSION_LINES: Record<number, string> = {
+  1: "Clear the launch",
+  2: "Lock Earth's coordinates",
+  3: "Hold your line through the rocks",
+  4: "Dodge the satellites",
+  5: "Shake off the hitchhiker",
+  6: "Clear the debris field",
+  7: "Ride out the quasar bursts",
+  8: "Thread the wreckage",
+  9: "Fight the black hole's pull",
+  10: "Fly the dark by sound",
+  11: "Slip past the hive, quietly",
+  12: "Re-enter on your saved fix",
+};
 const TOUCHDOWN = "Touchdown. Home coordinates matched.";
 // Shield given when a mission starts past Level 1 (seconds).
 const START_SHIELD_SEC = 3;
@@ -180,8 +201,12 @@ export default function SpaceCanvas({
   mission,
   coordsLocked,
   onMissionEnd,
+  externalHud = false,
 }: SpaceCanvasProps) {
-  const firstLevel = mission?.first ?? 1;
+  // With the external launch, Level 1 (the launch) has already been
+  // flown by the time the game shows, so a run from L1 opens in orbit.
+  const firstLevel =
+    externalHud && (mission?.first ?? 1) === 1 ? 2 : (mission?.first ?? 1);
   const mgc = useMGC();
   const beeps = useBeeps();
 
@@ -201,6 +226,13 @@ export default function SpaceCanvas({
   const [phase, setPhase] = useState<"launch" | "play">(
     firstLevel > 1 ? "play" : "launch",
   );
+  // Tell the console the run starts in orbit (L2) after the launch.
+  useEffect(() => {
+    if (externalHud && firstLevel === 2 && (mission?.first ?? 1) === 1) {
+      mgc.setLevel(2);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [countdown, setCountdown] = useState(5);
   const [, setFrame] = useState(0);
 
@@ -230,14 +262,16 @@ export default function SpaceCanvas({
   const [gameOver, setGameOver] = useState<string | null>(null);
   // Short banner that flashes when a new mechanic kicks in.
   const [mechanicBanner, setMechanicBanner] = useState<string | null>(null);
-  const mechanicBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mechanicBannerTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
 
   // Life-loss banner — flashes "-1 LIFE" with the hit kind the
   // instant anything shaves a life off the HUD. Kept for ~1.4s then
   // cleared so the next hit can re-trigger cleanly.
-  const [lifeLoss, setLifeLoss] = useState<
-    { id: number; kind: string } | null
-  >(null);
+  const [lifeLoss, setLifeLoss] = useState<{ id: number; kind: string } | null>(
+    null,
+  );
   const lifeLossTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const triggerLifeLoss = useCallback((kind: string) => {
     if (lifeLossTimerRef.current) clearTimeout(lifeLossTimerRef.current);
@@ -314,7 +348,7 @@ export default function SpaceCanvas({
   // null = untouched, true = player locked it, false = ignored (arm
   // the fatal error for level 8).
   const coordsLockedRef = useRef<boolean | null>(
-    firstLevel > 2 ? coordsLocked ?? null : null,
+    firstLevel > 2 ? (coordsLocked ?? null) : null,
   );
   const coordPromptStartRef = useRef(0);
   const coordPromptActiveRef = useRef(false);
@@ -447,7 +481,10 @@ export default function SpaceCanvas({
     if (touchdownFlourish <= 0) return;
     const start = nowSeconds();
     const i = setInterval(() => {
-      const remaining = Math.max(0, TOUCHDOWN_FLOURISH_SEC - (nowSeconds() - start));
+      const remaining = Math.max(
+        0,
+        TOUCHDOWN_FLOURISH_SEC - (nowSeconds() - start),
+      );
       setTouchdownFlourish(remaining);
       if (remaining <= 0) {
         clearInterval(i);
@@ -504,9 +541,10 @@ export default function SpaceCanvas({
   // starts (or when the writer jumps via +/-). We track the last
   // flashed level in a ref so switching levels mid-flash cleanly
   // restarts the sequence without React re-entry loops.
-  const [levelFlash, setLevelFlash] = useState<{ n: number; step: number } | null>(
-    null,
-  );
+  const [levelFlash, setLevelFlash] = useState<{
+    n: number;
+    step: number;
+  } | null>(null);
   const lastFlashedLevelRef = useRef(0);
   useEffect(() => {
     if (phase !== "play") return;
@@ -520,7 +558,8 @@ export default function SpaceCanvas({
       setLevelFlash({ n: levelN, step: i });
       i++;
       if (i < 6) timers.push(setTimeout(tick, 260));
-      else timers.push(setTimeout(() => !cancelled && setLevelFlash(null), 300));
+      else
+        timers.push(setTimeout(() => !cancelled && setLevelFlash(null), 300));
     };
     tick();
     return () => {
@@ -553,7 +592,10 @@ export default function SpaceCanvas({
     o2IncidentArmedRef.current = true;
     // Reset streak window — hot streaks are per-level so we don't
     // credit a L2 blip to L9's bh survival.
-    streakWindowRef.current = { start: elapsedRef.current, score: scoreRef.current };
+    streakWindowRef.current = {
+      start: elapsedRef.current,
+      score: scoreRef.current,
+    };
 
     if (levelN === 2) {
       coordPromptActiveRef.current = true;
@@ -567,7 +609,11 @@ export default function SpaceCanvas({
 
     if (levelN === 5) {
       creaturesRef.current = [
-        { id: nextSpriteIdRef.current++, side: "top", born: elapsedRef.current },
+        {
+          id: nextSpriteIdRef.current++,
+          side: "top",
+          born: elapsedRef.current,
+        },
       ];
       shakeEnergyRef.current = 0;
       shakeNeededRef.current = SHAKE_THRESHOLD_L5;
@@ -582,8 +628,16 @@ export default function SpaceCanvas({
       // still get the "navigating debris, feeling confident…" moment.
       const t = setTimeout(() => {
         creaturesRef.current = [
-          { id: nextSpriteIdRef.current++, side: "left", born: elapsedRef.current },
-          { id: nextSpriteIdRef.current++, side: "right", born: elapsedRef.current },
+          {
+            id: nextSpriteIdRef.current++,
+            side: "left",
+            born: elapsedRef.current,
+          },
+          {
+            id: nextSpriteIdRef.current++,
+            side: "right",
+            born: elapsedRef.current,
+          },
         ];
         shakeEnergyRef.current = 0;
         shakeNeededRef.current = SHAKE_THRESHOLD_L6;
@@ -634,7 +688,13 @@ export default function SpaceCanvas({
       // what's going on here" moment before the first ping.
       l10NextSwarmAtRef.current =
         elapsedRef.current + 2 + pseudo(elapsedRef.current * 1e3) * 1.0;
-      l10SwarmRef.current = { active: false, firedAt: 0, dir: 1, resolved: true, outcome: null };
+      l10SwarmRef.current = {
+        active: false,
+        firedAt: 0,
+        dir: 1,
+        resolved: true,
+        outcome: null,
+      };
       l10SwarmActiveRef.current = false;
       l10DodgedRef.current = 0;
       l10HitRef.current = 0;
@@ -682,7 +742,7 @@ export default function SpaceCanvas({
       flashMechanicBanner(branch ? "RE-ENTRY · LOCKED" : "RE-ENTRY · BLIND");
       beeps.play("warn");
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [levelN, phase]);
 
   // --- Lifecycle: launch sequence -----------------------------------
@@ -718,7 +778,7 @@ export default function SpaceCanvas({
     // window to match so the writer sees the grind + sparks + light
     // bleed exactly as the doors part.
     const HATCH_OPEN_START = 0.38;
-    const HATCH_OPEN_END = 0.50;
+    const HATCH_OPEN_END = 0.5;
     const tick = (t: number) => {
       // --- Arming gate: hold everything until the writer opens
       // the throttle. We keep calling RAF so `paused` is respected,
@@ -763,7 +823,10 @@ export default function SpaceCanvas({
         else beeps.play("launch");
       }
       // Ascent progress (0→1) begins once the countdown hits zero.
-      const ascent = Math.max(0, Math.min(1, (elapsed - COUNTDOWN_SEC) / ASCENT_SEC));
+      const ascent = Math.max(
+        0,
+        Math.min(1, (elapsed - COUNTDOWN_SEC) / ASCENT_SEC),
+      );
       launchProgressRef.current = ascent;
       // Rumble haptics — tick ~8×/s during the first 2s after
       // ignition (i.e. elapsed >= COUNTDOWN_SEC). Gives the capsule
@@ -787,10 +850,7 @@ export default function SpaceCanvas({
       // when the doors first begin to move, then fast
       // selection-ticks for the duration so it reads as
       // scraping metal.
-      if (
-        ascent >= HATCH_OPEN_START &&
-        ascent <= HATCH_OPEN_END + 0.05
-      ) {
+      if (ascent >= HATCH_OPEN_START && ascent <= HATCH_OPEN_END + 0.05) {
         if (!hatchStartSeen) {
           hatchStartSeen = true;
           beeps.play("launch"); // deep thud + heavy haptic
@@ -837,7 +897,7 @@ export default function SpaceCanvas({
     return () => {
       if (raf != null) cancelAnimationFrame(raf);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, briefingPending]);
 
   // --- Layout --------------------------------------------------------
@@ -881,7 +941,13 @@ export default function SpaceCanvas({
     bhClosestXRef.current = 1;
     // L10 reset
     l10NextSwarmAtRef.current = 0;
-    l10SwarmRef.current = { active: false, firedAt: 0, dir: 1, resolved: true, outcome: null };
+    l10SwarmRef.current = {
+      active: false,
+      firedAt: 0,
+      dir: 1,
+      resolved: true,
+      outcome: null,
+    };
     l10SwarmActiveRef.current = false;
     l10DodgedRef.current = 0;
     l10HitRef.current = 0;
@@ -1037,6 +1103,54 @@ export default function SpaceCanvas({
     setCoordPromptOpen(false);
   }, []);
 
+  // --- New HUD link -------------------------------------------------
+  // The HUD's Lock Earth button calls the same lock as the old card.
+  const lockCoordsRef = useRef(lockCoords);
+  useEffect(() => {
+    lockCoordsRef.current = lockCoords;
+  }, [lockCoords]);
+  useEffect(() => {
+    if (!externalHud) return;
+    resetTelemetry();
+    const off = onAction((a) => {
+      if (a === "lockEarth" && coordPromptActiveRef.current) {
+        lockCoordsRef.current();
+      }
+    });
+    // Readouts, five times a second (cheap; the HUD only re-renders
+    // when a shown value changes).
+    const id = setInterval(() => {
+      const lvl = levelNRef.current;
+      const lockOpen = coordPromptActiveRef.current;
+      const secs = lockOpen
+        ? Math.max(
+            0,
+            Math.ceil(
+              COORD_WINDOW_SEC -
+                (elapsedRef.current - coordPromptStartRef.current),
+            ),
+          )
+        : Math.max(0, Math.ceil(LEVEL_DURATION - levelTimerRef.current));
+      publishTelemetry({
+        line: lockOpen
+          ? "Lock Earth's coordinates"
+          : (MISSION_LINES[lvl] ?? levelSpec(lvl).name),
+        secs,
+        urgent: lockOpen || secs <= 5,
+        o2: Math.round(oxygenRef.current * 100) / 100,
+        alt: Math.round(380 + (0.5 - shipYRef.current) * 120 + lvl * 18),
+        lockOpen,
+        progress:
+          Math.round(Math.min(1, levelTimerRef.current / LEVEL_DURATION) * 50) /
+          50,
+      });
+    }, 200);
+    return () => {
+      off();
+      clearInterval(id);
+    };
+  }, [externalHud]);
+
   const triggerGameOver = useCallback(
     (msg: string) => {
       // Guard against re-entry — a late sprite collision landing on
@@ -1115,7 +1229,15 @@ export default function SpaceCanvas({
       const moments: BestMoment[] = [];
 
       const l10Stat = statsRef.current.get(10) as
-        | (LevelStat & { l10?: { dist: number; perfect: number; over: number; mult: number; bonus: number } })
+        | (LevelStat & {
+            l10?: {
+              dist: number;
+              perfect: number;
+              over: number;
+              mult: number;
+              bonus: number;
+            };
+          })
         | undefined;
       if (l10Stat?.l10) {
         const x = l10Stat.l10;
@@ -1125,18 +1247,40 @@ export default function SpaceCanvas({
         });
       }
       const l11Stat = statsRef.current.get(11) as
-        | (LevelStat & { l11?: { silence: number; peak: number; result: string | null; bonus: number } })
+        | (LevelStat & {
+            l11?: {
+              silence: number;
+              peak: number;
+              result: string | null;
+              bonus: number;
+            };
+          })
         | undefined;
       if (l11Stat?.l11) {
         const x = l11Stat.l11;
-        const burn = x.result === "clean" ? "CLEAN" : x.result === "weak" ? "WEAK" : x.result === "late" ? "LATE" : "—";
+        const burn =
+          x.result === "clean"
+            ? "CLEAN"
+            : x.result === "weak"
+              ? "WEAK"
+              : x.result === "late"
+                ? "LATE"
+                : "—";
         moments.push({
           label: "TAGON HIVE",
           detail: `${Math.floor(x.silence)}s silent · ${burn} burn · +${x.bonus}`,
         });
       }
       const l12Stat = statsRef.current.get(12) as
-        | (LevelStat & { l12?: { accuracy: number; fuel: number; branch: boolean; scan: number; bonus: number } })
+        | (LevelStat & {
+            l12?: {
+              accuracy: number;
+              fuel: number;
+              branch: boolean;
+              scan: number;
+              bonus: number;
+            };
+          })
         | undefined;
       if (l12Stat?.l12) {
         const x = l12Stat.l12;
@@ -1265,9 +1409,10 @@ export default function SpaceCanvas({
       score: recap.finalScore,
       maxLevel: recap.maxLevel,
       ink: recap.stats.reduce((n, s) => n + s.inkCollected, 0),
-      coordsLocked: recap.maxLevel >= 2 && mission.first <= 2
-        ? coordsLockedRef.current
-        : undefined,
+      coordsLocked:
+        recap.maxLevel >= 2 && mission.first <= 2
+          ? coordsLockedRef.current
+          : undefined,
     });
   }, [mission, onMissionEnd, gameOver, recap]);
 
@@ -1286,18 +1431,24 @@ export default function SpaceCanvas({
       // can calmly read + tap LOCK IT without dodging simultaneously.
       const isPaused = ctrlRef.current?.paused === true;
       if (
-        !fatalMsgRef.current
-        && phase === "play"
-        && !briefingPendingRef.current
-        && !l12BranchModalOpenRef.current
-        && !coordPromptOpenRef.current
-        && !isPaused
-        && !enteringRef.current
-      ) step(dt);
+        !fatalMsgRef.current &&
+        phase === "play" &&
+        !briefingPendingRef.current &&
+        !l12BranchModalOpenRef.current &&
+        // With the new HUD the lock is a button you press mid-flight,
+        // so the world keeps moving and the 15 s window ticks down.
+        (externalHud || !coordPromptOpenRef.current) &&
+        !isPaused &&
+        !enteringRef.current
+      )
+        step(dt);
       // Advance the touchdown-flourish clock regardless of pause
       // gates so the star-trails overlay animates smoothly.
       if (touchdownFlourishRef.current > 0) {
-        touchdownFlourishRef.current = Math.max(0, touchdownFlourishRef.current - dt);
+        touchdownFlourishRef.current = Math.max(
+          0,
+          touchdownFlourishRef.current - dt,
+        );
       }
       setFrame((f) => (f + 1) & 0xffff);
       raf = requestAnimationFrame(tick);
@@ -1306,7 +1457,7 @@ export default function SpaceCanvas({
     return () => {
       if (raf != null) cancelAnimationFrame(raf);
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, briefingPending]);
 
   function step(dt: number) {
@@ -1389,7 +1540,7 @@ export default function SpaceCanvas({
     // level's `startThrottle` floor already keeps slow play from
     // bottoming out at high levels, and sprite budgets scale too,
     // so the play field feels measurably faster per level.
-    const levelSpeedMult = 1 + (levelNRef.current - 1) * 0.10;
+    const levelSpeedMult = 1 + (levelNRef.current - 1) * 0.1;
     // Base scroll rate boosted to 0.95 (was 0.65) so the throttle
     // lever reads as a real accelerator — pushing full throttle
     // under forward now sends the viewport rushing visibly, which
@@ -1412,11 +1563,12 @@ export default function SpaceCanvas({
     shipRotRef.current += (targetRot - shipRotRef.current) * clamp01(dt * 18);
 
     // --- L9 gravity --------------------------------------------
-    if (spec.theme === "black-hole") tickBlackHoleGravity(dt, effectiveThrottle, floor);
-
+    if (spec.theme === "black-hole")
+      tickBlackHoleGravity(dt, effectiveThrottle, floor);
 
     // Invuln cooldown
-    if (invulnRef.current > 0) invulnRef.current = Math.max(0, invulnRef.current - dt);
+    if (invulnRef.current > 0)
+      invulnRef.current = Math.max(0, invulnRef.current - dt);
 
     // Base per-level score
     scoreRef.current += spec.scoreRate * effectiveThrottle * dt;
@@ -1424,7 +1576,6 @@ export default function SpaceCanvas({
 
     // --- Creature drill (L5 / L6) --------------------------------
     tickCreatureDrill(dt, c, levelN);
-
 
     // NOTE: a legacy L9 closest-approach tracker used to live here
     // and compared `shipXRef.current` against `bhClosestXRef.current`
@@ -1463,7 +1614,11 @@ export default function SpaceCanvas({
   // All refs/setters are closed over from the component scope.  //
   // ─────────────────────────────────────────────────────────── //
 
-  function tickBlackHoleGravity(dt: number, effectiveThrottle: number, floor: number) {
+  function tickBlackHoleGravity(
+    dt: number,
+    effectiveThrottle: number,
+    floor: number,
+  ) {
     const dx = BH_CENTER_NX - shipXRef.current;
     const dy = BH_CENTER_NY - shipYRef.current;
     // Softened squared distance (keeps pull finite near the core).
@@ -1475,11 +1630,11 @@ export default function SpaceCanvas({
     // full-throttle resist can beat.
     const l9Time = l9SurvivedRef.current;
     const ramp = clamp01(l9Time / BH_RAMP_SEC);
-    const rawPull = BH_GRAV_STRENGTH * ramp / Math.max(d2, 0.02);
+    const rawPull = (BH_GRAV_STRENGTH * ramp) / Math.max(d2, 0.02);
     const pullMag = Math.min(rawPull, BH_PULL_MAX);
     // Pull vector points from ship → BH center.
-    const pullX = (dx * invD) * pullMag;
-    const pullY = (dy * invD) * pullMag;
+    const pullX = dx * invD * pullMag;
+    const pullY = dy * invD * pullMag;
     // Resist points AWAY from BH. Only throttle ABOVE the level's
     // throttle floor contributes — otherwise passive players (sitting
     // at the floor) get free resist and never die.
@@ -1487,8 +1642,8 @@ export default function SpaceCanvas({
       (effectiveThrottle - floor) / Math.max(0.001, 1 - floor),
     );
     const resistMag = throttleAboveFloor * BH_RESIST_STRENGTH;
-    const resistX = (-dx * invD) * resistMag;
-    const resistY = (-dy * invD) * resistMag;
+    const resistX = -dx * invD * resistMag;
+    const resistY = -dy * invD * resistMag;
     shipXRef.current = clamp(
       0.05,
       shipXRef.current + (pullX + resistX) * dt,
@@ -1520,56 +1675,61 @@ export default function SpaceCanvas({
   }
 
   function tickCreatureDrill(dt: number, c: MGCControlState, levelN: number) {
-  if (creaturesRef.current.length > 0) {
-    // Oxygen leaks faster per creature.
-    const leak = OXYGEN_LEAK_PER_SEC * creaturesRef.current.length;
-    oxygenRef.current = Math.max(0, oxygenRef.current - leak * dt);
-    if (oxygenRef.current <= 0) {
-      triggerGameOver("Oxygen depleted. Mission end.");
+    if (creaturesRef.current.length > 0) {
+      // Oxygen leaks faster per creature.
+      const leak = OXYGEN_LEAK_PER_SEC * creaturesRef.current.length;
+      oxygenRef.current = Math.max(0, oxygenRef.current - leak * dt);
+      if (oxygenRef.current <= 0) {
+        triggerGameOver("Oxygen depleted. Mission end.");
+      }
+      // Build shake-energy from control deltas.
+      const dP = Math.abs(c.pitch - lastCtrlRef.current.pitch);
+      const dB = Math.abs(c.bank - lastCtrlRef.current.bank);
+      shakeEnergyRef.current = Math.max(
+        0,
+        shakeEnergyRef.current +
+          (dP + dB) * SHAKE_GAIN -
+          SHAKE_DECAY_PER_SEC * dt,
+      );
+      if (shakeEnergyRef.current >= shakeNeededRef.current) {
+        // Shake the critter(s) loose.
+        const shakenCount = creaturesRef.current.length;
+        creaturesRef.current = [];
+        shakeEnergyRef.current = 0;
+        setEvasiveActive(false);
+        beeps.play("chime");
+        // Short recovery bonus + oxygen refill begins next frame.
+        scoreRef.current += 20;
+        mgc.setHud({ score: Math.floor(scoreRef.current) });
+        const st = statsRef.current.get(levelN);
+        if (st) st.creaturesShaken += shakenCount;
+      }
+    } else if (oxygenRef.current < 1) {
+      // Auto-repair kicks in once no creatures remain.
+      oxygenRef.current = Math.min(
+        1,
+        oxygenRef.current + OXYGEN_REFILL_PER_SEC * dt,
+      );
     }
-    // Build shake-energy from control deltas.
-    const dP = Math.abs(c.pitch - lastCtrlRef.current.pitch);
-    const dB = Math.abs(c.bank - lastCtrlRef.current.bank);
-    shakeEnergyRef.current = Math.max(
-      0,
-      shakeEnergyRef.current + (dP + dB) * SHAKE_GAIN - SHAKE_DECAY_PER_SEC * dt,
-    );
-    if (shakeEnergyRef.current >= shakeNeededRef.current) {
-      // Shake the critter(s) loose.
-      const shakenCount = creaturesRef.current.length;
-      creaturesRef.current = [];
-      shakeEnergyRef.current = 0;
-      setEvasiveActive(false);
-      beeps.play("chime");
-      // Short recovery bonus + oxygen refill begins next frame.
-      scoreRef.current += 20;
-      mgc.setHud({ score: Math.floor(scoreRef.current) });
+
+    // Oxygen incident tracking — a single incident is "O₂ dropped
+    // below 50% then recovered above 70%", so two separate dips in
+    // the same level count as two incidents.
+    if (oxygenRef.current < 0.5 && o2IncidentArmedRef.current) {
+      o2IncidentArmedRef.current = false;
       const st = statsRef.current.get(levelN);
-      if (st) st.creaturesShaken += shakenCount;
+      if (st) {
+        st.o2Low = true;
+        st.o2Incidents += 1;
+      }
+    } else if (oxygenRef.current > 0.7 && !o2IncidentArmedRef.current) {
+      o2IncidentArmedRef.current = true;
     }
-  } else if (oxygenRef.current < 1) {
-    // Auto-repair kicks in once no creatures remain.
-    oxygenRef.current = Math.min(1, oxygenRef.current + OXYGEN_REFILL_PER_SEC * dt);
-  }
 
-  // Oxygen incident tracking — a single incident is "O₂ dropped
-  // below 50% then recovered above 70%", so two separate dips in
-  // the same level count as two incidents.
-  if (oxygenRef.current < 0.5 && o2IncidentArmedRef.current) {
-    o2IncidentArmedRef.current = false;
-    const st = statsRef.current.get(levelN);
-    if (st) {
-      st.o2Low = true;
-      st.o2Incidents += 1;
-    }
-  } else if (oxygenRef.current > 0.7 && !o2IncidentArmedRef.current) {
-    o2IncidentArmedRef.current = true;
-  }
+    // Closest approach to the black hole — surfaces as a best moment.
+    // (moved into the gravity block; this stub remains for clarity.)
 
-  // Closest approach to the black hole — surfaces as a best moment.
-  // (moved into the gravity block; this stub remains for clarity.)
-
-  lastCtrlRef.current = { pitch: c.pitch, bank: c.bank };
+    lastCtrlRef.current = { pitch: c.pitch, bank: c.bank };
   }
 
   function tickQuasarBursts() {
@@ -1592,30 +1752,30 @@ export default function SpaceCanvas({
   }
 
   function updateBurstsAndCull(dt: number): number {
-  const safe = size ?? { w: 1, h: 1 };
-  const shipPxX = shipXRef.current * safe.w;
-  const shipPxY = shipYRef.current * safe.h;
-  const nextBursts: Burst[] = [];
-  let burstHits = 0;
-  for (const b of burstsRef.current) {
-    b.x += b.vx * dt;
-    b.y += b.vy * dt;
-    if (b.x < -0.1 || b.y > 1.1 || elapsedRef.current - b.born > 6) continue;
-    const bx = b.x * safe.w;
-    const by = b.y * safe.h;
-    const dx = bx - shipPxX;
-    const dy = by - shipPxY;
-    if (dx * dx + dy * dy < (SHIP_RADIUS + 10) * (SHIP_RADIUS + 10)) {
-      if (invulnRef.current <= 0) {
-        burstHits += 1;
-        invulnRef.current = INVULN_SECONDS;
-        triggerLifeLoss("QUASAR BURST");
-        continue;
+    const safe = size ?? { w: 1, h: 1 };
+    const shipPxX = shipXRef.current * safe.w;
+    const shipPxY = shipYRef.current * safe.h;
+    const nextBursts: Burst[] = [];
+    let burstHits = 0;
+    for (const b of burstsRef.current) {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      if (b.x < -0.1 || b.y > 1.1 || elapsedRef.current - b.born > 6) continue;
+      const bx = b.x * safe.w;
+      const by = b.y * safe.h;
+      const dx = bx - shipPxX;
+      const dy = by - shipPxY;
+      if (dx * dx + dy * dy < (SHIP_RADIUS + 10) * (SHIP_RADIUS + 10)) {
+        if (invulnRef.current <= 0) {
+          burstHits += 1;
+          invulnRef.current = INVULN_SECONDS;
+          triggerLifeLoss("QUASAR BURST");
+          continue;
+        }
       }
+      nextBursts.push(b);
     }
-    nextBursts.push(b);
-  }
-  burstsRef.current = nextBursts;
+    burstsRef.current = nextBursts;
     return burstHits;
   }
 
@@ -1626,178 +1786,175 @@ export default function SpaceCanvas({
     effectiveThrottle: number,
     spec: ReturnType<typeof levelSpec>,
   ) {
-  if (worldDir > 0 && effectiveThrottle > 0.05 && spec.sprites) {
-    // GIANT sprites — these fill the viewport so the writer can
-    // actually see what they're dodging: big rocks 130–180 px,
-    // small rocks 65–90 px, satellites 75–105 px, debris 48–68 px.
-    // Collision radii follow sp.size automatically.
-    // Hazard sprite sizes reduced so no obstacle at peak scale
-    // exceeds ~1/3 of the viewport height. With the perspective
-    // render multiplier capped at 1.3, these mins/maxes keep
-    // every asteroid / debris at <= ~110 px on a 390 px tall
-    // viewport, leaving room on either side for the ship to
-    // weave through.
-    maybeSpawn("inkwell", spec.sprites.inkwell, 10, "ink", 18);
-    maybeSpawn("asteroidLarge", spec.sprites.asteroidLarge, 65, "rock-l", 85);
-    maybeSpawn("asteroidSmall", spec.sprites.asteroidSmall, 32, "rock-s", 46);
-    maybeSpawn("satellite", spec.sprites.satellite, 42, "sat", 58);
-    maybeSpawn("debris", spec.sprites.debris, 28, "debris", 40);
-  }
-  }
-
-  function collideAndCullSprites(burstHits: number, levelN: number, dt: number) {
-  const safe = size ?? { w: 1, h: 1 };
-  const shipPxX = shipXRef.current * safe.w;
-  const shipPxY = shipYRef.current * safe.h;
-  const nextSprites: Sprite[] = [];
-  let hudScoreDelta = 0;
-  let hudLivesDelta = -burstHits;
-
-  for (const sp of spritesRef.current) {
-    if (sp.kind === "sat") sp.y += sp.satVy * dt;
-    const screenNx = sp.wx - scrollRef.current;
-    // Perspective mapping: things far ahead (screenNx near 1.6
-    // at spawn) read as small specks near the horizon line; as
-    // the ship closes the gap (screenNx → 0) they rush downward
-    // and swell to full size. Matches the render path below so
-    // collision radii line up with what the writer actually sees.
-    const depth = Math.max(0, 1 - screenNx);         // 0 far → 1 at ship, >1 past
-    const perspY = Math.pow(Math.max(0, depth), 1.9); // non-linear rush
-    const sx = sp.y * safe.w;
-    const sy = perspY * safe.h;
-    // Scale from a tiny speck at spawn up to full sp.size at the
-    // ship, with a touch of over-shoot for sprites that drift
-    // past so they look like they whooshed by.
-    const scale = 0.12 + Math.min(1.3, depth * 1.25);
-    if (
-      sy < -60 ||
-      sy > safe.h + 60 ||
-      sp.y < -0.1 ||
-      sp.y > 1.1
-    ) continue;
-    if (elapsedRef.current - sp.born > 14) continue;
-
-    // Danger ping — the first time a hazard enters the visible
-    // viewport fire a soft alert so the writer gets an audio
-    // heads-up a beat before their eye catches the silhouette.
-    // Inkwells are score pickups, not hazards; skip them.
-    if (
-      !sp.pinged
-      && sp.kind !== "ink"
-      && screenNx < 1.0
-      && screenNx > 0.6
-    ) {
-      sp.pinged = true;
-      beeps.play("alert");
+    if (worldDir > 0 && effectiveThrottle > 0.05 && spec.sprites) {
+      // GIANT sprites — these fill the viewport so the writer can
+      // actually see what they're dodging: big rocks 130–180 px,
+      // small rocks 65–90 px, satellites 75–105 px, debris 48–68 px.
+      // Collision radii follow sp.size automatically.
+      // Hazard sprite sizes reduced so no obstacle at peak scale
+      // exceeds ~1/3 of the viewport height. With the perspective
+      // render multiplier capped at 1.3, these mins/maxes keep
+      // every asteroid / debris at <= ~110 px on a 390 px tall
+      // viewport, leaving room on either side for the ship to
+      // weave through.
+      maybeSpawn("inkwell", spec.sprites.inkwell, 10, "ink", 18);
+      maybeSpawn("asteroidLarge", spec.sprites.asteroidLarge, 65, "rock-l", 85);
+      maybeSpawn("asteroidSmall", spec.sprites.asteroidSmall, 32, "rock-s", 46);
+      maybeSpawn("satellite", spec.sprites.satellite, 42, "sat", 58);
+      maybeSpawn("debris", spec.sprites.debris, 28, "debris", 40);
     }
+  }
 
-    const dx = sx - shipPxX;
-    const dy = sy - shipPxY;
-    const d2 = dx * dx + dy * dy;
-    const onScreenR = sp.size * scale;
-    const hitR = SHIP_RADIUS + onScreenR - 4;
-    if (d2 < hitR * hitR) {
-      if (sp.kind === "ink") {
-        hudScoreDelta += 1;
-        continue;
+  function collideAndCullSprites(
+    burstHits: number,
+    levelN: number,
+    dt: number,
+  ) {
+    const safe = size ?? { w: 1, h: 1 };
+    const shipPxX = shipXRef.current * safe.w;
+    const shipPxY = shipYRef.current * safe.h;
+    const nextSprites: Sprite[] = [];
+    let hudScoreDelta = 0;
+    let hudLivesDelta = -burstHits;
+
+    for (const sp of spritesRef.current) {
+      if (sp.kind === "sat") sp.y += sp.satVy * dt;
+      const screenNx = sp.wx - scrollRef.current;
+      // Perspective mapping: things far ahead (screenNx near 1.6
+      // at spawn) read as small specks near the horizon line; as
+      // the ship closes the gap (screenNx → 0) they rush downward
+      // and swell to full size. Matches the render path below so
+      // collision radii line up with what the writer actually sees.
+      const depth = Math.max(0, 1 - screenNx); // 0 far → 1 at ship, >1 past
+      const perspY = Math.pow(Math.max(0, depth), 1.9); // non-linear rush
+      const sx = sp.y * safe.w;
+      const sy = perspY * safe.h;
+      // Scale from a tiny speck at spawn up to full sp.size at the
+      // ship, with a touch of over-shoot for sprites that drift
+      // past so they look like they whooshed by.
+      const scale = 0.12 + Math.min(1.3, depth * 1.25);
+      if (sy < -60 || sy > safe.h + 60 || sp.y < -0.1 || sp.y > 1.1) continue;
+      if (elapsedRef.current - sp.born > 14) continue;
+
+      // Danger ping — the first time a hazard enters the visible
+      // viewport fire a soft alert so the writer gets an audio
+      // heads-up a beat before their eye catches the silhouette.
+      // Inkwells are score pickups, not hazards; skip them.
+      if (!sp.pinged && sp.kind !== "ink" && screenNx < 1.0 && screenNx > 0.6) {
+        sp.pinged = true;
+        beeps.play("alert");
       }
-      if (invulnRef.current <= 0) {
-        hudLivesDelta -= 1;
-        invulnRef.current = INVULN_SECONDS;
-        triggerLifeLoss(
-          sp.kind === "rock-l"
-            ? "LARGE ASTEROID"
-            : sp.kind === "rock-s"
-              ? "ASTEROID"
-              : sp.kind === "sat"
-                ? "SATELLITE"
-                : "SPACE DEBRIS",
-        );
-        continue;
+
+      const dx = sx - shipPxX;
+      const dy = sy - shipPxY;
+      const d2 = dx * dx + dy * dy;
+      const onScreenR = sp.size * scale;
+      const hitR = SHIP_RADIUS + onScreenR - 4;
+      if (d2 < hitR * hitR) {
+        if (sp.kind === "ink") {
+          hudScoreDelta += 1;
+          continue;
+        }
+        if (invulnRef.current <= 0) {
+          hudLivesDelta -= 1;
+          invulnRef.current = INVULN_SECONDS;
+          triggerLifeLoss(
+            sp.kind === "rock-l"
+              ? "LARGE ASTEROID"
+              : sp.kind === "rock-s"
+                ? "ASTEROID"
+                : sp.kind === "sat"
+                  ? "SATELLITE"
+                  : "SPACE DEBRIS",
+          );
+          continue;
+        }
+      }
+      nextSprites.push(sp);
+    }
+    spritesRef.current = nextSprites;
+
+    if (hudScoreDelta !== 0 || hudLivesDelta !== 0) {
+      scoreRef.current += hudScoreDelta;
+      livesRef.current = Math.max(0, livesRef.current + hudLivesDelta);
+      if (hudLivesDelta < 0) beeps.play("warn");
+      if (hudScoreDelta > 0) beeps.play("chime");
+      mgc.setHud({
+        score: Math.floor(scoreRef.current),
+        lives: livesRef.current,
+      });
+      // Credit per-level counters so the mission replay card shows
+      // accurate ink/lives numbers.
+      const statHit = statsRef.current.get(levelN);
+      if (statHit) {
+        if (hudScoreDelta > 0) statHit.inkCollected += hudScoreDelta;
+        if (hudLivesDelta < 0) statHit.livesLost += -hudLivesDelta;
+      }
+      if (livesRef.current <= 0) {
+        triggerGameOver("Hull breach — mission end.");
       }
     }
-    nextSprites.push(sp);
-  }
-  spritesRef.current = nextSprites;
-
-  if (hudScoreDelta !== 0 || hudLivesDelta !== 0) {
-    scoreRef.current += hudScoreDelta;
-    livesRef.current = Math.max(0, livesRef.current + hudLivesDelta);
-    if (hudLivesDelta < 0) beeps.play("warn");
-    if (hudScoreDelta > 0) beeps.play("chime");
-    mgc.setHud({
-      score: Math.floor(scoreRef.current),
-      lives: livesRef.current,
-    });
-    // Credit per-level counters so the mission replay card shows
-    // accurate ink/lives numbers.
-    const statHit = statsRef.current.get(levelN);
-    if (statHit) {
-      if (hudScoreDelta > 0) statHit.inkCollected += hudScoreDelta;
-      if (hudLivesDelta < 0) statHit.livesLost += -hudLivesDelta;
-    }
-    if (livesRef.current <= 0) {
-      triggerGameOver("Hull breach — mission end.");
-    }
-  }
   }
 
   function updateRollingLevelScore(levelN: number) {
-  // Keeps `stat.score` up-to-date each tick so if we end the run
-  // mid-level the recap still shows the real value we accrued
-  // inside that level (not just the levels we finished cleanly).
-  const rollingStat = statsRef.current.get(levelN);
-  if (rollingStat) {
-    rollingStat.score = Math.max(
-      0,
-      scoreRef.current - levelScoreStartRef.current,
-    );
-  }
+    // Keeps `stat.score` up-to-date each tick so if we end the run
+    // mid-level the recap still shows the real value we accrued
+    // inside that level (not just the levels we finished cleanly).
+    const rollingStat = statsRef.current.get(levelN);
+    if (rollingStat) {
+      rollingStat.score = Math.max(
+        0,
+        scoreRef.current - levelScoreStartRef.current,
+      );
+    }
   }
 
   function autoAdvanceLevel(levelN: number) {
-  // Hold the player on L5/L6/L11/L12 until creatures are gone so
-  // the drill plays out before we skip forward.
-  const stuckOnCreature =
-    (levelN === 5 || levelN === 6 || levelN === 11 || levelN === 12)
-      && creaturesRef.current.length > 0;
-  // Mission mode: surviving the mission's last level ends the run as
-  // a clear. Mission 04 ends on Level 12's own touchdown below.
-  if (
-    mission &&
-    mission.last < LEVELS.length &&
-    levelN >= mission.last &&
-    !stuckOnCreature &&
-    levelTimerRef.current >= LEVEL_DURATION &&
-    !fatalMsgRef.current
-  ) {
-    triggerGameOver(MISSION_CLEARED);
-    return;
-  }
-  if (
-    !stuckOnCreature &&
-    levelTimerRef.current >= LEVEL_DURATION &&
-    levelN < LEVELS.length
-  ) {
-    // Elite end-of-level bonuses — applied once, on the tick we
-    // decide to advance. See the recap moments block for how they
-    // surface on the Mission Replay card.
-    applyEliteLevelEndBonus(levelN);
-    levelTimerRef.current = 0;
-    spritesRef.current = [];
-    burstsRef.current = [];
-    setLevelN((l) => Math.min(LEVELS.length, l + 1));
-    beeps.play("chime");
-  }
-  // L12 is the last level — when the timer runs out and we're
-  // still alive, the mission is a success. Trigger the game-over
-  // path with a win-flavoured message so the recap still fires.
-  if (levelN === 12 && levelTimerRef.current >= LEVEL_DURATION
-      && creaturesRef.current.length === 0
-      && !fatalMsgRef.current) {
-    applyEliteLevelEndBonus(12);
-    triggerGameOver(TOUCHDOWN);
-  }
+    // Hold the player on L5/L6/L11/L12 until creatures are gone so
+    // the drill plays out before we skip forward.
+    const stuckOnCreature =
+      (levelN === 5 || levelN === 6 || levelN === 11 || levelN === 12) &&
+      creaturesRef.current.length > 0;
+    // Mission mode: surviving the mission's last level ends the run as
+    // a clear. Mission 04 ends on Level 12's own touchdown below.
+    if (
+      mission &&
+      mission.last < LEVELS.length &&
+      levelN >= mission.last &&
+      !stuckOnCreature &&
+      levelTimerRef.current >= LEVEL_DURATION &&
+      !fatalMsgRef.current
+    ) {
+      triggerGameOver(MISSION_CLEARED);
+      return;
+    }
+    if (
+      !stuckOnCreature &&
+      levelTimerRef.current >= LEVEL_DURATION &&
+      levelN < LEVELS.length
+    ) {
+      // Elite end-of-level bonuses — applied once, on the tick we
+      // decide to advance. See the recap moments block for how they
+      // surface on the Mission Replay card.
+      applyEliteLevelEndBonus(levelN);
+      levelTimerRef.current = 0;
+      spritesRef.current = [];
+      burstsRef.current = [];
+      setLevelN((l) => Math.min(LEVELS.length, l + 1));
+      beeps.play("chime");
+    }
+    // L12 is the last level — when the timer runs out and we're
+    // still alive, the mission is a success. Trigger the game-over
+    // path with a win-flavoured message so the recap still fires.
+    if (
+      levelN === 12 &&
+      levelTimerRef.current >= LEVEL_DURATION &&
+      creaturesRef.current.length === 0 &&
+      !fatalMsgRef.current
+    ) {
+      applyEliteLevelEndBonus(12);
+      triggerGameOver(TOUCHDOWN);
+    }
   }
 
   // ─────────────────────────────────────────────────────────────── //
@@ -1867,7 +2024,10 @@ export default function SpaceCanvas({
             0.92,
           );
           if (invulnRef.current <= 0) {
-            livesRef.current = Math.max(0, livesRef.current - L10_SWARM_LIFE_COST);
+            livesRef.current = Math.max(
+              0,
+              livesRef.current - L10_SWARM_LIFE_COST,
+            );
             invulnRef.current = INVULN_SECONDS;
             beeps.play("warn");
             const st = statsRef.current.get(levelN);
@@ -1883,13 +2043,18 @@ export default function SpaceCanvas({
 
     // Close the swarm 0.35s after it resolves so the red flash
     // overlay has a visible tail.
-    if (sw.active && sw.resolved &&
-        elapsedRef.current - sw.firedAt > L10_TELEGRAPH_SEC + 0.35) {
+    if (
+      sw.active &&
+      sw.resolved &&
+      elapsedRef.current - sw.firedAt > L10_TELEGRAPH_SEC + 0.35
+    ) {
       sw.active = false;
       l10SwarmActiveRef.current = false;
       l10NextSwarmAtRef.current =
-        elapsedRef.current + L10_SWARM_EVERY_MIN
-        + pseudo(elapsedRef.current * 7) * (L10_SWARM_EVERY_MAX - L10_SWARM_EVERY_MIN);
+        elapsedRef.current +
+        L10_SWARM_EVERY_MIN +
+        pseudo(elapsedRef.current * 7) *
+          (L10_SWARM_EVERY_MAX - L10_SWARM_EVERY_MIN);
     }
   }
 
@@ -1904,7 +2069,10 @@ export default function SpaceCanvas({
     // Coasting at or below the floor bleeds heat away.
     const aboveFloor = Math.max(0, effectiveThrottle - floor);
     if (aboveFloor > 0.01) {
-      heatRef.current = Math.min(1, heatRef.current + L11_HEAT_GAIN_K * aboveFloor * dt);
+      heatRef.current = Math.min(
+        1,
+        heatRef.current + L11_HEAT_GAIN_K * aboveFloor * dt,
+      );
     } else {
       heatRef.current = Math.max(0, heatRef.current - L11_HEAT_IDLE_DECAY * dt);
       // Silence seconds count only when the player is actually
@@ -1927,9 +2095,13 @@ export default function SpaceCanvas({
     // by the existing creature code (we're borrowing that system).
     if (l11WokeAtRef.current !== null) {
       const sinceWake = elapsedRef.current - l11WokeAtRef.current;
-      const stillAngry = sinceWake < L11_WAKE_LINGER || heatRef.current >= L11_HEAT_ALERT;
-      if (stillAngry && creaturesRef.current.length === 0
-          && elapsedRef.current >= l11NextDrillAtRef.current) {
+      const stillAngry =
+        sinceWake < L11_WAKE_LINGER || heatRef.current >= L11_HEAT_ALERT;
+      if (
+        stillAngry &&
+        creaturesRef.current.length === 0 &&
+        elapsedRef.current >= l11NextDrillAtRef.current
+      ) {
         const side: "left" | "right" | "top" =
           pseudo(elapsedRef.current * 3) > 0.5 ? "left" : "right";
         creaturesRef.current = [
@@ -1954,11 +2126,14 @@ export default function SpaceCanvas({
     // writer reaches L11 well after liftoff (elapsedRef would
     // already have blown past 14 by then).
     const slingshotOpen =
-      levelTimerRef.current >= L11_SLINGSHOT_AT
-      && levelTimerRef.current < L11_SLINGSHOT_AT + L11_SLINGSHOT_WINDOW + 10
-      && l11SlingshotResultRef.current === null;
+      levelTimerRef.current >= L11_SLINGSHOT_AT &&
+      levelTimerRef.current < L11_SLINGSHOT_AT + L11_SLINGSHOT_WINDOW + 10 &&
+      l11SlingshotResultRef.current === null;
     if (slingshotOpen) {
-      if (l11SlingshotStartRef.current === null && levelTimerRef.current >= L11_SLINGSHOT_AT) {
+      if (
+        l11SlingshotStartRef.current === null &&
+        levelTimerRef.current >= L11_SLINGSHOT_AT
+      ) {
         l11SlingshotStartRef.current = elapsedRef.current;
         beeps.play("alert");
         flashMechanicBanner("SLINGSHOT · BURN NOW");
@@ -1973,7 +2148,8 @@ export default function SpaceCanvas({
           const peak = l11SlingshotPeakRef.current;
           if (peak >= L11_SLINGSHOT_TARGET) {
             l11SlingshotResultRef.current = "clean";
-            scoreRef.current += 60 + Math.floor((peak - L11_SLINGSHOT_TARGET) * 200);
+            scoreRef.current +=
+              60 + Math.floor((peak - L11_SLINGSHOT_TARGET) * 200);
             beeps.play("chime");
             flashMechanicBanner("CLEAN BURN");
           } else if (peak >= 0.65) {
@@ -2001,7 +2177,8 @@ export default function SpaceCanvas({
     // corridor efficiently preserves the end bonus.
     l12FuelRef.current = Math.max(
       0,
-      l12FuelRef.current - L12_FUEL_BURN_PER_SEC * (0.5 + effectiveThrottle) * dt,
+      l12FuelRef.current -
+        L12_FUEL_BURN_PER_SEC * (0.5 + effectiveThrottle) * dt,
     );
     if (l12FuelRef.current <= 0) {
       triggerGameOver("Fuel exhausted on re-entry.");
@@ -2011,12 +2188,17 @@ export default function SpaceCanvas({
     // drifts a little faster, so the writer has to fight harder —
     // not twice as fast (that was unplayable in testing), just
     // enough to feel noticeably off.
-    const driftHz = branch ? L12_CORRIDOR_DRIFT_HZ : L12_CORRIDOR_DRIFT_HZ * 1.3;
-    l12CorridorYRef.current = 0.5 + Math.sin(elapsedRef.current * driftHz * Math.PI * 2) * 0.22;
+    const driftHz = branch
+      ? L12_CORRIDOR_DRIFT_HZ
+      : L12_CORRIDOR_DRIFT_HZ * 1.3;
+    l12CorridorYRef.current =
+      0.5 + Math.sin(elapsedRef.current * driftHz * Math.PI * 2) * 0.22;
 
     // Accuracy tick: 1 when centered, fades to 0 outside the
     // corridor half-width.
-    const halfW = branch ? L12_CORRIDOR_WIDTH_LOCKED : L12_CORRIDOR_WIDTH_UNLOCKED;
+    const halfW = branch
+      ? L12_CORRIDOR_WIDTH_LOCKED
+      : L12_CORRIDOR_WIDTH_UNLOCKED;
     const offset = Math.abs(shipYRef.current - l12CorridorYRef.current);
     const insideness = Math.max(0, 1 - offset / halfW);
     l12AccuracySumRef.current += insideness * dt;
@@ -2044,7 +2226,10 @@ export default function SpaceCanvas({
       // Decay the out-of-corridor timer when we return inside so
       // repeated small excursions don't accumulate into an
       // undeserved life loss.
-      l12OutOfCorridorRef.current = Math.max(0, l12OutOfCorridorRef.current - dt * 2);
+      l12OutOfCorridorRef.current = Math.max(
+        0,
+        l12OutOfCorridorRef.current - dt * 2,
+      );
     }
 
     // Unlocked branch only: scan for the continent silhouette.
@@ -2055,7 +2240,8 @@ export default function SpaceCanvas({
       l12ScanTargetTimerRef.current -= dt;
       if (l12ScanTargetTimerRef.current <= 0) {
         l12ScanTargetRef.current = 0.2 + pseudo(elapsedRef.current * 11) * 0.6;
-        l12ScanTargetTimerRef.current = 2.2 + pseudo(elapsedRef.current * 13) * 1.5;
+        l12ScanTargetTimerRef.current =
+          2.2 + pseudo(elapsedRef.current * 13) * 1.5;
       }
       const scanOffset = Math.abs(shipXRef.current - l12ScanTargetRef.current);
       if (scanOffset < L12_SCAN_TARGET_WINDOW) {
@@ -2070,10 +2256,12 @@ export default function SpaceCanvas({
     // occlude the HUD and drop a single tagon on the canopy. Writer
     // has to shake it off on feel alone. Fire-once latched so a
     // shaken-off tagon doesn't retrigger a brand-new plasma loop.
-    if (!l12PlasmaActiveRef.current
-        && !l12PlasmaFiredRef.current
-        && levelTimerRef.current >= L12_PLASMA_AT
-        && l12TagonBoardedAtRef.current === null) {
+    if (
+      !l12PlasmaActiveRef.current &&
+      !l12PlasmaFiredRef.current &&
+      levelTimerRef.current >= L12_PLASMA_AT &&
+      l12TagonBoardedAtRef.current === null
+    ) {
       l12PlasmaFiredRef.current = true;
       l12PlasmaActiveRef.current = true;
       l12PlasmaStartedAtRef.current = elapsedRef.current;
@@ -2081,7 +2269,11 @@ export default function SpaceCanvas({
       setL12PlasmaOn(true);
       setEvasiveActive(true);
       creaturesRef.current = [
-        { id: nextSpriteIdRef.current++, side: "top", born: elapsedRef.current },
+        {
+          id: nextSpriteIdRef.current++,
+          side: "top",
+          born: elapsedRef.current,
+        },
       ];
       shakeEnergyRef.current = 0;
       shakeNeededRef.current = L12_SHAKE_THRESHOLD;
@@ -2091,16 +2283,20 @@ export default function SpaceCanvas({
       flashMechanicBanner("PLASMA SHEATH");
     }
     // End plasma sheath after duration.
-    if (l12PlasmaActiveRef.current
-        && elapsedRef.current - l12PlasmaStartedAtRef.current > L12_PLASMA_DURATION) {
+    if (
+      l12PlasmaActiveRef.current &&
+      elapsedRef.current - l12PlasmaStartedAtRef.current > L12_PLASMA_DURATION
+    ) {
       l12PlasmaActiveRef.current = false;
       setL12PlasmaOn(false);
     }
     // If the tagon is still clinging past the shake window, cost
     // a life and force it off so the run can end naturally.
-    if (l12TagonBoardedAtRef.current !== null
-        && creaturesRef.current.length > 0
-        && elapsedRef.current - l12TagonBoardedAtRef.current > L12_SHAKE_WINDOW) {
+    if (
+      l12TagonBoardedAtRef.current !== null &&
+      creaturesRef.current.length > 0 &&
+      elapsedRef.current - l12TagonBoardedAtRef.current > L12_SHAKE_WINDOW
+    ) {
       creaturesRef.current = [];
       setEvasiveActive(false);
       if (invulnRef.current <= 0) {
@@ -2114,7 +2310,10 @@ export default function SpaceCanvas({
     }
     // If the creature is gone (player shook it loose), clear the
     // boarded marker so the shake banner closes cleanly.
-    if (l12TagonBoardedAtRef.current !== null && creaturesRef.current.length === 0) {
+    if (
+      l12TagonBoardedAtRef.current !== null &&
+      creaturesRef.current.length === 0
+    ) {
       // Credit the writer: successful L12 shake adds to stats.
       const st = statsRef.current.get(levelN);
       if (st) st.creaturesShaken += 1;
@@ -2141,8 +2340,17 @@ export default function SpaceCanvas({
       scoreRef.current += bonus;
       if (st) {
         st.score += bonus;
-        (st as LevelStat & { l10?: { dist: number; perfect: number; over: number; mult: number; bonus: number } }).l10 =
-          { dist, perfect, over, mult, bonus };
+        (
+          st as LevelStat & {
+            l10?: {
+              dist: number;
+              perfect: number;
+              over: number;
+              mult: number;
+              bonus: number;
+            };
+          }
+        ).l10 = { dist, perfect, over, mult, bonus };
       }
     }
     if (lvl === 11) {
@@ -2155,28 +2363,54 @@ export default function SpaceCanvas({
       scoreRef.current += bonus;
       if (st) {
         st.score += bonus;
-        (st as LevelStat & { l11?: { silence: number; peak: number; result: string | null; bonus: number } }).l11 =
-          { silence, peak, result: l11SlingshotResultRef.current, bonus };
+        (
+          st as LevelStat & {
+            l11?: {
+              silence: number;
+              peak: number;
+              result: string | null;
+              bonus: number;
+            };
+          }
+        ).l11 = { silence, peak, result: l11SlingshotResultRef.current, bonus };
       }
     }
     if (lvl === 12) {
       // Corridor accuracy × fuel × L2-lock bonus. Scan progress
       // (unlocked branch only) gives a small side bonus for reading
       // the continent silhouette.
-      const accuracy = l12AccuracyTicksRef.current > 0
-        ? l12AccuracySumRef.current / l12AccuracyTicksRef.current
-        : 0;
+      const accuracy =
+        l12AccuracyTicksRef.current > 0
+          ? l12AccuracySumRef.current / l12AccuracyTicksRef.current
+          : 0;
       const fuel = l12FuelRef.current;
       const branch = l12BranchActiveRef.current === true;
       const lockMult = branch ? 1.5 : 1.0;
       const base = Math.floor(accuracy * fuel * lockMult * 220);
-      const scanBonus = !branch ? Math.floor(l12ScanProgressRef.current * 40) : 0;
+      const scanBonus = !branch
+        ? Math.floor(l12ScanProgressRef.current * 40)
+        : 0;
       const bonus = base + scanBonus;
       scoreRef.current += bonus;
       if (st) {
         st.score += bonus;
-        (st as LevelStat & { l12?: { accuracy: number; fuel: number; branch: boolean; scan: number; bonus: number } }).l12 =
-          { accuracy, fuel, branch, scan: l12ScanProgressRef.current, bonus };
+        (
+          st as LevelStat & {
+            l12?: {
+              accuracy: number;
+              fuel: number;
+              branch: boolean;
+              scan: number;
+              bonus: number;
+            };
+          }
+        ).l12 = {
+          accuracy,
+          fuel,
+          branch,
+          scan: l12ScanProgressRef.current,
+          bonus,
+        };
       }
     }
     mgc.setHud({ score: Math.floor(scoreRef.current) });
@@ -2246,7 +2480,13 @@ export default function SpaceCanvas({
   // Render                                                            //
   // ----------------------------------------------------------------- //
   if (!size) {
-    return <View style={styles.root} onLayout={onLayout} testID="space-game-surface" />;
+    return (
+      <View
+        style={styles.root}
+        onLayout={onLayout}
+        testID="space-game-surface"
+      />
+    );
   }
 
   const W = size.w;
@@ -2260,7 +2500,8 @@ export default function SpaceCanvas({
   const shipY = shipYRef.current * H;
   const scrollX = scrollRef.current;
   const invuln = invulnRef.current > 0;
-  const launchZoom = phase === "launch" ? 1 + launchProgressRef.current * 1.1 : 1;
+  const launchZoom =
+    phase === "launch" ? 1 + launchProgressRef.current * 1.1 : 1;
   const shipOpacity = invuln
     ? Math.floor(elapsedRef.current * 10) % 2 === 0
       ? 0.4
@@ -2279,7 +2520,8 @@ export default function SpaceCanvas({
     const t = launchProgressRef.current * 5; // seconds since ignition
     if (t < RUMBLE_FULL) rumbleAmp = RUMBLE_AMP_PX;
     else if (t < RUMBLE_TOTAL) {
-      rumbleAmp = RUMBLE_AMP_PX * (1 - (t - RUMBLE_FULL) / (RUMBLE_TOTAL - RUMBLE_FULL));
+      rumbleAmp =
+        RUMBLE_AMP_PX * (1 - (t - RUMBLE_FULL) / (RUMBLE_TOTAL - RUMBLE_FULL));
     }
     // Hatch unlatch impulse — 0.5s decay from double amplitude.
     const lp = launchProgressRef.current;
@@ -2292,9 +2534,13 @@ export default function SpaceCanvas({
     }
   }
   if (spec.theme === "quasar") {
-    const sinceBurst = elapsedRef.current - (quasarTimerRef.current - QUASAR_BURST_EVERY);
+    const sinceBurst =
+      elapsedRef.current - (quasarTimerRef.current - QUASAR_BURST_EVERY);
     if (sinceBurst > 0 && sinceBurst < 0.4) {
-      rumbleAmp = Math.max(rumbleAmp, QUASAR_RUMBLE_AMP * (1 - sinceBurst / 0.4));
+      rumbleAmp = Math.max(
+        rumbleAmp,
+        QUASAR_RUMBLE_AMP * (1 - sinceBurst / 0.4),
+      );
     }
   }
   // Impact rumble pulse — the instant a life is lost, the cockpit
@@ -2302,10 +2548,7 @@ export default function SpaceCanvas({
   // hit reads physically in the writer's hands.
   const sinceHit = elapsedRef.current - lastHitAtRef.current;
   if (lastHitAtRef.current > 0 && sinceHit >= 0 && sinceHit < 0.4) {
-    rumbleAmp = Math.max(
-      rumbleAmp,
-      RUMBLE_AMP_PX * 2.6 * (1 - sinceHit / 0.4),
-    );
+    rumbleAmp = Math.max(rumbleAmp, RUMBLE_AMP_PX * 2.6 * (1 - sinceHit / 0.4));
   }
   // Red cockpit flash — bright red tint, same 400 ms decay.
   const impactFlash =
@@ -2320,10 +2563,13 @@ export default function SpaceCanvas({
     creaturesRef.current.length > 0
       ? 0.4 + (1 - oxygenRef.current) * 0.6
       : oxygenRef.current < 0.6
-      ? (0.6 - oxygenRef.current) * 1.2
-      : 0;
+        ? (0.6 - oxygenRef.current) * 1.2
+        : 0;
 
-  const shakeProgress = Math.min(1, shakeEnergyRef.current / shakeNeededRef.current);
+  const shakeProgress = Math.min(
+    1,
+    shakeEnergyRef.current / shakeNeededRef.current,
+  );
 
   return (
     <View style={styles.root} onLayout={onLayout} testID="space-game-surface">
@@ -2385,574 +2631,1063 @@ export default function SpaceCanvas({
                                 full Earth disc below with cyan limb.
                 Each stage fades into the next so the ride reads as one
                 continuous climb from pad to orbit. */}
-            {phase === "launch" ? (() => {
-              const lp = launchProgressRef.current; // 0 → 1 across 3s ascent
-              // Underground visible from pre-arm through ~60% ascent
-              // (keeps the hatch + light-bleed visible as the ship
-              // punches through the surface).
-              const underOp = Math.max(0, 1 - Math.max(0, lp - 0.45) / 0.15);
-              const groundOp = Math.max(0, Math.min(1, (lp - 0.4) / 0.2))
-                * Math.max(0, 1 - Math.max(0, lp - 0.6) / 0.2);
-              const skyOp = Math.max(0, Math.min(1, (lp - 0.55) / 0.15))
-                * Math.max(0, 1 - Math.max(0, lp - 0.8) / 0.15);
-              const spaceOp = Math.max(0, (lp - 0.78) / 0.22);
-              // 1000 ft shaft mapped to ascent 0 → 0.55.
-              const altitudeFt = (lp / 0.55) * 1000;
-              const pxPerFt = H / 420; // controls how fast layers scroll
-              // Structural bands at virtual altitudes measured in ft.
-              // Ship is at alt = 0 (screen centre) and rises. Negative
-              // altitudes sit BELOW the ship (the pad floor); positive
-              // altitudes stack ABOVE the ship (pipes, platforms,
-              // vessels, blast doors at the surface). Screen y:
-              //   y = H/2 - (bandAlt - altitudeFt) * pxPerFt
-              // So as altitudeFt grows, every band slides downward
-              // past the camera.
-              const bands = [
-                { alt: -40, key: "pad" as const },
-                { alt: 160, key: "pipes1" as const },
-                { alt: 320, key: "work" as const },
-                { alt: 500, key: "pipes2" as const },
-                { alt: 700, key: "vessels" as const },
-                { alt: 920, key: "hatch" as const },
-              ];
-              const groundShrink = 1 - Math.max(0, lp - 0.4) * 1.2;
-              const groundShiftY = Math.max(0, lp - 0.4) * H * 0.9;
-              // Fuel-load vignette is on while the ship is still on
-              // the pad — before ignition OR during the countdown
-              // top-off. At LIFTOFF (lp > 0) the umbilicals snap away
-              // from the ship and whip back toward the pad console
-              // over ~240ms, then fade out.
-              const fuelActive = lp < 0.005;
-              const umbilicalVisible = lp < 0.1;
-              const retractT = Math.max(0, Math.min(1, (lp - 0.005) / 0.075));
-              const te = elapsedRef.current;
-              // Beat 0..1 that drives everything: slow when not armed,
-              // faster (more urgent) once the countdown is ticking.
-              const fuelBeat = launchArmedRef.current ? 3.4 : 2.0;
-              const fuelPulse = 0.5 + 0.5 * Math.sin(te * fuelBeat);
-              const fuelGlow = launchArmedRef.current ? 0.75 : 0.5;
-              return (
-                <G>
-                  {/* Stage 0 — underground shaft. Dark walls + rivet
+            {phase === "launch"
+              ? (() => {
+                  const lp = launchProgressRef.current; // 0 → 1 across 3s ascent
+                  // Underground visible from pre-arm through ~60% ascent
+                  // (keeps the hatch + light-bleed visible as the ship
+                  // punches through the surface).
+                  const underOp = Math.max(
+                    0,
+                    1 - Math.max(0, lp - 0.45) / 0.15,
+                  );
+                  const groundOp =
+                    Math.max(0, Math.min(1, (lp - 0.4) / 0.2)) *
+                    Math.max(0, 1 - Math.max(0, lp - 0.6) / 0.2);
+                  const skyOp =
+                    Math.max(0, Math.min(1, (lp - 0.55) / 0.15)) *
+                    Math.max(0, 1 - Math.max(0, lp - 0.8) / 0.15);
+                  const spaceOp = Math.max(0, (lp - 0.78) / 0.22);
+                  // 1000 ft shaft mapped to ascent 0 → 0.55.
+                  const altitudeFt = (lp / 0.55) * 1000;
+                  const pxPerFt = H / 420; // controls how fast layers scroll
+                  // Structural bands at virtual altitudes measured in ft.
+                  // Ship is at alt = 0 (screen centre) and rises. Negative
+                  // altitudes sit BELOW the ship (the pad floor); positive
+                  // altitudes stack ABOVE the ship (pipes, platforms,
+                  // vessels, blast doors at the surface). Screen y:
+                  //   y = H/2 - (bandAlt - altitudeFt) * pxPerFt
+                  // So as altitudeFt grows, every band slides downward
+                  // past the camera.
+                  const bands = [
+                    { alt: -40, key: "pad" as const },
+                    { alt: 160, key: "pipes1" as const },
+                    { alt: 320, key: "work" as const },
+                    { alt: 500, key: "pipes2" as const },
+                    { alt: 700, key: "vessels" as const },
+                    { alt: 920, key: "hatch" as const },
+                  ];
+                  const groundShrink = 1 - Math.max(0, lp - 0.4) * 1.2;
+                  const groundShiftY = Math.max(0, lp - 0.4) * H * 0.9;
+                  // Fuel-load vignette is on while the ship is still on
+                  // the pad — before ignition OR during the countdown
+                  // top-off. At LIFTOFF (lp > 0) the umbilicals snap away
+                  // from the ship and whip back toward the pad console
+                  // over ~240ms, then fade out.
+                  const fuelActive = lp < 0.005;
+                  const umbilicalVisible = lp < 0.1;
+                  const retractT = Math.max(
+                    0,
+                    Math.min(1, (lp - 0.005) / 0.075),
+                  );
+                  const te = elapsedRef.current;
+                  // Beat 0..1 that drives everything: slow when not armed,
+                  // faster (more urgent) once the countdown is ticking.
+                  const fuelBeat = launchArmedRef.current ? 3.4 : 2.0;
+                  const fuelPulse = 0.5 + 0.5 * Math.sin(te * fuelBeat);
+                  const fuelGlow = launchArmedRef.current ? 0.75 : 0.5;
+                  return (
+                    <G>
+                      {/* Stage 0 — underground shaft. Dark walls + rivet
                       rings + bands of pad machinery that slide down
                       past the camera as the ship rises. */}
-                  {underOp > 0 ? (
-                    <G opacity={underOp}>
-                      {/* Shaft fill (overrides sky gradient) */}
-                      <Rect x={0} y={0} width={W} height={H} fill="#0F0806" />
-                      {/* Shaft walls (left/right concrete) */}
-                      <Rect x={0} y={0} width={W * 0.12} height={H} fill="#2B1810" />
-                      <Rect x={W * 0.88} y={0} width={W * 0.12} height={H} fill="#2B1810" />
-                      <Rect x={W * 0.12} y={0} width={4} height={H} fill="#F97316" opacity={0.4} />
-                      <Rect x={W * 0.88 - 4} y={0} width={4} height={H} fill="#F97316" opacity={0.4} />
-                      {/* Depth rivet rings scrolling with altitude */}
-                      {Array.from({ length: 10 }).map((_, i) => {
-                        const ringAlt = 60 + i * 110;
-                        const dy = (ringAlt - altitudeFt) * pxPerFt;
-                        const y = H / 2 - dy;
-                        if (y < -10 || y > H + 10) return null;
-                        return (
-                          <G key={`ring-${i}`}>
-                            <Rect x={W * 0.12} y={y - 2} width={W * 0.76} height={4} fill="#4A2817" />
-                            <Rect x={W * 0.12} y={y} width={W * 0.76} height={1} fill="#F59E0B" opacity={0.5} />
-                          </G>
-                        );
-                      })}
-                      {/* Structural bands at specific altitudes */}
-                      {bands.map((b) => {
-                        const dy = (b.alt - altitudeFt) * pxPerFt;
-                        const y = H / 2 - dy;
-                        if (y < -140 || y > H + 140) return null;
-                        if (b.key === "pad") {
-                          // Retract-driven bracket swing + umbilical
-                          // shapes. Brackets release outward; umbilical
-                          // whips right toward the console then drops.
-                          const ease = 1 - (1 - retractT) * (1 - retractT);
-                          const brRel = ease * 24; // bracket release px
-                          const brDrop = ease * 10; // bracket drop px
-                          const brRot = ease * 22; // bracket tilt deg
-                          const umbEndX = W * 0.5 + (1 - retractT) * (-0 - 0) + ease * (W * 0.2);
-                          const umbLeftX = W * 0.5 - 60 + ease * 90; // left end slides right
-                          const umbDrop = ease * 24; // whole whip sags down
-                          const umbWhip =
-                            retractT > 0 && retractT < 1
-                              ? Math.sin(retractT * Math.PI) * -10
-                              : 0;
-                          return (
-                            <G key="pad">
-                              {/* Launch pad deck + brace */}
-                              <Rect x={W * 0.14} y={y} width={W * 0.72} height={16} fill="#3B2415" />
-                              <Rect x={W * 0.14} y={y + 16} width={W * 0.72} height={4} fill="#F97316" />
-                              {/* Stage brackets grabbing the ship base —
+                      {underOp > 0 ? (
+                        <G opacity={underOp}>
+                          {/* Shaft fill (overrides sky gradient) */}
+                          <Rect
+                            x={0}
+                            y={0}
+                            width={W}
+                            height={H}
+                            fill="#0F0806"
+                          />
+                          {/* Shaft walls (left/right concrete) */}
+                          <Rect
+                            x={0}
+                            y={0}
+                            width={W * 0.12}
+                            height={H}
+                            fill="#2B1810"
+                          />
+                          <Rect
+                            x={W * 0.88}
+                            y={0}
+                            width={W * 0.12}
+                            height={H}
+                            fill="#2B1810"
+                          />
+                          <Rect
+                            x={W * 0.12}
+                            y={0}
+                            width={4}
+                            height={H}
+                            fill="#F97316"
+                            opacity={0.4}
+                          />
+                          <Rect
+                            x={W * 0.88 - 4}
+                            y={0}
+                            width={4}
+                            height={H}
+                            fill="#F97316"
+                            opacity={0.4}
+                          />
+                          {/* Depth rivet rings scrolling with altitude */}
+                          {Array.from({ length: 10 }).map((_, i) => {
+                            const ringAlt = 60 + i * 110;
+                            const dy = (ringAlt - altitudeFt) * pxPerFt;
+                            const y = H / 2 - dy;
+                            if (y < -10 || y > H + 10) return null;
+                            return (
+                              <G key={`ring-${i}`}>
+                                <Rect
+                                  x={W * 0.12}
+                                  y={y - 2}
+                                  width={W * 0.76}
+                                  height={4}
+                                  fill="#4A2817"
+                                />
+                                <Rect
+                                  x={W * 0.12}
+                                  y={y}
+                                  width={W * 0.76}
+                                  height={1}
+                                  fill="#F59E0B"
+                                  opacity={0.5}
+                                />
+                              </G>
+                            );
+                          })}
+                          {/* Structural bands at specific altitudes */}
+                          {bands.map((b) => {
+                            const dy = (b.alt - altitudeFt) * pxPerFt;
+                            const y = H / 2 - dy;
+                            if (y < -140 || y > H + 140) return null;
+                            if (b.key === "pad") {
+                              // Retract-driven bracket swing + umbilical
+                              // shapes. Brackets release outward; umbilical
+                              // whips right toward the console then drops.
+                              const ease = 1 - (1 - retractT) * (1 - retractT);
+                              const brRel = ease * 24; // bracket release px
+                              const brDrop = ease * 10; // bracket drop px
+                              const brRot = ease * 22; // bracket tilt deg
+                              const umbEndX =
+                                W * 0.5 +
+                                (1 - retractT) * (-0 - 0) +
+                                ease * (W * 0.2);
+                              const umbLeftX = W * 0.5 - 60 + ease * 90; // left end slides right
+                              const umbDrop = ease * 24; // whole whip sags down
+                              const umbWhip =
+                                retractT > 0 && retractT < 1
+                                  ? Math.sin(retractT * Math.PI) * -10
+                                  : 0;
+                              return (
+                                <G key="pad">
+                                  {/* Launch pad deck + brace */}
+                                  <Rect
+                                    x={W * 0.14}
+                                    y={y}
+                                    width={W * 0.72}
+                                    height={16}
+                                    fill="#3B2415"
+                                  />
+                                  <Rect
+                                    x={W * 0.14}
+                                    y={y + 16}
+                                    width={W * 0.72}
+                                    height={4}
+                                    fill="#F97316"
+                                  />
+                                  {/* Stage brackets grabbing the ship base —
                                   swing outward + tilt + drop as the ship
                                   lifts off. */}
-                              <G
-                                transform={`translate(${-brRel},${brDrop}) rotate(${-brRot},${W * 0.3 + 3},${y - 14})`}
-                              >
-                                <Rect x={W * 0.3} y={y - 30} width={6} height={32} fill="#78350F" />
-                              </G>
-                              <G
-                                transform={`translate(${brRel},${brDrop}) rotate(${brRot},${W * 0.7 - 3},${y - 14})`}
-                              >
-                                <Rect x={W * 0.7 - 6} y={y - 30} width={6} height={32} fill="#78350F" />
-                              </G>
-                              {/* Storage crates (left) */}
-                              <Rect x={W * 0.16} y={y - 26} width={32} height={26} fill="#92400E" />
-                              <Rect x={W * 0.18} y={y - 22} width={10} height={6} fill="#FBBF24" opacity={0.6} />
-                              <Rect x={W * 0.25} y={y - 20} width={24} height={20} fill="#78350F" />
-                              {/* Control console (right) */}
-                              <Rect x={W * 0.70} y={y - 24} width={38} height={24} fill="#1F2937" />
-                              <Rect x={W * 0.72} y={y - 20} width={30} height={10} fill="#0B1220" />
-                              {/* LEDs — sweep when fuel-loading is live */}
-                              <Circle
-                                cx={W * 0.74}
-                                cy={y - 8}
-                                r={3}
-                                fill="#10B981"
-                                opacity={fuelActive ? (0.3 + 0.7 * ((te * fuelBeat) % 3 < 1 ? 1 : 0.2)) : 1}
-                              />
-                              <Circle
-                                cx={W * 0.78}
-                                cy={y - 8}
-                                r={3}
-                                fill="#F59E0B"
-                                opacity={fuelActive ? (0.3 + 0.7 * ((te * fuelBeat) % 3 >= 1 && (te * fuelBeat) % 3 < 2 ? 1 : 0.2)) : 1}
-                              />
-                              <Circle
-                                cx={W * 0.82}
-                                cy={y - 8}
-                                r={3}
-                                fill="#EF4444"
-                                opacity={fuelActive ? (0.3 + 0.7 * ((te * fuelBeat) % 3 >= 2 ? 1 : 0.2)) : 1}
-                              />
-                              {/* Fuel-load progress bar on the console face */}
-                              {fuelActive ? (
-                                <G>
-                                  <Rect x={W * 0.72} y={y - 6} width={30} height={3} fill="#111827" />
+                                  <G
+                                    transform={`translate(${-brRel},${brDrop}) rotate(${-brRot},${W * 0.3 + 3},${y - 14})`}
+                                  >
+                                    <Rect
+                                      x={W * 0.3}
+                                      y={y - 30}
+                                      width={6}
+                                      height={32}
+                                      fill="#78350F"
+                                    />
+                                  </G>
+                                  <G
+                                    transform={`translate(${brRel},${brDrop}) rotate(${brRot},${W * 0.7 - 3},${y - 14})`}
+                                  >
+                                    <Rect
+                                      x={W * 0.7 - 6}
+                                      y={y - 30}
+                                      width={6}
+                                      height={32}
+                                      fill="#78350F"
+                                    />
+                                  </G>
+                                  {/* Storage crates (left) */}
+                                  <Rect
+                                    x={W * 0.16}
+                                    y={y - 26}
+                                    width={32}
+                                    height={26}
+                                    fill="#92400E"
+                                  />
+                                  <Rect
+                                    x={W * 0.18}
+                                    y={y - 22}
+                                    width={10}
+                                    height={6}
+                                    fill="#FBBF24"
+                                    opacity={0.6}
+                                  />
+                                  <Rect
+                                    x={W * 0.25}
+                                    y={y - 20}
+                                    width={24}
+                                    height={20}
+                                    fill="#78350F"
+                                  />
+                                  {/* Control console (right) */}
+                                  <Rect
+                                    x={W * 0.7}
+                                    y={y - 24}
+                                    width={38}
+                                    height={24}
+                                    fill="#1F2937"
+                                  />
                                   <Rect
                                     x={W * 0.72}
-                                    y={y - 6}
-                                    width={30 * (0.55 + 0.4 * fuelPulse)}
-                                    height={3}
-                                    fill="#10B981"
-                                    opacity={0.85}
+                                    y={y - 20}
+                                    width={30}
+                                    height={10}
+                                    fill="#0B1220"
                                   />
-                                </G>
-                              ) : null}
-                              {/* Umbilical plume — connected while loading,
+                                  {/* LEDs — sweep when fuel-loading is live */}
+                                  <Circle
+                                    cx={W * 0.74}
+                                    cy={y - 8}
+                                    r={3}
+                                    fill="#10B981"
+                                    opacity={
+                                      fuelActive
+                                        ? 0.3 +
+                                          0.7 *
+                                            ((te * fuelBeat) % 3 < 1 ? 1 : 0.2)
+                                        : 1
+                                    }
+                                  />
+                                  <Circle
+                                    cx={W * 0.78}
+                                    cy={y - 8}
+                                    r={3}
+                                    fill="#F59E0B"
+                                    opacity={
+                                      fuelActive
+                                        ? 0.3 +
+                                          0.7 *
+                                            ((te * fuelBeat) % 3 >= 1 &&
+                                            (te * fuelBeat) % 3 < 2
+                                              ? 1
+                                              : 0.2)
+                                        : 1
+                                    }
+                                  />
+                                  <Circle
+                                    cx={W * 0.82}
+                                    cy={y - 8}
+                                    r={3}
+                                    fill="#EF4444"
+                                    opacity={
+                                      fuelActive
+                                        ? 0.3 +
+                                          0.7 *
+                                            ((te * fuelBeat) % 3 >= 2 ? 1 : 0.2)
+                                        : 1
+                                    }
+                                  />
+                                  {/* Fuel-load progress bar on the console face */}
+                                  {fuelActive ? (
+                                    <G>
+                                      <Rect
+                                        x={W * 0.72}
+                                        y={y - 6}
+                                        width={30}
+                                        height={3}
+                                        fill="#111827"
+                                      />
+                                      <Rect
+                                        x={W * 0.72}
+                                        y={y - 6}
+                                        width={30 * (0.55 + 0.4 * fuelPulse)}
+                                        height={3}
+                                        fill="#10B981"
+                                        opacity={0.85}
+                                      />
+                                    </G>
+                                  ) : null}
+                                  {/* Umbilical plume — connected while loading,
                                   snaps away at LIFTOFF and whips back toward
                                   the console over ~240ms, then fades out. */}
-                              {umbilicalVisible ? (
-                                <G opacity={fuelGlow * (1 - retractT * 0.6)}>
-                                  <Rect
-                                    x={umbLeftX}
-                                    y={y - 6 + umbDrop + umbWhip}
-                                    width={Math.max(0, umbEndX - umbLeftX)}
-                                    height={6}
-                                    fill="#F97316"
-                                    opacity={0.35 + 0.35 * fuelPulse}
-                                  />
-                                  {/* Trailing whip line that sags more at
-                                      the loose end */}
-                                  {retractT > 0 && retractT < 1 ? (
-                                    <Rect
-                                      x={umbLeftX}
-                                      y={y - 6 + umbDrop + umbWhip + 4}
-                                      width={Math.max(0, umbEndX - umbLeftX) * 0.6}
-                                      height={2}
-                                      fill="#F59E0B"
-                                      opacity={0.6}
-                                    />
-                                  ) : null}
-                                  {/* Ship-side bulb — glows while connected,
-                                      dims + shrinks as it detaches. */}
-                                  <Circle
-                                    cx={umbLeftX - 4}
-                                    cy={y - 4 + umbDrop + umbWhip}
-                                    r={(14 + 6 * fuelPulse) * (1 - retractT * 0.85)}
-                                    fill="#F97316"
-                                    opacity={(0.25 + 0.3 * fuelPulse) * (1 - retractT)}
-                                  />
-                                </G>
-                              ) : null}
-                              {/* Snap flash at the ship base — bright spark
-                                  on the instant of disconnection. */}
-                              {retractT > 0 && retractT < 0.3 ? (
-                                <G opacity={1 - retractT / 0.3}>
-                                  <Circle cx={W * 0.5} cy={y - 10} r={18} fill="#FDE68A" opacity={0.8} />
-                                  <Circle cx={W * 0.5} cy={y - 10} r={28} fill="#F97316" opacity={0.35} />
-                                  {Array.from({ length: 8 }).map((_, i) => {
-                                    const ang = (i / 8) * Math.PI * 2;
-                                    const r = 24;
-                                    return (
+                                  {umbilicalVisible ? (
+                                    <G
+                                      opacity={fuelGlow * (1 - retractT * 0.6)}
+                                    >
                                       <Rect
-                                        key={`snap-${i}`}
-                                        x={W * 0.5 + Math.cos(ang) * r - 1}
-                                        y={y - 10 + Math.sin(ang) * r - 1}
-                                        width={2}
-                                        height={10}
-                                        fill="#FDE68A"
-                                        transform={`rotate(${(ang * 180) / Math.PI + 90},${W * 0.5 + Math.cos(ang) * r},${y - 10 + Math.sin(ang) * r})`}
+                                        x={umbLeftX}
+                                        y={y - 6 + umbDrop + umbWhip}
+                                        width={Math.max(0, umbEndX - umbLeftX)}
+                                        height={6}
+                                        fill="#F97316"
+                                        opacity={0.35 + 0.35 * fuelPulse}
                                       />
-                                    );
-                                  })}
-                                </G>
-                              ) : null}
-                            </G>
-                          );
-                        }
-                        if (b.key === "pipes1") {
-                          return (
-                            <G key="pipes1">
-                              <Rect x={W * 0.12} y={y - 6} width={W * 0.76} height={12} fill="#64748B" />
-                              <Rect x={W * 0.12} y={y - 4} width={W * 0.76} height={2} fill="#CBD5E1" opacity={0.7} />
-                              <Rect x={W * 0.12} y={y + 3} width={W * 0.76} height={2} fill="#1E293B" opacity={0.7} />
-                              {/* Fuel glow traveling along the horizontal
-                                  pipe — bright segment sweeps left → right. */}
-                              {fuelActive ? (() => {
-                                const segs = 3;
-                                const span = W * 0.76;
-                                const trav = ((te * fuelBeat * 0.35) % 1);
-                                return (
-                                  <G>
-                                    {Array.from({ length: segs }).map((_, i) => {
-                                      const u = (trav + i / segs) % 1;
-                                      const x = W * 0.12 + u * span;
-                                      return (
-                                        <Circle
-                                          key={`fh-${i}`}
-                                          cx={x}
-                                          cy={y}
-                                          r={3}
-                                          fill="#FDE68A"
-                                          opacity={0.9 * fuelGlow}
+                                      {/* Trailing whip line that sags more at
+                                      the loose end */}
+                                      {retractT > 0 && retractT < 1 ? (
+                                        <Rect
+                                          x={umbLeftX}
+                                          y={y - 6 + umbDrop + umbWhip + 4}
+                                          width={
+                                            Math.max(0, umbEndX - umbLeftX) *
+                                            0.6
+                                          }
+                                          height={2}
+                                          fill="#F59E0B"
+                                          opacity={0.6}
                                         />
-                                      );
-                                    })}
-                                  </G>
-                                );
-                              })() : null}
-                              {/* Valve wheels — pulse when loading */}
-                              <Circle
-                                cx={W * 0.26}
-                                cy={y}
-                                r={10}
-                                fill="#DC2626"
-                                opacity={fuelActive ? 0.8 + 0.2 * fuelPulse : 1}
-                              />
-                              <Circle cx={W * 0.26} cy={y} r={4} fill="#7F1D1D" />
-                              <Circle
-                                cx={W * 0.74}
-                                cy={y}
-                                r={10}
-                                fill="#DC2626"
-                                opacity={fuelActive ? 0.8 + 0.2 * fuelPulse : 1}
-                              />
-                              <Circle cx={W * 0.74} cy={y} r={4} fill="#7F1D1D" />
-                              {/* Vertical risers above — fuel bubbles
-                                  travel UP toward the ship when loading. */}
-                              <Rect x={W * 0.2 - 3} y={y - 54} width={6} height={48} fill="#64748B" />
-                              <Rect x={W * 0.8 - 3} y={y - 54} width={6} height={48} fill="#64748B" />
-                              {fuelActive ? (() => {
-                                // 4 travellers per riser, phase-shifted.
-                                const travellers = 4;
-                                const bubbleSpeed = fuelBeat * 0.5;
-                                return (
-                                  <G>
-                                    {Array.from({ length: travellers }).map((_, i) => {
-                                      const u = ((-te * bubbleSpeed) + i / travellers) % 1;
-                                      const bubbleY = y - 6 - (u < 0 ? u + 1 : u) * 48;
-                                      return (
-                                        <G key={`bubble-${i}`}>
-                                          <Circle
-                                            cx={W * 0.2}
-                                            cy={bubbleY}
-                                            r={2.5}
+                                      ) : null}
+                                      {/* Ship-side bulb — glows while connected,
+                                      dims + shrinks as it detaches. */}
+                                      <Circle
+                                        cx={umbLeftX - 4}
+                                        cy={y - 4 + umbDrop + umbWhip}
+                                        r={
+                                          (14 + 6 * fuelPulse) *
+                                          (1 - retractT * 0.85)
+                                        }
+                                        fill="#F97316"
+                                        opacity={
+                                          (0.25 + 0.3 * fuelPulse) *
+                                          (1 - retractT)
+                                        }
+                                      />
+                                    </G>
+                                  ) : null}
+                                  {/* Snap flash at the ship base — bright spark
+                                  on the instant of disconnection. */}
+                                  {retractT > 0 && retractT < 0.3 ? (
+                                    <G opacity={1 - retractT / 0.3}>
+                                      <Circle
+                                        cx={W * 0.5}
+                                        cy={y - 10}
+                                        r={18}
+                                        fill="#FDE68A"
+                                        opacity={0.8}
+                                      />
+                                      <Circle
+                                        cx={W * 0.5}
+                                        cy={y - 10}
+                                        r={28}
+                                        fill="#F97316"
+                                        opacity={0.35}
+                                      />
+                                      {Array.from({ length: 8 }).map((_, i) => {
+                                        const ang = (i / 8) * Math.PI * 2;
+                                        const r = 24;
+                                        return (
+                                          <Rect
+                                            key={`snap-${i}`}
+                                            x={W * 0.5 + Math.cos(ang) * r - 1}
+                                            y={y - 10 + Math.sin(ang) * r - 1}
+                                            width={2}
+                                            height={10}
                                             fill="#FDE68A"
-                                            opacity={0.9 * fuelGlow}
+                                            transform={`rotate(${(ang * 180) / Math.PI + 90},${W * 0.5 + Math.cos(ang) * r},${y - 10 + Math.sin(ang) * r})`}
                                           />
-                                          <Circle
-                                            cx={W * 0.8}
-                                            cy={bubbleY}
-                                            r={2.5}
-                                            fill="#FDE68A"
-                                            opacity={0.9 * fuelGlow}
-                                          />
-                                        </G>
-                                      );
-                                    })}
-                                  </G>
-                                );
-                              })() : null}
-                            </G>
-                          );
-                        }
-                        if (b.key === "work") {
-                          return (
-                            <G key="work">
-                              {/* Grated walkway + yellow safety stripe */}
-                              <Rect x={W * 0.12} y={y} width={W * 0.76} height={6} fill="#4B5563" />
-                              <Rect x={W * 0.12} y={y - 2} width={W * 0.76} height={2} fill="#FBBF24" />
-                              {/* Railing uprights + top rail */}
-                              {Array.from({ length: 6 }).map((_, i) => (
-                                <Rect
-                                  key={`rail-${i}`}
-                                  x={W * 0.16 + i * W * 0.14}
-                                  y={y - 22}
-                                  width={2}
-                                  height={22}
-                                  fill="#9CA3AF"
-                                />
-                              ))}
-                              <Rect x={W * 0.14} y={y - 22} width={W * 0.72} height={2} fill="#9CA3AF" />
-                              {/* Two worker silhouettes */}
-                              <Rect x={W * 0.34 - 3} y={y - 18} width={6} height={14} fill="#F97316" />
-                              <Circle cx={W * 0.34} cy={y - 22} r={4} fill="#FCD34D" />
-                              <Rect x={W * 0.62 - 3} y={y - 16} width={6} height={12} fill="#1E40AF" />
-                              <Circle cx={W * 0.62} cy={y - 20} r={4} fill="#FCD34D" />
-                              {/* Equipment crate */}
-                              <Rect x={W * 0.74} y={y - 20} width={22} height={20} fill="#334155" />
-                              <Rect x={W * 0.76} y={y - 16} width={6} height={4} fill="#F97316" />
-                            </G>
-                          );
-                        }
-                        if (b.key === "pipes2") {
-                          return (
-                            <G key="pipes2">
-                              {/* Thicker pipe bundle */}
-                              <Rect x={W * 0.12} y={y - 10} width={W * 0.76} height={20} fill="#475569" />
-                              <Rect x={W * 0.12} y={y - 8} width={W * 0.76} height={3} fill="#1E293B" />
-                              <Rect x={W * 0.12} y={y + 5} width={W * 0.76} height={3} fill="#1E293B" />
-                              {/* Exhaust vents glowing orange */}
-                              <Rect x={W * 0.28} y={y - 24} width={20} height={14} fill="#1F2937" />
-                              <Circle cx={W * 0.28 + 10} cy={y - 17} r={5} fill="#F97316" opacity={0.7} />
-                              <Rect x={W * 0.52} y={y - 24} width={20} height={14} fill="#1F2937" />
-                              <Circle cx={W * 0.52 + 10} cy={y - 17} r={5} fill="#F97316" opacity={0.7} />
-                              <Rect x={W * 0.70} y={y - 24} width={20} height={14} fill="#1F2937" />
-                              <Circle cx={W * 0.70 + 10} cy={y - 17} r={5} fill="#F97316" opacity={0.7} />
-                            </G>
-                          );
-                        }
-                        if (b.key === "vessels") {
-                          return (
-                            <G key="vessels">
-                              {/* Two dormant vessels in adjacent shafts */}
-                              <Rect x={W * 0.14} y={y - 70} width={38} height={90} fill="#1E3A8A" rx={8} />
-                              <Rect x={W * 0.14 + 8} y={y - 50} width={22} height={5} fill="#60A5FA" opacity={0.7} />
-                              <Rect x={W * 0.14 + 8} y={y - 38} width={22} height={5} fill="#60A5FA" opacity={0.7} />
-                              <Rect x={W * 0.14 + 8} y={y - 26} width={22} height={5} fill="#60A5FA" opacity={0.7} />
-                              {/* Vessel's engine bell */}
-                              <Rect x={W * 0.14 + 12} y={y + 20} width={14} height={16} fill="#7F3F0C" />
-                              <Polygon
-                                points={`${W * 0.14 + 10},${y + 36} ${W * 0.14 + 28},${y + 36} ${W * 0.14 + 22},${y + 48} ${W * 0.14 + 16},${y + 48}`}
-                                fill="#4A2817"
-                              />
-                              {/* Second vessel */}
-                              <Rect x={W * 0.70} y={y - 80} width={44} height={100} fill="#581C87" rx={10} />
-                              <Rect x={W * 0.70 + 10} y={y - 60} width={24} height={5} fill="#C084FC" opacity={0.7} />
-                              <Rect x={W * 0.70 + 10} y={y - 48} width={24} height={5} fill="#C084FC" opacity={0.7} />
-                              <Rect x={W * 0.70 + 10} y={y - 36} width={24} height={5} fill="#C084FC" opacity={0.7} />
-                              <Rect x={W * 0.70 + 14} y={y + 20} width={16} height={18} fill="#7F3F0C" />
-                              <Polygon
-                                points={`${W * 0.70 + 12},${y + 38} ${W * 0.70 + 32},${y + 38} ${W * 0.70 + 26},${y + 52} ${W * 0.70 + 18},${y + 52}`}
-                                fill="#4A2817"
-                              />
-                              {/* Shaft dividers */}
-                              <Rect x={W * 0.52 - 2} y={y - 90} width={4} height={140} fill="#374151" />
-                              <Rect x={W * 0.52} y={y - 90} width={1} height={140} fill="#F59E0B" opacity={0.3} />
-                            </G>
-                          );
-                        }
-                        if (b.key === "hatch") {
-                          // Doors split open as the ship approaches.
-                          // Match the hatch window used by the grind
-                          // SFX above (ascent 0.38 → 0.50).
-                          const hatchOpen = Math.max(0, Math.min(1, (lp - 0.38) / 0.12));
-                          const halfW = W * (0.5 - hatchOpen * 0.4); // left door width
-                          const rightStart = W - halfW;
-                          // Mid-open shake so the slide feels mechanical.
-                          const shake =
-                            hatchOpen > 0 && hatchOpen < 1
-                              ? Math.sin(elapsedRef.current * 55) * 1.6
-                              : 0;
-                          return (
-                            <G key="hatch">
-                              {/* Blast doors */}
-                              <Rect x={0} y={y - 7 + shake} width={halfW} height={16} fill="#1F2937" />
-                              <Rect x={rightStart} y={y - 7 - shake} width={halfW} height={16} fill="#1F2937" />
-                              {/* Door edge highlights */}
-                              <Rect x={0} y={y - 5 + shake} width={halfW} height={2} fill="#FBBF24" />
-                              <Rect x={rightStart} y={y - 5 - shake} width={halfW} height={2} fill="#FBBF24" />
-                              {/* Side-rail chevrons on each door */}
-                              {Array.from({ length: 4 }).map((_, i) => (
-                                <Rect
-                                  key={`cheL-${i}`}
-                                  x={halfW - 24 - i * 8}
-                                  y={y - 1 + shake}
-                                  width={5}
-                                  height={2}
-                                  fill="#F59E0B"
-                                  opacity={0.8}
-                                />
-                              ))}
-                              {Array.from({ length: 4 }).map((_, i) => (
-                                <Rect
-                                  key={`cheR-${i}`}
-                                  x={rightStart + 20 + i * 8}
-                                  y={y - 1 - shake}
-                                  width={5}
-                                  height={2}
-                                  fill="#F59E0B"
-                                  opacity={0.8}
-                                />
-                              ))}
-                              {/* Sunlight bleed — grows with the gap */}
-                              {hatchOpen > 0 ? (
-                                <G opacity={0.35 + hatchOpen * 0.5}>
+                                        );
+                                      })}
+                                    </G>
+                                  ) : null}
+                                </G>
+                              );
+                            }
+                            if (b.key === "pipes1") {
+                              return (
+                                <G key="pipes1">
                                   <Rect
-                                    x={halfW}
-                                    y={y - 60}
-                                    width={rightStart - halfW}
-                                    height={60}
-                                    fill="#FDE68A"
+                                    x={W * 0.12}
+                                    y={y - 6}
+                                    width={W * 0.76}
+                                    height={12}
+                                    fill="#64748B"
                                   />
                                   <Rect
-                                    x={halfW + 6}
-                                    y={y - 90}
-                                    width={Math.max(0, rightStart - halfW - 12)}
-                                    height={30}
-                                    fill="#FEF3C7"
+                                    x={W * 0.12}
+                                    y={y - 4}
+                                    width={W * 0.76}
+                                    height={2}
+                                    fill="#CBD5E1"
+                                    opacity={0.7}
+                                  />
+                                  <Rect
+                                    x={W * 0.12}
+                                    y={y + 3}
+                                    width={W * 0.76}
+                                    height={2}
+                                    fill="#1E293B"
+                                    opacity={0.7}
+                                  />
+                                  {/* Fuel glow traveling along the horizontal
+                                  pipe — bright segment sweeps left → right. */}
+                                  {fuelActive
+                                    ? (() => {
+                                        const segs = 3;
+                                        const span = W * 0.76;
+                                        const trav = (te * fuelBeat * 0.35) % 1;
+                                        return (
+                                          <G>
+                                            {Array.from({ length: segs }).map(
+                                              (_, i) => {
+                                                const u = (trav + i / segs) % 1;
+                                                const x = W * 0.12 + u * span;
+                                                return (
+                                                  <Circle
+                                                    key={`fh-${i}`}
+                                                    cx={x}
+                                                    cy={y}
+                                                    r={3}
+                                                    fill="#FDE68A"
+                                                    opacity={0.9 * fuelGlow}
+                                                  />
+                                                );
+                                              },
+                                            )}
+                                          </G>
+                                        );
+                                      })()
+                                    : null}
+                                  {/* Valve wheels — pulse when loading */}
+                                  <Circle
+                                    cx={W * 0.26}
+                                    cy={y}
+                                    r={10}
+                                    fill="#DC2626"
+                                    opacity={
+                                      fuelActive ? 0.8 + 0.2 * fuelPulse : 1
+                                    }
+                                  />
+                                  <Circle
+                                    cx={W * 0.26}
+                                    cy={y}
+                                    r={4}
+                                    fill="#7F1D1D"
+                                  />
+                                  <Circle
+                                    cx={W * 0.74}
+                                    cy={y}
+                                    r={10}
+                                    fill="#DC2626"
+                                    opacity={
+                                      fuelActive ? 0.8 + 0.2 * fuelPulse : 1
+                                    }
+                                  />
+                                  <Circle
+                                    cx={W * 0.74}
+                                    cy={y}
+                                    r={4}
+                                    fill="#7F1D1D"
+                                  />
+                                  {/* Vertical risers above — fuel bubbles
+                                  travel UP toward the ship when loading. */}
+                                  <Rect
+                                    x={W * 0.2 - 3}
+                                    y={y - 54}
+                                    width={6}
+                                    height={48}
+                                    fill="#64748B"
+                                  />
+                                  <Rect
+                                    x={W * 0.8 - 3}
+                                    y={y - 54}
+                                    width={6}
+                                    height={48}
+                                    fill="#64748B"
+                                  />
+                                  {fuelActive
+                                    ? (() => {
+                                        // 4 travellers per riser, phase-shifted.
+                                        const travellers = 4;
+                                        const bubbleSpeed = fuelBeat * 0.5;
+                                        return (
+                                          <G>
+                                            {Array.from({
+                                              length: travellers,
+                                            }).map((_, i) => {
+                                              const u =
+                                                (-te * bubbleSpeed +
+                                                  i / travellers) %
+                                                1;
+                                              const bubbleY =
+                                                y -
+                                                6 -
+                                                (u < 0 ? u + 1 : u) * 48;
+                                              return (
+                                                <G key={`bubble-${i}`}>
+                                                  <Circle
+                                                    cx={W * 0.2}
+                                                    cy={bubbleY}
+                                                    r={2.5}
+                                                    fill="#FDE68A"
+                                                    opacity={0.9 * fuelGlow}
+                                                  />
+                                                  <Circle
+                                                    cx={W * 0.8}
+                                                    cy={bubbleY}
+                                                    r={2.5}
+                                                    fill="#FDE68A"
+                                                    opacity={0.9 * fuelGlow}
+                                                  />
+                                                </G>
+                                              );
+                                            })}
+                                          </G>
+                                        );
+                                      })()
+                                    : null}
+                                </G>
+                              );
+                            }
+                            if (b.key === "work") {
+                              return (
+                                <G key="work">
+                                  {/* Grated walkway + yellow safety stripe */}
+                                  <Rect
+                                    x={W * 0.12}
+                                    y={y}
+                                    width={W * 0.76}
+                                    height={6}
+                                    fill="#4B5563"
+                                  />
+                                  <Rect
+                                    x={W * 0.12}
+                                    y={y - 2}
+                                    width={W * 0.76}
+                                    height={2}
+                                    fill="#FBBF24"
+                                  />
+                                  {/* Railing uprights + top rail */}
+                                  {Array.from({ length: 6 }).map((_, i) => (
+                                    <Rect
+                                      key={`rail-${i}`}
+                                      x={W * 0.16 + i * W * 0.14}
+                                      y={y - 22}
+                                      width={2}
+                                      height={22}
+                                      fill="#9CA3AF"
+                                    />
+                                  ))}
+                                  <Rect
+                                    x={W * 0.14}
+                                    y={y - 22}
+                                    width={W * 0.72}
+                                    height={2}
+                                    fill="#9CA3AF"
+                                  />
+                                  {/* Two worker silhouettes */}
+                                  <Rect
+                                    x={W * 0.34 - 3}
+                                    y={y - 18}
+                                    width={6}
+                                    height={14}
+                                    fill="#F97316"
+                                  />
+                                  <Circle
+                                    cx={W * 0.34}
+                                    cy={y - 22}
+                                    r={4}
+                                    fill="#FCD34D"
+                                  />
+                                  <Rect
+                                    x={W * 0.62 - 3}
+                                    y={y - 16}
+                                    width={6}
+                                    height={12}
+                                    fill="#1E40AF"
+                                  />
+                                  <Circle
+                                    cx={W * 0.62}
+                                    cy={y - 20}
+                                    r={4}
+                                    fill="#FCD34D"
+                                  />
+                                  {/* Equipment crate */}
+                                  <Rect
+                                    x={W * 0.74}
+                                    y={y - 20}
+                                    width={22}
+                                    height={20}
+                                    fill="#334155"
+                                  />
+                                  <Rect
+                                    x={W * 0.76}
+                                    y={y - 16}
+                                    width={6}
+                                    height={4}
+                                    fill="#F97316"
+                                  />
+                                </G>
+                              );
+                            }
+                            if (b.key === "pipes2") {
+                              return (
+                                <G key="pipes2">
+                                  {/* Thicker pipe bundle */}
+                                  <Rect
+                                    x={W * 0.12}
+                                    y={y - 10}
+                                    width={W * 0.76}
+                                    height={20}
+                                    fill="#475569"
+                                  />
+                                  <Rect
+                                    x={W * 0.12}
+                                    y={y - 8}
+                                    width={W * 0.76}
+                                    height={3}
+                                    fill="#1E293B"
+                                  />
+                                  <Rect
+                                    x={W * 0.12}
+                                    y={y + 5}
+                                    width={W * 0.76}
+                                    height={3}
+                                    fill="#1E293B"
+                                  />
+                                  {/* Exhaust vents glowing orange */}
+                                  <Rect
+                                    x={W * 0.28}
+                                    y={y - 24}
+                                    width={20}
+                                    height={14}
+                                    fill="#1F2937"
+                                  />
+                                  <Circle
+                                    cx={W * 0.28 + 10}
+                                    cy={y - 17}
+                                    r={5}
+                                    fill="#F97316"
+                                    opacity={0.7}
+                                  />
+                                  <Rect
+                                    x={W * 0.52}
+                                    y={y - 24}
+                                    width={20}
+                                    height={14}
+                                    fill="#1F2937"
+                                  />
+                                  <Circle
+                                    cx={W * 0.52 + 10}
+                                    cy={y - 17}
+                                    r={5}
+                                    fill="#F97316"
+                                    opacity={0.7}
+                                  />
+                                  <Rect
+                                    x={W * 0.7}
+                                    y={y - 24}
+                                    width={20}
+                                    height={14}
+                                    fill="#1F2937"
+                                  />
+                                  <Circle
+                                    cx={W * 0.7 + 10}
+                                    cy={y - 17}
+                                    r={5}
+                                    fill="#F97316"
                                     opacity={0.7}
                                   />
                                 </G>
-                              ) : null}
-                              {/* Spark puffs from the scraping rails */}
-                              {hatchOpen > 0 && hatchOpen < 1
-                                ? Array.from({ length: 6 }).map((_, i) => {
-                                    const wobble = (Math.sin(elapsedRef.current * 24 + i) + 1) / 2;
-                                    return (
-                                      <Circle
-                                        key={`spark-${i}`}
-                                        cx={halfW - 4 + (i < 3 ? 0 : rightStart - halfW + 8)}
-                                        cy={y + (i % 3 - 1) * 4 + wobble * 2}
-                                        r={1.5 + wobble * 1.5}
+                              );
+                            }
+                            if (b.key === "vessels") {
+                              return (
+                                <G key="vessels">
+                                  {/* Two dormant vessels in adjacent shafts */}
+                                  <Rect
+                                    x={W * 0.14}
+                                    y={y - 70}
+                                    width={38}
+                                    height={90}
+                                    fill="#1E3A8A"
+                                    rx={8}
+                                  />
+                                  <Rect
+                                    x={W * 0.14 + 8}
+                                    y={y - 50}
+                                    width={22}
+                                    height={5}
+                                    fill="#60A5FA"
+                                    opacity={0.7}
+                                  />
+                                  <Rect
+                                    x={W * 0.14 + 8}
+                                    y={y - 38}
+                                    width={22}
+                                    height={5}
+                                    fill="#60A5FA"
+                                    opacity={0.7}
+                                  />
+                                  <Rect
+                                    x={W * 0.14 + 8}
+                                    y={y - 26}
+                                    width={22}
+                                    height={5}
+                                    fill="#60A5FA"
+                                    opacity={0.7}
+                                  />
+                                  {/* Vessel's engine bell */}
+                                  <Rect
+                                    x={W * 0.14 + 12}
+                                    y={y + 20}
+                                    width={14}
+                                    height={16}
+                                    fill="#7F3F0C"
+                                  />
+                                  <Polygon
+                                    points={`${W * 0.14 + 10},${y + 36} ${W * 0.14 + 28},${y + 36} ${W * 0.14 + 22},${y + 48} ${W * 0.14 + 16},${y + 48}`}
+                                    fill="#4A2817"
+                                  />
+                                  {/* Second vessel */}
+                                  <Rect
+                                    x={W * 0.7}
+                                    y={y - 80}
+                                    width={44}
+                                    height={100}
+                                    fill="#581C87"
+                                    rx={10}
+                                  />
+                                  <Rect
+                                    x={W * 0.7 + 10}
+                                    y={y - 60}
+                                    width={24}
+                                    height={5}
+                                    fill="#C084FC"
+                                    opacity={0.7}
+                                  />
+                                  <Rect
+                                    x={W * 0.7 + 10}
+                                    y={y - 48}
+                                    width={24}
+                                    height={5}
+                                    fill="#C084FC"
+                                    opacity={0.7}
+                                  />
+                                  <Rect
+                                    x={W * 0.7 + 10}
+                                    y={y - 36}
+                                    width={24}
+                                    height={5}
+                                    fill="#C084FC"
+                                    opacity={0.7}
+                                  />
+                                  <Rect
+                                    x={W * 0.7 + 14}
+                                    y={y + 20}
+                                    width={16}
+                                    height={18}
+                                    fill="#7F3F0C"
+                                  />
+                                  <Polygon
+                                    points={`${W * 0.7 + 12},${y + 38} ${W * 0.7 + 32},${y + 38} ${W * 0.7 + 26},${y + 52} ${W * 0.7 + 18},${y + 52}`}
+                                    fill="#4A2817"
+                                  />
+                                  {/* Shaft dividers */}
+                                  <Rect
+                                    x={W * 0.52 - 2}
+                                    y={y - 90}
+                                    width={4}
+                                    height={140}
+                                    fill="#374151"
+                                  />
+                                  <Rect
+                                    x={W * 0.52}
+                                    y={y - 90}
+                                    width={1}
+                                    height={140}
+                                    fill="#F59E0B"
+                                    opacity={0.3}
+                                  />
+                                </G>
+                              );
+                            }
+                            if (b.key === "hatch") {
+                              // Doors split open as the ship approaches.
+                              // Match the hatch window used by the grind
+                              // SFX above (ascent 0.38 → 0.50).
+                              const hatchOpen = Math.max(
+                                0,
+                                Math.min(1, (lp - 0.38) / 0.12),
+                              );
+                              const halfW = W * (0.5 - hatchOpen * 0.4); // left door width
+                              const rightStart = W - halfW;
+                              // Mid-open shake so the slide feels mechanical.
+                              const shake =
+                                hatchOpen > 0 && hatchOpen < 1
+                                  ? Math.sin(elapsedRef.current * 55) * 1.6
+                                  : 0;
+                              return (
+                                <G key="hatch">
+                                  {/* Blast doors */}
+                                  <Rect
+                                    x={0}
+                                    y={y - 7 + shake}
+                                    width={halfW}
+                                    height={16}
+                                    fill="#1F2937"
+                                  />
+                                  <Rect
+                                    x={rightStart}
+                                    y={y - 7 - shake}
+                                    width={halfW}
+                                    height={16}
+                                    fill="#1F2937"
+                                  />
+                                  {/* Door edge highlights */}
+                                  <Rect
+                                    x={0}
+                                    y={y - 5 + shake}
+                                    width={halfW}
+                                    height={2}
+                                    fill="#FBBF24"
+                                  />
+                                  <Rect
+                                    x={rightStart}
+                                    y={y - 5 - shake}
+                                    width={halfW}
+                                    height={2}
+                                    fill="#FBBF24"
+                                  />
+                                  {/* Side-rail chevrons on each door */}
+                                  {Array.from({ length: 4 }).map((_, i) => (
+                                    <Rect
+                                      key={`cheL-${i}`}
+                                      x={halfW - 24 - i * 8}
+                                      y={y - 1 + shake}
+                                      width={5}
+                                      height={2}
+                                      fill="#F59E0B"
+                                      opacity={0.8}
+                                    />
+                                  ))}
+                                  {Array.from({ length: 4 }).map((_, i) => (
+                                    <Rect
+                                      key={`cheR-${i}`}
+                                      x={rightStart + 20 + i * 8}
+                                      y={y - 1 - shake}
+                                      width={5}
+                                      height={2}
+                                      fill="#F59E0B"
+                                      opacity={0.8}
+                                    />
+                                  ))}
+                                  {/* Sunlight bleed — grows with the gap */}
+                                  {hatchOpen > 0 ? (
+                                    <G opacity={0.35 + hatchOpen * 0.5}>
+                                      <Rect
+                                        x={halfW}
+                                        y={y - 60}
+                                        width={rightStart - halfW}
+                                        height={60}
                                         fill="#FDE68A"
-                                        opacity={wobble}
                                       />
-                                    );
-                                  })
-                                : null}
-                            </G>
-                          );
-                        }
-                        return null;
-                      })}
-                      {/* Heat glow from the ship's thrust pooling at the
+                                      <Rect
+                                        x={halfW + 6}
+                                        y={y - 90}
+                                        width={Math.max(
+                                          0,
+                                          rightStart - halfW - 12,
+                                        )}
+                                        height={30}
+                                        fill="#FEF3C7"
+                                        opacity={0.7}
+                                      />
+                                    </G>
+                                  ) : null}
+                                  {/* Spark puffs from the scraping rails */}
+                                  {hatchOpen > 0 && hatchOpen < 1
+                                    ? Array.from({ length: 6 }).map((_, i) => {
+                                        const wobble =
+                                          (Math.sin(
+                                            elapsedRef.current * 24 + i,
+                                          ) +
+                                            1) /
+                                          2;
+                                        return (
+                                          <Circle
+                                            key={`spark-${i}`}
+                                            cx={
+                                              halfW -
+                                              4 +
+                                              (i < 3
+                                                ? 0
+                                                : rightStart - halfW + 8)
+                                            }
+                                            cy={
+                                              y + ((i % 3) - 1) * 4 + wobble * 2
+                                            }
+                                            r={1.5 + wobble * 1.5}
+                                            fill="#FDE68A"
+                                            opacity={wobble}
+                                          />
+                                        );
+                                      })
+                                    : null}
+                                </G>
+                              );
+                            }
+                            return null;
+                          })}
+                          {/* Heat glow from the ship's thrust pooling at the
                           base of the shaft (grows once armed). */}
-                      {launchArmedRef.current ? (
-                        <G>
+                          {launchArmedRef.current ? (
+                            <G>
+                              <Rect
+                                x={W * 0.3}
+                                y={H * 0.75}
+                                width={W * 0.4}
+                                height={H * 0.25}
+                                fill="#F97316"
+                                opacity={
+                                  0.35 +
+                                  0.35 * Math.sin(elapsedRef.current * 18)
+                                }
+                              />
+                            </G>
+                          ) : null}
+                        </G>
+                      ) : null}
+
+                      {/* Stage 1 — warm dawn pad + greenery (reveals once
+                      the ship clears the hatch at ~45% ascent). */}
+                      {groundOp > 0 ? (
+                        <G opacity={groundOp}>
                           <Rect
-                            x={W * 0.3}
-                            y={H * 0.75}
-                            width={W * 0.4}
-                            height={H * 0.25}
-                            fill="#F97316"
-                            opacity={0.35 + 0.35 * Math.sin(elapsedRef.current * 18)}
+                            x={0}
+                            y={H * 0.55}
+                            width={W}
+                            height={H * 0.5}
+                            fill="#FBBF24"
+                            opacity={0.35}
+                          />
+                          <Rect
+                            x={0}
+                            y={H * 0.72}
+                            width={W}
+                            height={H * 0.3}
+                            fill="#7F3F0C"
+                          />
+                          {/* Receding trees — multiple copies shrunk and
+                          nudged downward by launch progress. */}
+                          {Array.from({ length: 7 }).map((_, i) => {
+                            const tx = (i / 6) * W;
+                            const treeScale =
+                              (0.6 + pseudo(i * 11) * 0.5) * groundShrink;
+                            const ty = H * 0.78 + groundShiftY * 0.4;
+                            return (
+                              <G
+                                key={`tree-${i}`}
+                                transform={`translate(${tx},${ty}) scale(${treeScale})`}
+                              >
+                                <Rect
+                                  x={-2}
+                                  y={-6}
+                                  width={4}
+                                  height={14}
+                                  fill="#4A2C12"
+                                />
+                                <Circle cx={0} cy={-14} r={11} fill="#15803D" />
+                                <Circle cx={-6} cy={-10} r={8} fill="#166534" />
+                                <Circle cx={6} cy={-10} r={8} fill="#166534" />
+                              </G>
+                            );
+                          })}
+                        </G>
+                      ) : null}
+
+                      {/* Stage 2 — atmospheric blue layer that peaks in
+                      the second half of the ascent. */}
+                      {skyOp > 0 ? (
+                        <Rect
+                          x={0}
+                          y={0}
+                          width={W}
+                          height={H}
+                          fill="#1D4ED8"
+                          opacity={skyOp * 0.55}
+                        />
+                      ) : null}
+
+                      {/* Stage 3 — space + earth disc rising below */}
+                      {spaceOp > 0 ? (
+                        <G opacity={spaceOp}>
+                          <Rect
+                            x={0}
+                            y={0}
+                            width={W}
+                            height={H}
+                            fill="#030018"
+                          />
+                          <Rect
+                            x={0}
+                            y={H * 0.55}
+                            width={W}
+                            height={H * 0.6}
+                            fill="url(#earth)"
+                          />
+                          {/* Atmospheric limb */}
+                          <Rect
+                            x={0}
+                            y={H * 0.55}
+                            width={W}
+                            height={4}
+                            fill="#67E8F9"
+                            opacity={0.55}
+                          />
+                          {/* Green continents dimly visible through the
+                          blue at full orbit. */}
+                          <Circle
+                            cx={W * 0.28}
+                            cy={H * 0.78}
+                            r={18}
+                            fill="#14532D"
+                            opacity={0.65}
+                          />
+                          <Circle
+                            cx={W * 0.72}
+                            cy={H * 0.86}
+                            r={24}
+                            fill="#14532D"
+                            opacity={0.55}
+                          />
+                          <Circle
+                            cx={W * 0.48}
+                            cy={H * 0.95}
+                            r={28}
+                            fill="#166534"
+                            opacity={0.6}
                           />
                         </G>
                       ) : null}
                     </G>
-                  ) : null}
+                  );
+                })()
+              : null}
 
-                  {/* Stage 1 — warm dawn pad + greenery (reveals once
-                      the ship clears the hatch at ~45% ascent). */}
-                  {groundOp > 0 ? (
-                    <G opacity={groundOp}>
-                      <Rect
-                        x={0}
-                        y={H * 0.55}
-                        width={W}
-                        height={H * 0.5}
-                        fill="#FBBF24"
-                        opacity={0.35}
-                      />
-                      <Rect
-                        x={0}
-                        y={H * 0.72}
-                        width={W}
-                        height={H * 0.3}
-                        fill="#7F3F0C"
-                      />
-                      {/* Receding trees — multiple copies shrunk and
-                          nudged downward by launch progress. */}
-                      {Array.from({ length: 7 }).map((_, i) => {
-                        const tx = (i / 6) * W;
-                        const treeScale = (0.6 + pseudo(i * 11) * 0.5) * groundShrink;
-                        const ty = H * 0.78 + groundShiftY * 0.4;
-                        return (
-                          <G
-                            key={`tree-${i}`}
-                            transform={`translate(${tx},${ty}) scale(${treeScale})`}
-                          >
-                            <Rect x={-2} y={-6} width={4} height={14} fill="#4A2C12" />
-                            <Circle cx={0} cy={-14} r={11} fill="#15803D" />
-                            <Circle cx={-6} cy={-10} r={8} fill="#166534" />
-                            <Circle cx={6} cy={-10} r={8} fill="#166534" />
-                          </G>
-                        );
-                      })}
-                    </G>
-                  ) : null}
-
-                  {/* Stage 2 — atmospheric blue layer that peaks in
-                      the second half of the ascent. */}
-                  {skyOp > 0 ? (
-                    <Rect
-                      x={0}
-                      y={0}
-                      width={W}
-                      height={H}
-                      fill="#1D4ED8"
-                      opacity={skyOp * 0.55}
-                    />
-                  ) : null}
-
-                  {/* Stage 3 — space + earth disc rising below */}
-                  {spaceOp > 0 ? (
-                    <G opacity={spaceOp}>
-                      <Rect x={0} y={0} width={W} height={H} fill="#030018" />
-                      <Rect
-                        x={0}
-                        y={H * 0.55}
-                        width={W}
-                        height={H * 0.6}
-                        fill="url(#earth)"
-                      />
-                      {/* Atmospheric limb */}
-                      <Rect
-                        x={0}
-                        y={H * 0.55}
-                        width={W}
-                        height={4}
-                        fill="#67E8F9"
-                        opacity={0.55}
-                      />
-                      {/* Green continents dimly visible through the
-                          blue at full orbit. */}
-                      <Circle cx={W * 0.28} cy={H * 0.78} r={18} fill="#14532D" opacity={0.65} />
-                      <Circle cx={W * 0.72} cy={H * 0.86} r={24} fill="#14532D" opacity={0.55} />
-                      <Circle cx={W * 0.48} cy={H * 0.95} r={28} fill="#166534" opacity={0.6} />
-                    </G>
-                  ) : null}
-                </G>
-              );
-            })() : null}
-
-            {phase === "launch" && launchArmedRef.current && launchProgressRef.current > 0
+            {phase === "launch" &&
+            launchArmedRef.current &&
+            launchProgressRef.current > 0
               ? Array.from({ length: 24 }).map((_, i) => {
                   const u = (i / 24 + launchProgressRef.current * 0.9) % 1;
                   const fy = u * H;
-                  const fx = ((pseudo(i * 7) - 0.5) * W * 0.6) + W / 2;
+                  const fx = (pseudo(i * 7) - 0.5) * W * 0.6 + W / 2;
                   return (
                     <Circle
                       key={`flame-${i}`}
@@ -2974,9 +3709,27 @@ export default function SpaceCanvas({
             {(spec.theme === "launch" || spec.theme === "earth-orbit") &&
             !(phase === "launch" && launchProgressRef.current < 0.9) ? (
               <G>
-                <Rect x={0} y={H * 0.55} width={W} height={H * 0.6} fill="url(#earth)" />
-                <Circle cx={W * 0.3} cy={H * 0.9} r={14} fill="#15803D" opacity={0.6} />
-                <Circle cx={W * 0.7} cy={H * 0.95} r={22} fill="#15803D" opacity={0.55} />
+                <Rect
+                  x={0}
+                  y={H * 0.55}
+                  width={W}
+                  height={H * 0.6}
+                  fill="url(#earth)"
+                />
+                <Circle
+                  cx={W * 0.3}
+                  cy={H * 0.9}
+                  r={14}
+                  fill="#15803D"
+                  opacity={0.6}
+                />
+                <Circle
+                  cx={W * 0.7}
+                  cy={H * 0.95}
+                  r={22}
+                  fill="#15803D"
+                  opacity={0.55}
+                />
               </G>
             ) : null}
 
@@ -2987,7 +3740,12 @@ export default function SpaceCanvas({
             {spec.theme === "black-hole" ? (
               <G>
                 <Rect x={0} y={0} width={W} height={H} fill="url(#bh)" />
-                <Circle cx={W * BH_CENTER_NX} cy={H * BH_CENTER_NY} r={Math.min(W, H) * 0.14} fill="#000" />
+                <Circle
+                  cx={W * BH_CENTER_NX}
+                  cy={H * BH_CENTER_NY}
+                  r={Math.min(W, H) * 0.14}
+                  fill="#000"
+                />
                 <Circle
                   cx={W * BH_CENTER_NX}
                   cy={H * BH_CENTER_NY}
@@ -3003,25 +3761,72 @@ export default function SpaceCanvas({
             {/* L12 re-entry glow — warm earth-light on the lower half */}
             {spec.theme === "home-coords" ? (
               <G>
-                <Rect x={0} y={H * 0.55} width={W} height={H * 0.6} fill="url(#earth)" />
-                <Circle cx={W * 0.35} cy={H * 0.92} r={18} fill="#15803D" opacity={0.65} />
-                <Circle cx={W * 0.72} cy={H * 0.96} r={28} fill="#15803D" opacity={0.6} />
+                <Rect
+                  x={0}
+                  y={H * 0.55}
+                  width={W}
+                  height={H * 0.6}
+                  fill="url(#earth)"
+                />
+                <Circle
+                  cx={W * 0.35}
+                  cy={H * 0.92}
+                  r={18}
+                  fill="#15803D"
+                  opacity={0.65}
+                />
+                <Circle
+                  cx={W * 0.72}
+                  cy={H * 0.96}
+                  r={28}
+                  fill="#15803D"
+                  opacity={0.6}
+                />
                 {/* Corridor rails — left and right of a drifting
                     centerline. Writer must keep the ship between
                     the two glowing lines. */}
                 {(() => {
                   const branch = l12BranchActiveRef.current === true;
-                  const halfW = branch ? L12_CORRIDOR_WIDTH_LOCKED : L12_CORRIDOR_WIDTH_UNLOCKED;
+                  const halfW = branch
+                    ? L12_CORRIDOR_WIDTH_LOCKED
+                    : L12_CORRIDOR_WIDTH_UNLOCKED;
                   const cy = l12CorridorYRef.current * H;
-                  const topY = Math.max(0, (l12CorridorYRef.current - halfW) * H);
-                  const botY = Math.min(H, (l12CorridorYRef.current + halfW) * H);
+                  const topY = Math.max(
+                    0,
+                    (l12CorridorYRef.current - halfW) * H,
+                  );
+                  const botY = Math.min(
+                    H,
+                    (l12CorridorYRef.current + halfW) * H,
+                  );
                   const stroke = branch ? "#67E8F9" : "#F97316";
                   const op = branch ? 0.55 : 0.75;
                   return (
                     <G>
-                      <Rect x={0} y={topY} width={W} height={botY - topY} fill={stroke} opacity={branch ? 0.05 : 0.08} />
-                      <Rect x={0} y={topY - 1} width={W} height={2} fill={stroke} opacity={op} />
-                      <Rect x={0} y={botY - 1} width={W} height={2} fill={stroke} opacity={op} />
+                      <Rect
+                        x={0}
+                        y={topY}
+                        width={W}
+                        height={botY - topY}
+                        fill={stroke}
+                        opacity={branch ? 0.05 : 0.08}
+                      />
+                      <Rect
+                        x={0}
+                        y={topY - 1}
+                        width={W}
+                        height={2}
+                        fill={stroke}
+                        opacity={op}
+                      />
+                      <Rect
+                        x={0}
+                        y={botY - 1}
+                        width={W}
+                        height={2}
+                        fill={stroke}
+                        opacity={op}
+                      />
                       {/* Centerline dashes */}
                       {Array.from({ length: 10 }).map((_, i) => (
                         <Rect
@@ -3041,7 +3846,9 @@ export default function SpaceCanvas({
                 {l12BranchActiveRef.current === false ? (
                   <G>
                     <Rect
-                      x={(l12ScanTargetRef.current - L12_SCAN_TARGET_WINDOW) * W}
+                      x={
+                        (l12ScanTargetRef.current - L12_SCAN_TARGET_WINDOW) * W
+                      }
                       y={H - 36}
                       width={L12_SCAN_TARGET_WINDOW * 2 * W}
                       height={6}
@@ -3070,10 +3877,17 @@ export default function SpaceCanvas({
                 <Circle
                   key={`star-${i}`}
                   cx={st.x * W}
-                  cy={fy * H * (phase === "launch" ? launchProgressRef.current : 1)}
+                  cy={
+                    fy *
+                    H *
+                    (phase === "launch" ? launchProgressRef.current : 1)
+                  }
                   r={layer.size}
                   fill="#FFFFFF"
-                  opacity={(0.3 + st.layer * 0.25) * (phase === "launch" ? launchProgressRef.current : 1)}
+                  opacity={
+                    (0.3 + st.layer * 0.25) *
+                    (phase === "launch" ? launchProgressRef.current : 1)
+                  }
                 />
               );
             })}
@@ -3097,9 +3911,20 @@ export default function SpaceCanvas({
                 const r = sp.size * scale;
                 return (
                   <G key={sp.id}>
-                    <Circle cx={sx} cy={sy} r={r * 1.6} fill="#22D3EE" opacity={0.15} />
+                    <Circle
+                      cx={sx}
+                      cy={sy}
+                      r={r * 1.6}
+                      fill="#22D3EE"
+                      opacity={0.15}
+                    />
                     <Circle cx={sx} cy={sy} r={r} fill="#67E8F9" />
-                    <Circle cx={sx - r * 0.15} cy={sy - r * 0.15} r={r * 0.15} fill="#F0F9FF" />
+                    <Circle
+                      cx={sx - r * 0.15}
+                      cy={sy - r * 0.15}
+                      r={r * 0.15}
+                      fill="#F0F9FF"
+                    />
                   </G>
                 );
               }
@@ -3110,23 +3935,68 @@ export default function SpaceCanvas({
                 // real estate on screen.
                 const edge = `${-r},-${r * 0.4} ${-r * 0.65},-${r * 0.9} ${-r * 0.1},-${r} ${r * 0.55},-${r * 0.8} ${r},-${r * 0.2} ${r * 0.75},${r * 0.55} ${r * 0.15},${r} ${-r * 0.5},${r * 0.9} ${-r * 0.9},${r * 0.35}`;
                 return (
-                  <G key={sp.id} transform={`translate(${sx},${sy}) rotate(${sp.rot})`}>
+                  <G
+                    key={sp.id}
+                    transform={`translate(${sx},${sy}) rotate(${sp.rot})`}
+                  >
                     {/* Warning halo */}
-                    <Circle cx={0} cy={0} r={r * 1.15} fill="#F87171" opacity={0.08} />
+                    <Circle
+                      cx={0}
+                      cy={0}
+                      r={r * 1.15}
+                      fill="#F87171"
+                      opacity={0.08}
+                    />
                     {/* Craggy body */}
-                    <Polygon points={edge} fill="#57534E" stroke="#1C1917" strokeWidth={Math.max(1, r * 0.04)} />
+                    <Polygon
+                      points={edge}
+                      fill="#57534E"
+                      stroke="#1C1917"
+                      strokeWidth={Math.max(1, r * 0.04)}
+                    />
                     <Polygon
                       points={`${-r * 0.7},-${r * 0.3} ${-r * 0.1},-${r * 0.75} ${r * 0.5},-${r * 0.5} ${r * 0.3},${r * 0.2} ${-r * 0.35},${r * 0.4}`}
                       fill="#78716C"
                     />
                     {/* Craters */}
-                    <Circle cx={-r * 0.3} cy={-r * 0.25} r={r * 0.22} fill="#3F3A32" />
-                    <Circle cx={-r * 0.28} cy={-r * 0.3} r={r * 0.12} fill="#1C1917" />
-                    <Circle cx={r * 0.4} cy={r * 0.1} r={r * 0.18} fill="#3F3A32" />
-                    <Circle cx={r * 0.38} cy={r * 0.08} r={r * 0.09} fill="#1C1917" />
-                    <Circle cx={-r * 0.1} cy={r * 0.5} r={r * 0.12} fill="#44403C" />
+                    <Circle
+                      cx={-r * 0.3}
+                      cy={-r * 0.25}
+                      r={r * 0.22}
+                      fill="#3F3A32"
+                    />
+                    <Circle
+                      cx={-r * 0.28}
+                      cy={-r * 0.3}
+                      r={r * 0.12}
+                      fill="#1C1917"
+                    />
+                    <Circle
+                      cx={r * 0.4}
+                      cy={r * 0.1}
+                      r={r * 0.18}
+                      fill="#3F3A32"
+                    />
+                    <Circle
+                      cx={r * 0.38}
+                      cy={r * 0.08}
+                      r={r * 0.09}
+                      fill="#1C1917"
+                    />
+                    <Circle
+                      cx={-r * 0.1}
+                      cy={r * 0.5}
+                      r={r * 0.12}
+                      fill="#44403C"
+                    />
                     {/* Rim highlight */}
-                    <Circle cx={-r * 0.45} cy={-r * 0.45} r={r * 0.1} fill="#A8A29E" opacity={0.7} />
+                    <Circle
+                      cx={-r * 0.45}
+                      cy={-r * 0.45}
+                      r={r * 0.1}
+                      fill="#A8A29E"
+                      opacity={0.7}
+                    />
                   </G>
                 );
               }
@@ -3140,10 +4010,28 @@ export default function SpaceCanvas({
                 return (
                   <G key={sp.id} transform={`translate(${sx},${sy})`}>
                     {/* Warning halo */}
-                    <Circle cx={0} cy={0} r={18 * s} fill="#60A5FA" opacity={0.08} />
+                    <Circle
+                      cx={0}
+                      cy={0}
+                      r={18 * s}
+                      fill="#60A5FA"
+                      opacity={0.08}
+                    />
                     {/* Solar panels (wider) */}
-                    <Rect x={-22 * s} y={-3 * s} width={14 * s} height={6 * s} fill="#1E3A8A" />
-                    <Rect x={8 * s} y={-3 * s} width={14 * s} height={6 * s} fill="#1E3A8A" />
+                    <Rect
+                      x={-22 * s}
+                      y={-3 * s}
+                      width={14 * s}
+                      height={6 * s}
+                      fill="#1E3A8A"
+                    />
+                    <Rect
+                      x={8 * s}
+                      y={-3 * s}
+                      width={14 * s}
+                      height={6 * s}
+                      fill="#1E3A8A"
+                    />
                     {/* Panel grid lines */}
                     {Array.from({ length: 3 }).map((_, gi) => (
                       <Rect
@@ -3168,11 +4056,29 @@ export default function SpaceCanvas({
                       />
                     ))}
                     {/* Body */}
-                    <Rect x={-7 * s} y={-5 * s} width={14 * s} height={10 * s} fill="#D8CFB8" />
-                    <Rect x={-6 * s} y={-4 * s} width={12 * s} height={8 * s} fill="#A8A197" />
+                    <Rect
+                      x={-7 * s}
+                      y={-5 * s}
+                      width={14 * s}
+                      height={10 * s}
+                      fill="#D8CFB8"
+                    />
+                    <Rect
+                      x={-6 * s}
+                      y={-4 * s}
+                      width={12 * s}
+                      height={8 * s}
+                      fill="#A8A197"
+                    />
                     {/* Dish antenna */}
                     <Circle cx={0} cy={-8 * s} r={3 * s} fill="#E7E5E4" />
-                    <Rect x={-0.4 * s} y={-8 * s} width={0.8 * s} height={3 * s} fill="#78716C" />
+                    <Rect
+                      x={-0.4 * s}
+                      y={-8 * s}
+                      width={0.8 * s}
+                      height={3 * s}
+                      fill="#78716C"
+                    />
                     {/* Blinking indicator light */}
                     <Circle
                       cx={0}
@@ -3184,9 +4090,18 @@ export default function SpaceCanvas({
                 );
               }
               return (
-                <G key={sp.id} transform={`translate(${sx},${sy}) rotate(${sp.rot})`}>
+                <G
+                  key={sp.id}
+                  transform={`translate(${sx},${sy}) rotate(${sp.rot})`}
+                >
                   {/* Warning halo */}
-                  <Circle cx={0} cy={0} r={sp.size * scale * 0.95} fill="#FCA5A5" opacity={0.08} />
+                  <Circle
+                    cx={0}
+                    cy={0}
+                    r={sp.size * scale * 0.95}
+                    fill="#FCA5A5"
+                    opacity={0.08}
+                  />
                   <Polygon
                     points={`-${sp.size * scale},-${sp.size * scale * 0.3} ${sp.size * scale * 0.8},-${sp.size * scale * 0.6} ${sp.size * scale * 0.6},${sp.size * scale * 0.4} -${sp.size * scale * 0.4},${sp.size * scale * 0.7}`}
                     fill="#8E8575"
@@ -3194,12 +4109,41 @@ export default function SpaceCanvas({
                     strokeWidth={Math.max(1, sp.size * scale * 0.05)}
                   />
                   {/* Hazard stripes */}
-                  <Rect x={-sp.size * scale * 0.5} y={-sp.size * scale * 0.1} width={sp.size * scale * 1.0} height={sp.size * scale * 0.08} fill="#FACC15" opacity={0.9} />
-                  <Rect x={-sp.size * scale * 0.5} y={sp.size * scale * 0.08} width={sp.size * scale * 1.0} height={sp.size * scale * 0.08} fill="#1C1917" opacity={0.7} />
+                  <Rect
+                    x={-sp.size * scale * 0.5}
+                    y={-sp.size * scale * 0.1}
+                    width={sp.size * scale * 1.0}
+                    height={sp.size * scale * 0.08}
+                    fill="#FACC15"
+                    opacity={0.9}
+                  />
+                  <Rect
+                    x={-sp.size * scale * 0.5}
+                    y={sp.size * scale * 0.08}
+                    width={sp.size * scale * 1.0}
+                    height={sp.size * scale * 0.08}
+                    fill="#1C1917"
+                    opacity={0.7}
+                  />
                   {/* Rivets */}
-                  <Circle cx={-sp.size * scale * 0.65} cy={-sp.size * scale * 0.15} r={sp.size * scale * 0.06} fill="#3F3A32" />
-                  <Circle cx={sp.size * scale * 0.45} cy={-sp.size * scale * 0.35} r={sp.size * scale * 0.06} fill="#3F3A32" />
-                  <Circle cx={sp.size * scale * 0.3} cy={sp.size * scale * 0.3} r={sp.size * scale * 0.06} fill="#3F3A32" />
+                  <Circle
+                    cx={-sp.size * scale * 0.65}
+                    cy={-sp.size * scale * 0.15}
+                    r={sp.size * scale * 0.06}
+                    fill="#3F3A32"
+                  />
+                  <Circle
+                    cx={sp.size * scale * 0.45}
+                    cy={-sp.size * scale * 0.35}
+                    r={sp.size * scale * 0.06}
+                    fill="#3F3A32"
+                  />
+                  <Circle
+                    cx={sp.size * scale * 0.3}
+                    cy={sp.size * scale * 0.3}
+                    r={sp.size * scale * 0.06}
+                    fill="#3F3A32"
+                  />
                 </G>
               );
             })}
@@ -3230,14 +4174,10 @@ export default function SpaceCanvas({
               >
                 {/* --- Thrust flame trail (grows with throttle) --- */}
                 {(() => {
-                  const thr = Math.max(
-                    0,
-                    Math.min(1, ctrl?.throttle ?? 0),
-                  );
+                  const thr = Math.max(0, Math.min(1, ctrl?.throttle ?? 0));
                   if (thr < 0.06) return null;
                   // Flicker amplitude + length driven by throttle.
-                  const flick =
-                    1 + Math.sin(elapsedRef.current * 30) * 0.1;
+                  const flick = 1 + Math.sin(elapsedRef.current * 30) * 0.1;
                   const len = 18 + thr * 42 * flick;
                   const w = 7 + thr * 3;
                   return (
@@ -3292,7 +4232,14 @@ export default function SpaceCanvas({
                       strokeWidth={1.2}
                     />
                     {/* Cockpit window */}
-                    <Circle cx={0} cy={-10} r={4} fill="#67E8F9" stroke="#0F172A" strokeWidth={1} />
+                    <Circle
+                      cx={0}
+                      cy={-10}
+                      r={4}
+                      fill="#67E8F9"
+                      stroke="#0F172A"
+                      strokeWidth={1}
+                    />
                     <Circle cx={-1.2} cy={-11.2} r={1.1} fill="#F0F9FF" />
                     {/* Belt detail */}
                     <Rect x={-10} y={-2} width={20} height={2} fill="#9CA3AF" />
@@ -3315,8 +4262,7 @@ export default function SpaceCanvas({
                         {/* O2 bubbles trail — use `elapsedRef` to drift
                             them backwards and fade */}
                         {[0, 1, 2, 3].map((i) => {
-                          const t =
-                            (elapsedRef.current * 1.4 + i * 0.3) % 1;
+                          const t = (elapsedRef.current * 1.4 + i * 0.3) % 1;
                           return (
                             <Circle
                               key={`o2-${i}`}
@@ -3337,10 +4283,7 @@ export default function SpaceCanvas({
                             chunk + grey smoke trail --- */}
                     {livesRef.current <= 1 ? (
                       <G>
-                        <Polygon
-                          points="10,-6 4,-4 8,2 10,2"
-                          fill="#0F0023"
-                        />
+                        <Polygon points="10,-6 4,-4 8,2 10,2" fill="#0F0023" />
                         <Polygon
                           points="11,-5 5,-3 7,1 10,1"
                           fill="none"
@@ -3349,8 +4292,7 @@ export default function SpaceCanvas({
                         />
                         {/* Grey smoke puffs */}
                         {[0, 1, 2, 3, 4].map((i) => {
-                          const t =
-                            (elapsedRef.current * 1.1 + i * 0.22) % 1;
+                          const t = (elapsedRef.current * 1.1 + i * 0.22) % 1;
                           return (
                             <Circle
                               key={`sm-${i}`}
@@ -3394,8 +4336,7 @@ export default function SpaceCanvas({
                       opacity={Math.max(
                         0,
                         1 -
-                          (elapsedRef.current -
-                            (lastHitAtRef.current || 0)) *
+                          (elapsedRef.current - (lastHitAtRef.current || 0)) *
                             3,
                       )}
                     />
@@ -3415,7 +4356,14 @@ export default function SpaceCanvas({
             {phase === "launch" ? (
               <G>
                 {/* Dim the shaft slightly so the text pops */}
-                <Rect x={0} y={0} width={W} height={H} fill="#000" opacity={0.18} />
+                <Rect
+                  x={0}
+                  y={0}
+                  width={W}
+                  height={H}
+                  fill="#000"
+                  opacity={0.18}
+                />
                 {!launchArmed ? (
                   <G>
                     <Rect
@@ -3470,7 +4418,10 @@ export default function SpaceCanvas({
                       x={W / 2 - 100}
                       y={H / 2 + 4}
                       width={
-                        200 * (0.72 + 0.26 * (0.5 + 0.5 * Math.sin(elapsedRef.current * 2.0)))
+                        200 *
+                        (0.72 +
+                          0.26 *
+                            (0.5 + 0.5 * Math.sin(elapsedRef.current * 2.0)))
                       }
                       height={10}
                       fill="#F97316"
@@ -3527,7 +4478,9 @@ export default function SpaceCanvas({
                       fontWeight="700"
                       fill="#F5E9FF"
                     >
-                      {countdown > 0 ? "Clear the gantry — hold tight" : "Climbing through the shaft"}
+                      {countdown > 0
+                        ? "Clear the gantry — hold tight"
+                        : "Climbing through the shaft"}
                     </SvgText>
                   </G>
                 )}
@@ -3609,14 +4562,17 @@ export default function SpaceCanvas({
           </G>
         </Svg>
 
-        {/* Cockpit frame overlay — pointerEvents none inside */}
-        <Cockpit
-          width={W}
-          height={H}
-          throttle={effectiveThrottle}
-          oxygenAlarm={oxygenAlarm}
-          throttleStuck={stuckFlash > 0}
-        />
+        {/* Cockpit frame overlay — pointerEvents none inside. The
+            new HUD replaces it (full-bleed space). */}
+        {!externalHud ? (
+          <Cockpit
+            width={W}
+            height={H}
+            throttle={effectiveThrottle}
+            oxygenAlarm={oxygenAlarm}
+            throttleStuck={stuckFlash > 0}
+          />
+        ) : null}
 
         {/* Impact red-flash — tints the whole cockpit crimson for
             400 ms whenever the writer loses a life. Sits inside the
@@ -3635,7 +4591,13 @@ export default function SpaceCanvas({
         {creaturesRef.current.length > 0 ? (
           <View style={StyleSheet.absoluteFill} pointerEvents="none">
             {creaturesRef.current.map((cr) => (
-              <CreatureSprite key={cr.id} side={cr.side} elapsed={elapsedRef.current} W={W} H={H} />
+              <CreatureSprite
+                key={cr.id}
+                side={cr.side}
+                elapsed={elapsedRef.current}
+                W={W}
+                H={H}
+              />
             ))}
           </View>
         ) : null}
@@ -3646,7 +4608,7 @@ export default function SpaceCanvas({
       {/* Level banner — stays visible through launch phase and the
           first 5 s of each new level, then fades out completely so
           the "LVL 1 · LAUNCH" title stops persisting on screen. */}
-      {phase === "launch" || levelTimerRef.current < 5 ? (
+      {!externalHud && (phase === "launch" || levelTimerRef.current < 5) ? (
         <View style={styles.levelBanner} pointerEvents="none">
           <Text style={styles.levelBannerTitle}>
             LVL {levelN} · {spec.name.toUpperCase()}
@@ -3675,7 +4637,12 @@ export default function SpaceCanvas({
         <View
           style={[
             StyleSheet.absoluteFill,
-            { zIndex: 88, elevation: 88, alignItems: "center", justifyContent: "center" },
+            {
+              zIndex: 88,
+              elevation: 88,
+              alignItems: "center",
+              justifyContent: "center",
+            },
           ]}
           pointerEvents="none"
         >
@@ -3737,10 +4704,7 @@ export default function SpaceCanvas({
           Even `step` frames are bright, odd frames are dim so the eye
           sees three clear flashes over ~1.6s. */}
       {levelFlash && phase === "play" && !coordPromptOpen ? (
-        <View
-          style={styles.levelFlash}
-          pointerEvents="none"
-        >
+        <View style={styles.levelFlash} pointerEvents="none">
           <Text
             style={[
               styles.levelFlashText,
@@ -3756,12 +4720,9 @@ export default function SpaceCanvas({
           the SVG (which runs pointerEvents="none"). Enlarged + bright
           orange border so it's unmissable, and the 15s window gives
           writers a real chance to spot it mid-manoeuvre. */}
-      {coordPromptOpen && phase === "play" ? (
+      {coordPromptOpen && phase === "play" && !externalHud ? (
         <View
-          style={[
-            StyleSheet.absoluteFill,
-            { zIndex: 90, elevation: 90 },
-          ]}
+          style={[StyleSheet.absoluteFill, { zIndex: 90, elevation: 90 }]}
           pointerEvents="box-none"
           testID="space-coord-card"
         >
@@ -3808,13 +4769,22 @@ export default function SpaceCanvas({
               shadowOffset: { width: 0, height: 0 },
             }}
           >
-            <Text style={[styles.coordCardTag, { fontSize: 11 }]}>MEE AI · PRIORITY</Text>
-            <Text style={[styles.coordCardTitle, { fontSize: 22 }]}>⚠ Lock Earth coordinates?</Text>
-            <Text style={[styles.coordCardBody, { fontSize: 12, lineHeight: 17 }]}>
-              I can pin the home vector right now so we can always find our way back. Skip and the fix won&apos;t be there when we need it.
+            <Text style={[styles.coordCardTag, { fontSize: 11 }]}>
+              MEE AI · PRIORITY
+            </Text>
+            <Text style={[styles.coordCardTitle, { fontSize: 22 }]}>
+              ⚠ Lock Earth coordinates?
+            </Text>
+            <Text
+              style={[styles.coordCardBody, { fontSize: 12, lineHeight: 17 }]}
+            >
+              I can pin the home vector right now so we can always find our way
+              back. Skip and the fix won&apos;t be there when we need it.
             </Text>
             <View style={[styles.coordCardRow, { marginTop: 14 }]}>
-              <Text style={[styles.coordCardTimer, { fontSize: 28 }]}>{Math.ceil(coordTimerLeft)}s</Text>
+              <Text style={[styles.coordCardTimer, { fontSize: 28 }]}>
+                {Math.ceil(coordTimerLeft)}s
+              </Text>
               <View style={{ flexDirection: "row", gap: 10 }}>
                 <Pressable
                   onPress={dismissCoords}
@@ -3838,7 +4808,9 @@ export default function SpaceCanvas({
                   ]}
                   testID="space-coord-lock"
                 >
-                  <Text style={[styles.coordBtnPrimaryLabel, { fontSize: 14 }]}>LOCK IT</Text>
+                  <Text style={[styles.coordBtnPrimaryLabel, { fontSize: 14 }]}>
+                    LOCK IT
+                  </Text>
                 </Pressable>
               </View>
             </View>
@@ -3879,14 +4851,23 @@ export default function SpaceCanvas({
         <>
           <View
             pointerEvents="none"
-            style={[styles.l10Dim, { opacity: L10_DIM_BASE + (l10SwarmActiveRef.current ? L10_DIM_PULSE : 0) }]}
+            style={[
+              styles.l10Dim,
+              {
+                opacity:
+                  L10_DIM_BASE +
+                  (l10SwarmActiveRef.current ? L10_DIM_PULSE : 0),
+              },
+            ]}
           />
           {l10SwarmActiveRef.current ? (
             <View
               pointerEvents="none"
               style={[
                 styles.l10SideFlash,
-                l10SwarmDir === 1 ? styles.l10SideFlashLeft : styles.l10SideFlashRight,
+                l10SwarmDir === 1
+                  ? styles.l10SideFlashLeft
+                  : styles.l10SideFlashRight,
               ]}
               key={`swarm-${l10SwarmFlash}`}
             >
@@ -3916,25 +4897,32 @@ export default function SpaceCanvas({
                 styles.l11HeatInner,
                 {
                   width: `${Math.min(100, heatRef.current * 100)}%`,
-                  backgroundColor: l11WokeAtRef.current !== null
-                    ? "#EF4444"
-                    : heatRef.current > L11_HEAT_ALERT
-                    ? "#F97316"
-                    : "#67E8F9",
+                  backgroundColor:
+                    l11WokeAtRef.current !== null
+                      ? "#EF4444"
+                      : heatRef.current > L11_HEAT_ALERT
+                        ? "#F97316"
+                        : "#67E8F9",
                 },
               ]}
             />
-            <View style={[styles.l11HeatMarker, { left: `${L11_HEAT_WAKE * 100}%` }]} />
+            <View
+              style={[
+                styles.l11HeatMarker,
+                { left: `${L11_HEAT_WAKE * 100}%` },
+              ]}
+            />
           </View>
           <Text style={styles.l11HeatSub}>
             {l11WokeAtRef.current !== null
               ? "CLUSTER AWAKE · GO QUIET"
               : heatRef.current > L11_HEAT_ALERT
-              ? "THEY STIR — EASE THE THROTTLE"
-              : `SILENT ${Math.floor(l11SilenceSecondsRef.current)}s`}
+                ? "THEY STIR — EASE THE THROTTLE"
+                : `SILENT ${Math.floor(l11SilenceSecondsRef.current)}s`}
           </Text>
           {/* Slingshot progress bar */}
-          {l11SlingshotStartRef.current !== null && l11SlingshotResultRef.current === null ? (
+          {l11SlingshotStartRef.current !== null &&
+          l11SlingshotResultRef.current === null ? (
             <View style={{ marginTop: 6 }}>
               <Text style={styles.l11HeatLabel}>SLINGSHOT · BURN</Text>
               <View style={styles.l11HeatOuter}>
@@ -3947,7 +4935,12 @@ export default function SpaceCanvas({
                     },
                   ]}
                 />
-                <View style={[styles.l11HeatMarker, { left: `${L11_SLINGSHOT_TARGET * 100}%` }]} />
+                <View
+                  style={[
+                    styles.l11HeatMarker,
+                    { left: `${L11_SLINGSHOT_TARGET * 100}%` },
+                  ]}
+                />
               </View>
             </View>
           ) : null}
@@ -3959,7 +4952,9 @@ export default function SpaceCanvas({
       {spec.theme === "home-coords" ? (
         <View style={styles.l12Hud} pointerEvents="none">
           <Text style={styles.l12HudEyebrow}>
-            {l12BranchActiveRef.current === true ? "HUD · LOCKED" : "HUD · DEGRADED"}
+            {l12BranchActiveRef.current === true
+              ? "HUD · LOCKED"
+              : "HUD · DEGRADED"}
           </Text>
           <Text style={styles.l12HudFuelLabel}>FUEL</Text>
           <View style={styles.l12FuelOuter}>
@@ -3968,7 +4963,8 @@ export default function SpaceCanvas({
                 styles.l12FuelInner,
                 {
                   width: `${Math.max(0, l12FuelRef.current * 100)}%`,
-                  backgroundColor: l12FuelRef.current < 0.25 ? "#EF4444" : "#67E8F9",
+                  backgroundColor:
+                    l12FuelRef.current < 0.25 ? "#EF4444" : "#67E8F9",
                 },
               ]}
             />
@@ -4022,8 +5018,8 @@ export default function SpaceCanvas({
             <Text style={styles.coordEyebrow}>PREVIEW · L12 BRANCH</Text>
             <Text style={styles.coordTitle}>Pick a re-entry version</Text>
             <Text style={styles.coordBody}>
-              In a real run, L12 branches on what you did in Level 2.
-              For testing, pick which version to try below.
+              In a real run, L12 branches on what you did in Level 2. For
+              testing, pick which version to try below.
             </Text>
             <View style={[styles.coordRow, { marginTop: 12 }]}>
               <View style={[styles.coordBtns, { gap: 10, flexWrap: "wrap" }]}>
@@ -4039,19 +5035,29 @@ export default function SpaceCanvas({
                   style={[styles.coordBtn, styles.coordBtnGhost]}
                   testID="space-l12-unlocked"
                 >
-                  <Text style={[styles.coordBtnText, { color: "#FDE68A" }]}>UNLOCKED</Text>
+                  <Text style={[styles.coordBtnText, { color: "#FDE68A" }]}>
+                    UNLOCKED
+                  </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   onPress={() => confirmL12Branch(null)}
                   style={[styles.coordBtn, styles.coordBtnGhost]}
                   testID="space-l12-real"
                 >
-                  <Text style={[styles.coordBtnText, { color: "#C4B5FD" }]}>USE REAL L2</Text>
+                  <Text style={[styles.coordBtnText, { color: "#C4B5FD" }]}>
+                    USE REAL L2
+                  </Text>
                 </TouchableOpacity>
               </View>
             </View>
-            <Text style={[styles.coordBody, { marginTop: 10, color: "#9CA3AF", fontSize: 10 }]}>
-              Preview only — in-flight branch is still decided by your Level 2 choice.
+            <Text
+              style={[
+                styles.coordBody,
+                { marginTop: 10, color: "#9CA3AF", fontSize: 10 },
+              ]}
+            >
+              Preview only — in-flight branch is still decided by your Level 2
+              choice.
             </Text>
           </View>
         </View>
@@ -4095,7 +5101,12 @@ export default function SpaceCanvas({
           {/* Streak layer — 24 pseudo-random lines radiating from
               the ship point. Length and opacity scale with progress. */}
           {Array.from({ length: 24 }).map((_, i) => {
-            const prog = 1 - Math.max(0, Math.min(1, touchdownFlourish / TOUCHDOWN_FLOURISH_SEC));
+            const prog =
+              1 -
+              Math.max(
+                0,
+                Math.min(1, touchdownFlourish / TOUCHDOWN_FLOURISH_SEC),
+              );
             // prog goes 0 -> 1 across the flourish.
             const seed = (i + 1) * 0.1731;
             const ang = (pseudo(i * 7 + 3) - 0.5) * Math.PI * 2;
@@ -4148,10 +5159,7 @@ export default function SpaceCanvas({
           EXIT buttons inside <GameOverCard> catch taps directly. */}
       {gameOver && !mission ? (
         <View
-          style={[
-            StyleSheet.absoluteFill,
-            { zIndex: 95, elevation: 95 },
-          ]}
+          style={[StyleSheet.absoluteFill, { zIndex: 95, elevation: 95 }]}
           pointerEvents="box-none"
         >
           <GameOverCard
@@ -4182,4 +5190,3 @@ export default function SpaceCanvas({
     </View>
   );
 }
-

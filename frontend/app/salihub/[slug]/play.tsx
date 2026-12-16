@@ -12,6 +12,7 @@
 //   • Everything else lands here briefly, sees the "coming soon"
 //     block, and is pushed back to the game's start screen.
 
+import { SpaceConsole } from "@/src/games/space/hud/space-console";
 import { SpaceLaunch } from "@/src/games/space/launch/launch-sequence";
 import { go } from "@/src/games/salihub/nav";
 import Feather from "@react-native-vector-icons/feather";
@@ -188,131 +189,163 @@ export default function SaliPlayScreen() {
           contentStyle: { backgroundColor: sceneBase(game.slug, game.accent) },
         }}
       />
-      <MGCConsole
-        key={`${gameSlug}-${run.key}`}
-        ref={gameRef}
-        title={game.title}
-        letter={game.letter}
-        initialLevel={isMission ? run.mission.first : 1}
-        minLevel={isMission ? run.mission.first : 1}
-        levelLabel={
-          isMission
-            ? (lvl) =>
-                `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
-            : undefined
-        }
-        renderPause={
-          isMission && !result
-            ? ({ resume, hud, level }) => (
-                <MissionPause
-                  slug={gameSlug}
-                  mission={run.mission}
-                  level={level}
-                  hud={hud}
-                  onResume={resume}
-                  onRestart={() => startMission(run.mission.n)}
-                  onMissions={toMissions}
-                />
-              )
-            : undefined
-        }
-        maxLevel={
-          isMission
-            ? run.mission.last /* one mission: three of the game's levels */
-            : game.slug === "air"
-              ? 12 /* Air Elite L10/L11/L12 shipped (L11 placeholder) */
-              : game.slug === "land"
-                ? 12 /* Land Elite L10/L11/L12 shipping */
-                : game.slug === "innards"
-                  ? 12 /* Innards ships Flashback L10 + Escort L11 + Mirror L12 */
-                  : game.slug === "high-seas"
-                    ? 12 /* High Seas home leg L10-L12 */
-                    : game.slug === "bonus"
-                      ? 12 /* Baby Basha Germ Backyard L10 Sandbox Siege + L11 Patio Jungle + L12 Lord Influenza */
-                      : 9 /* Others cap at 9 */
-        }
-        onControlChange={setCtrl}
-        onBack={() => {
-          setLeaving(true);
-        }}
-        throttleFloor={game.slug === "space" ? spaceThrottleFloor : undefined}
-      >
-        {game.slug === "space" ? (
-          // First shipped doodle. Tech-demo surface; see
-          // src/games/space/space.tsx for what each control drives.
+      {game.slug === "space" ? (
+        <SpaceConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 12}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          onControlChange={setCtrl}
+          throttleFloor={spaceThrottleFloor}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        >
           <SpaceGame
             state={ctrl}
             mission={run.mission}
             coordsLocked={run.coords}
             onMissionEnd={onMissionEnd}
+            externalHud
             onExit={() =>
               go(() => router.replace(`/salihub/${game.slug}` as any))
             }
           />
-        ) : game.slug === "air" ? (
-          // Second shipped doodle. Cockpit-first flight sim.
-          <AirGame
-            state={ctrl}
-            mission={run.mission}
-            coordsLocked={run.coords}
-            onMissionEnd={onMissionEnd}
-          />
-        ) : game.slug === "land" ? (
-          // Third shipped doodle. Graph-paper landspeed F1.
-          <LandGame
-            state={ctrl}
-            mission={run.mission}
-            coordsLocked={run.coords}
-            onMissionEnd={onMissionEnd}
-          />
-        ) : game.slug === "innards" ? (
-          // Fourth shipped doodle. Pill-cam submersible expedition
-          // through the human body — hand-drawn SVG throughout.
-          <InnardsGame
-            state={ctrl}
-            mission={run.mission}
-            coordsLocked={run.coords}
-            onMissionEnd={onMissionEnd}
-          />
-        ) : game.slug === "high-seas" ? (
-          // Fifth shipped doodle. Cigar-boat racing on a watercolour
-          // sea — quad outboards, buoys, aggressive rivals, 9 levels
-          // and 21 laps with the throttle-floor race rule.
-          <HighSeasGame
-            state={ctrl}
-            mission={run.mission}
-            coordsLocked={run.coords}
-            onMissionEnd={onMissionEnd}
-          />
-        ) : game.slug === "underwater" ? (
-          // Sixth shipped doodle. Single-seat deep-sea submersible
-          // with a 9-level scripted descent (launch → beacon lock →
-          // shallow valleys → shadowed canyon → squid pin → deep
-          // chase with rearview mirror → pike siege → emergency
-          // ascent → drift-net escape with the torch arm).
-          <UnderwaterGame
-            state={ctrl}
-            mission={run.mission}
-            coordsLocked={run.coords}
-            onMissionEnd={onMissionEnd}
-          />
-        ) : game.slug === "bonus" ? (
-          // Seventh (and final) SALIHUB doodle. Toddler vs. germs
-          // platformer-basher. BANK aims a bash crosshair, THROTTLE
-          // winds the plush rattle (bash fires above the trigger
-          // threshold), PITCH jumps between crib tiers. Nursery
-          // zone (L1-L3) ships fully playable; Kitchen & Bathroom
-          // zones scaffold the same loop for now.
-          <BonusGame
-            state={ctrl}
-            mission={run.mission}
-            coordsLocked={run.coords}
-            onMissionEnd={onMissionEnd}
-          />
-        ) : (
-          <DebugSurface game={game} state={ctrl} />
-        )}
-      </MGCConsole>
+        </SpaceConsole>
+      ) : (
+        <MGCConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          title={game.title}
+          letter={game.letter}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          renderPause={
+            isMission && !result
+              ? ({ resume, hud, level }) => (
+                  <MissionPause
+                    slug={gameSlug}
+                    mission={run.mission}
+                    level={level}
+                    hud={hud}
+                    onResume={resume}
+                    onRestart={() => startMission(run.mission.n)}
+                    onMissions={toMissions}
+                  />
+                )
+              : undefined
+          }
+          maxLevel={
+            isMission
+              ? run.mission.last /* one mission: three of the game's levels */
+              : game.slug === "air"
+                ? 12 /* Air Elite L10/L11/L12 shipped (L11 placeholder) */
+                : game.slug === "land"
+                  ? 12 /* Land Elite L10/L11/L12 shipping */
+                  : game.slug === "innards"
+                    ? 12 /* Innards ships Flashback L10 + Escort L11 + Mirror L12 */
+                    : game.slug === "high-seas"
+                      ? 12 /* High Seas home leg L10-L12 */
+                      : game.slug === "bonus"
+                        ? 12 /* Baby Basha Germ Backyard L10 Sandbox Siege + L11 Patio Jungle + L12 Lord Influenza */
+                        : 9 /* Others cap at 9 */
+          }
+          onControlChange={setCtrl}
+          onBack={() => {
+            setLeaving(true);
+          }}
+          throttleFloor={game.slug === "space" ? spaceThrottleFloor : undefined}
+        >
+          {game.slug === "space" ? (
+            // First shipped doodle. Tech-demo surface; see
+            // src/games/space/space.tsx for what each control drives.
+            <SpaceGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+              onExit={() =>
+                go(() => router.replace(`/salihub/${game.slug}` as any))
+              }
+            />
+          ) : game.slug === "air" ? (
+            // Second shipped doodle. Cockpit-first flight sim.
+            <AirGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : game.slug === "land" ? (
+            // Third shipped doodle. Graph-paper landspeed F1.
+            <LandGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : game.slug === "innards" ? (
+            // Fourth shipped doodle. Pill-cam submersible expedition
+            // through the human body — hand-drawn SVG throughout.
+            <InnardsGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : game.slug === "high-seas" ? (
+            // Fifth shipped doodle. Cigar-boat racing on a watercolour
+            // sea — quad outboards, buoys, aggressive rivals, 9 levels
+            // and 21 laps with the throttle-floor race rule.
+            <HighSeasGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : game.slug === "underwater" ? (
+            // Sixth shipped doodle. Single-seat deep-sea submersible
+            // with a 9-level scripted descent (launch → beacon lock →
+            // shallow valleys → shadowed canyon → squid pin → deep
+            // chase with rearview mirror → pike siege → emergency
+            // ascent → drift-net escape with the torch arm).
+            <UnderwaterGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : game.slug === "bonus" ? (
+            // Seventh (and final) SALIHUB doodle. Toddler vs. germs
+            // platformer-basher. BANK aims a bash crosshair, THROTTLE
+            // winds the plush rattle (bash fires above the trigger
+            // threshold), PITCH jumps between crib tiers. Nursery
+            // zone (L1-L3) ships fully playable; Kitchen & Bathroom
+            // zones scaffold the same loop for now.
+            <BonusGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : (
+            <DebugSurface game={game} state={ctrl} />
+          )}
+        </MGCConsole>
+      )}
       {isMission && result ? (
         <MissionResult
           slug={gameSlug}
