@@ -15,6 +15,7 @@
 // Two players per sound alternate, so a quick tilt back and forth
 // never cuts the previous sound off mid-way.
 
+import { soundOn } from "../sound-prefs";
 import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 import { useCallback, useEffect } from "react";
 
@@ -66,6 +67,7 @@ function pool(src: number): AudioPlayer[] {
 let flip = 0;
 
 function play(src: number) {
+  if (!soundOn()) return;
   const p = pool(src);
   if (p.length === 0) return;
   flip = (flip + 1) % p.length;

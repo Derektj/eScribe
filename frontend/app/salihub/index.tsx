@@ -48,6 +48,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import ConfettiBurst from "@/src/components/confetti-burst";
 import { DebriefSheet } from "@/src/games/salihub/hub/debrief";
+import { SoundButton } from "@/src/games/salihub/hub/sound-button";
 import { SALIHUB_GAMES, type SaliGame } from "@/src/games/registry";
 import {
   EliteRow,
@@ -596,6 +597,7 @@ export default function SalihubScreen() {
   const headerRight = useCallback(
     () => (
       <View style={styles.headerRight}>
+        <SoundButton />
         {compact ? (
           <PlanGlowInfoButton
             onPress={() => setDebriefOpen(true)}

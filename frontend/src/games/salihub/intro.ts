@@ -18,6 +18,7 @@
 //     writer already has playing.
 //   • Every call is wrapped so an audio hiccup can never crash a page.
 
+import { gamesOn, subscribe } from "./sound-prefs";
 import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect } from "react";
@@ -80,6 +81,7 @@ function stopFade(s: Slot) {
 }
 
 function startIntro(slug: string) {
+  if (!gamesOn()) return;
   const s = slotFor(slug);
   if (!s) return;
   stopFade(s);
@@ -208,6 +210,23 @@ const LOOPS: Record<string, number> = {
   bonus: require("../../../assets/sounds/salihub/loop/bonus.m4a"),
 };
 const LOOP_VOLUME = 0.62;
+// The missions list currently open (its loop follows the switch).
+let listSlug: string | null = null;
+
+// "All of SaliHub" flipped: fade every game theme out, or bring the
+// open list's loop back in.
+subscribe(() => {
+  if (!gamesOn()) {
+    Object.keys(slots).forEach((k) => fadeIntro(k));
+    Object.keys(loopSlots).forEach((k) => {
+      const keep = listSlug;
+      stopListLoop(k, 400);
+      listSlug = keep;
+    });
+  } else if (listSlug) {
+    startListLoop(listSlug);
+  }
+});
 const loopSlots: Record<string, Slot> = {};
 
 function loopSlot(slug: string): Slot | null {
@@ -255,6 +274,8 @@ export function warmListLoop(slug: string) {
  * stopListLoop.
  */
 export function startListLoop(slug: string) {
+  listSlug = slug;
+  if (!gamesOn()) return;
   const s = loopSlot(slug);
   if (!s) return;
   const playing = safe(() => s.player.playing, false);
@@ -280,6 +301,7 @@ export function startListLoop(slug: string) {
 
 /** Start pressed or list closed: fade the loop out, then pause it. */
 export function stopListLoop(slug: string, ms = 700) {
+  if (listSlug === slug) listSlug = null;
   const s = loopSlots[slug];
   if (!s || !safe(() => s.player.playing, false)) return;
   rampTo(s, 0, ms, () =>

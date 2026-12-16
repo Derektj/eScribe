@@ -35,6 +35,7 @@ import { gameBySlug } from "@/src/games/registry";
 import { LinearGradient } from "expo-linear-gradient";
 
 import { ArtStage, HERO, HeroArt } from "@/src/games/salihub/art";
+import { SoundButton } from "@/src/games/salihub/hub/sound-button";
 import { RotationVeil } from "@/src/games/salihub/rotation";
 import { startListLoop, stopListLoop } from "@/src/games/salihub/intro";
 import { feel } from "@/src/games/salihub/feel";
@@ -550,7 +551,23 @@ function List({
       showsVerticalScrollIndicator={false}
     >
       <View style={{ width: colW }}>
-        <RoundBack k={k} onPress={onBack} label={`Close ${set.title.toLowerCase()}`} testID="missions-close" />
+        <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+          <RoundBack k={k} onPress={onBack} label={`Close ${set.title.toLowerCase()}`} testID="missions-close" />
+          <SoundButton
+            testID="missions-sound"
+            game={gameBySlug(k.slug)?.title}
+            tone={{
+              face: "rgba(255,255,255,0.12)",
+              line: k.T.cardLine,
+              ink: "#FFFFFF",
+              card: k.T.panel,
+              text: "#FFFFFF",
+              sub: k.T.soft,
+              accent: k.T.accent === "#FFFFFF" ? "#7CC4F2" : k.T.accent,
+              track: "rgba(255,255,255,0.22)",
+            }}
+          />
+        </View>
         <Rise delay={40}>
           <Text style={st.eyebrow}>{set.eyebrow}</Text>
           <Text style={st.h1}>{set.title}</Text>

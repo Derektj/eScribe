@@ -15,6 +15,7 @@
 // nothing and never throws. Haptics pair with each cue on native
 // so the feel comes through even with the device muted.
 
+import { soundOn } from "./sound-prefs";
 import { useAudioPlayer } from "expo-audio";
 import { useCallback, useRef } from "react";
 
@@ -48,17 +49,17 @@ export function useSalihubSounds() {
           // player is still loading. Silently swallow so the first
           // few peg-clicks on a cold spin never crash the app.
           p.seekTo(0).catch(() => {});
-          p.play();
+          if (soundOn()) p.play();
           // Light tick haptic — intentionally very subtle so a
           // long spin doesn't feel like a drumroll in the palm.
           hapticSelection();
         } else if (name === "launch") {
           launch.seekTo(0).catch(() => {});
-          launch.play();
+          if (soundOn()) launch.play();
           haptic("medium");
         } else {
           landed.seekTo(0).catch(() => {});
-          landed.play();
+          if (soundOn()) landed.play();
           haptic("success");
         }
       } catch {

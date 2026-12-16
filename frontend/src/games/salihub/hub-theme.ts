@@ -10,6 +10,7 @@
 //   • Gentle volume; mixes with other audio, never stops it.
 //   • Every call is wrapped: audio is decoration, never fatal.
 
+import { musicOn, subscribe } from "./sound-prefs";
 import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect } from "react";
@@ -69,6 +70,7 @@ function ramp(target: number, ms: number, done?: () => void) {
 }
 
 function fadeIn() {
+  if (!musicOn()) return;
   const p = get();
   if (!p) return;
   if (!safe(() => p.playing, false)) {
@@ -85,6 +87,13 @@ function fadeOut(ms = 700) {
   if (!p || !safe(() => p.playing, false)) return;
   ramp(0, ms, () => safe(() => p.pause(), undefined));
 }
+
+// A switch flipped while the hub is showing: follow it at once.
+subscribe(() => {
+  if (!onHub) return;
+  if (musicOn()) fadeIn();
+  else fadeOut(400);
+});
 
 /** Decode early (called when the hub mounts). */
 export function warmHubTheme() {
