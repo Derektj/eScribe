@@ -32,7 +32,10 @@ import Svg, {
 } from "react-native-svg";
 
 import { gameBySlug } from "@/src/games/registry";
+import { LinearGradient } from "expo-linear-gradient";
+
 import { ArtStage, HERO, HeroArt } from "@/src/games/salihub/art";
+import { playIntroSoft } from "@/src/games/salihub/intro";
 import { feel } from "@/src/games/salihub/feel";
 import { useLoop } from "@/src/games/salihub/heroes/motion";
 import { font } from "@/src/games/salihub/hub/theme";
@@ -316,48 +319,104 @@ function Rocket({ height }: { height: number }) {
 
 /** The game's own hero, floating in its world. Vehicles float free;
  *  full scenes sit in a framed porthole of the game's picture. */
+/** True for games whose art is a whole picture (sea, deep, nursery). */
+const isScene = (slug: string) =>
+  slug !== "space" && HERO[slug]?.kind === "scene";
+
+/**
+ * Object art (car, pill-cam, jet) and the Space rocket float on the
+ * page. The drift is slow and tiny on purpose: the eye reads it as
+ * "alive" without ever noticing it move.
+ */
 function BriefArt({ slug, height, width }: { slug: string; height: number; width: number }) {
-  const hover = useLoop(3600, true, { pingpong: true });
+  const drift = useLoop(7600, true, { pingpong: true });
   const game = gameBySlug(slug);
   if (slug === "space") return <Rocket height={height} />;
   if (!game) return null;
-  const scene = HERO[slug]?.kind === "scene";
-  const y = hover.interpolate({ inputRange: [0, 1], outputRange: [-5, 5] });
-  if (!scene) {
-    const w = Math.min(width * 0.86, height * 1.9);
-    return (
-      <Animated.View style={{ transform: [{ translateY: y }] }}>
-        <HeroArt game={game} width={w} height={height * 0.8} />
-        <View
-          style={{
-            alignSelf: "center",
-            width: w * 0.6,
-            height: 10,
-            borderRadius: 5,
-            backgroundColor: "rgba(0,0,0,0.22)",
-            marginTop: 4,
-          }}
-        />
-      </Animated.View>
-    );
-  }
-  const w = Math.min(width * 0.86, height * 1.55);
-  const h = Math.round(w / 1.55);
+  const y = drift.interpolate({ inputRange: [0, 1], outputRange: [-3, 3] });
+  const sc = drift.interpolate({ inputRange: [0, 1], outputRange: [1, 1.012] });
+  const w = Math.min(width * 0.86, height * 1.9);
   return (
-    <Animated.View
-      style={{
-        width: w,
-        height: h,
-        borderRadius: 24,
-        overflow: "hidden",
-        borderWidth: 1,
-        borderColor: "rgba(255,255,255,0.22)",
-        boxShadow: "0px 18px 34px rgba(0,0,0,0.35)",
-        transform: [{ translateY: y }],
-      }}
-    >
-      <ArtStage game={game} width={w} height={h} />
+    <Animated.View style={{ transform: [{ translateY: y }, { scale: sc }] }}>
+      <HeroArt game={game} width={w} height={height * 0.8} />
+      <View
+        style={{
+          alignSelf: "center",
+          width: w * 0.6,
+          height: 10,
+          borderRadius: 5,
+          backgroundColor: "rgba(0,0,0,0.22)",
+          marginTop: 4,
+        }}
+      />
     </Animated.View>
+  );
+}
+
+/**
+ * Scene games: the picture IS the page. It fills the hero edge to
+ * edge and melts into the page colour, with a very slow push-in and
+ * drift (about 1.5% over 18 s) so it breathes without visible motion.
+ */
+function SceneHero({
+  k,
+  width,
+  height,
+  side = false,
+  artW = width,
+}: {
+  k: Kit;
+  width: number;
+  height: number;
+  /** Landscape: the picture fills the left part and melts to the right. */
+  side?: boolean;
+  /** Width the picture itself covers (landscape: the left part). */
+  artW?: number;
+}) {
+  const game = gameBySlug(k.slug);
+  const drift = useLoop(18000, true, { pingpong: true });
+  if (!game) return null;
+  const pad = 14;
+  const sc = drift.interpolate({ inputRange: [0, 1], outputRange: [1.0, 1.035] });
+  const tx = drift.interpolate({ inputRange: [0, 1], outputRange: [-5, 5] });
+  const ty = drift.interpolate({ inputRange: [0, 1], outputRange: [2, -2] });
+  const bg = k.T.bg;
+  return (
+    <View
+      pointerEvents="none"
+      style={{ position: "absolute", left: 0, top: 0, width, height, overflow: "hidden" }}
+    >
+      <Animated.View
+        style={{
+          position: "absolute",
+          left: -pad,
+          top: -pad,
+          transform: [{ translateX: tx }, { translateY: ty }, { scale: sc }],
+        }}
+      >
+        <ArtStage game={game} width={artW + pad * 2} height={height + pad * 2} />
+      </Animated.View>
+      {/* soft top shade so the back button always reads */}
+      <LinearGradient
+        colors={["rgba(0,0,0,0.30)", "rgba(0,0,0,0)"]}
+        style={{ position: "absolute", left: 0, right: 0, top: 0, height: 110 }}
+      />
+      {side ? (
+        <LinearGradient
+          colors={[`${bg[1]}00`, `${bg[1]}CC`, bg[1]]}
+          locations={[0.18, (artW / width) * 0.78, (artW / width) * 0.97]}
+          start={{ x: 0, y: 0.5 }}
+          end={{ x: 1, y: 0.5 }}
+          style={StyleSheet.absoluteFill}
+        />
+      ) : (
+        <LinearGradient
+          colors={[`${bg[0]}00`, `${bg[0]}99`, bg[0]]}
+          locations={[0.5, 0.82, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+      )}
+    </View>
   );
 }
 
@@ -383,6 +442,10 @@ export function MissionSheet({
   const [progress, setProgress] = useState<MissionProgress | null>(progressNow(slug));
   const [picked, setPicked] = useState<Mission | null>(null);
   const [shown] = useState(() => new Animated.Value(0));
+  // The game's own theme, faded in softly under the list.
+  useEffect(() => {
+    playIntroSoft(slug);
+  }, [slug]);
 
   useEffect(() => {
     let alive = true;
@@ -631,9 +694,15 @@ function Brief({
     const artH = Math.min(H * 0.62, 260);
     return (
       <View style={{ flex: 1, flexDirection: "row" }}>
-        <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-          <BriefArt slug={k.slug} height={artH} width={W - colW - 40} />
-        </View>
+        {isScene(k.slug) ? (
+          <View style={{ flex: 1 }}>
+            <SceneHero k={k} width={W} height={H} artW={W - colW + 60} side />
+          </View>
+        ) : (
+          <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+            <BriefArt slug={k.slug} height={artH} width={W - colW - 40} />
+          </View>
+        )}
         <ScrollView
           style={{ width: colW, flexGrow: 0 }}
           contentContainerStyle={{
@@ -653,23 +722,32 @@ function Brief({
   }
 
   const colW = Math.min(W, 560);
+  // Scene pictures show whole across the width, a touch cropped.
+  const sceneH = Math.round(
+    Math.max(240, (colW / (HERO[k.slug]?.aspect ?? 1.75)) * 1.12 + top),
+  );
   return (
     <ScrollView
       contentContainerStyle={{ flexGrow: 1, alignItems: "center" }}
       showsVerticalScrollIndicator={false}
     >
       <View style={{ width: colW, flex: 1 }}>
+        {isScene(k.slug) ? (
+          <SceneHero k={k} width={colW} height={sceneH + 34} />
+        ) : null}
         <View
           style={{
-            minHeight: Math.max(220, H * 0.4),
+            minHeight: isScene(k.slug) ? sceneH : Math.max(220, H * 0.4),
             paddingTop: top + 12,
             paddingHorizontal: 20,
           }}
         >
           <RoundBack k={k} onPress={onBack} label={`Back to ${set.title.toLowerCase()}`} testID="mission-brief-back" />
-          <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-            <BriefArt slug={k.slug} height={Math.min(H * 0.3, 240)} width={colW - 40} />
-          </View>
+          {isScene(k.slug) ? null : (
+            <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
+              <BriefArt slug={k.slug} height={Math.min(H * 0.3, 240)} width={colW - 40} />
+            </View>
+          )}
         </View>
         <Rise style={[st.briefPanel, { paddingBottom: bottom + 20 }]}>{body}</Rise>
       </View>

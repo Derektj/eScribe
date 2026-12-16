@@ -183,3 +183,33 @@ export function useGameIntro(slug: string | undefined) {
     return () => sub.remove();
   }, [slug]);
 }
+
+const FADE_IN_MS = 1100;
+
+/**
+ * Plays the game's theme with a slow fade-in (mission list). Does
+ * nothing if it is already playing, so it never restarts mid-tune.
+ */
+export function playIntroSoft(slug: string) {
+  const s = slotFor(slug);
+  if (!s) return;
+  if (safe(() => s.player.playing, false) && !s.fade) return;
+  stopFade(s);
+  let v = 0;
+  const begin = () =>
+    safe(() => {
+      s.player.volume = 0;
+      s.player.seekTo(0).catch(() => {});
+      s.player.play();
+      return true;
+    }, false);
+  if (!safe(() => s.player.isLoaded, false) || !begin()) return;
+  const step = VOLUME / (FADE_IN_MS / FADE_STEP_MS);
+  s.fade = setInterval(() => {
+    v = Math.min(VOLUME, v + step);
+    safe(() => {
+      s.player.volume = v;
+    }, undefined);
+    if (v >= VOLUME) stopFade(s);
+  }, FADE_STEP_MS);
+}
