@@ -257,19 +257,11 @@ body {
   background: var(--mee-accent-soft); border: 0; border-radius: 999px; padding: 8px 14px; min-height: 34px;
 }
 @media print { .pell-content .mee-cover-tools { display: none !important; } }
-/* A cover page is shown like the exported page: laid out at its 940px
-   design width, page shaped (940 x 1216 = 816 x 1056), zoomed to the
-   full width of the page and running edge to edge. */
-.pell-content > section.mee-cover:not(.mee-cover-frame) {
-  zoom: var(--mee-cover-zoom, 0.4);
-  width: 940px !important;
-  max-width: none !important;
-  min-height: 1216px !important;
-  height: auto !important;
-  aspect-ratio: auto !important;
-  box-sizing: border-box;
-  margin: 0 calc(-1 * var(--mee-pad-x) / var(--mee-cover-zoom, 0.4)) calc(18px / var(--mee-cover-zoom, 0.4)) !important;
-}
+/* A cover page is shown like the exported page: coverFit() (below)
+   lays it out at its 940px design width, page shaped, and scales it to
+   the full width of the page, edge to edge. The layout box stays 940px
+   wide, so the page must not scroll sideways because of it. */
+html, body { overflow-x: hidden; }
 .pell-content section.mee-cover h1,
 .pell-content section.mee-cover h2 { overflow-wrap: normal; word-break: normal; hyphens: manual; text-wrap: balance; }
 
@@ -299,15 +291,16 @@ html.mee-st .pell-content .mee-page-break-marker {
 }
 /* A cover page is its own sheet: it fills the page edge to edge, page
    shaped, and gets no paper (the sheets script leaves it plain). */
-html.mee-st .pell-content > section.mee-cover[data-mee-bleed="top"] { margin-top: calc(-1 * (var(--mee-frame-y) + 4px) / var(--mee-cover-zoom, 0.4)) !important; }
-html.mee-st .pell-content > section.mee-cover[data-mee-bleed="mid"] { margin-top: calc(-1 * (var(--mee-frame-y) + 6px) / var(--mee-cover-zoom, 0.4)) !important; }
-html.mee-st .pell-content > section.mee-cover[data-mee-bleed-end] { margin-bottom: calc(-1 * (var(--mee-frame-y) + 8px) / var(--mee-cover-zoom, 0.4)) !important; }
-/* On paper the "Remove cover page" chip sits in the cover's top-right
-   corner, clear of the title. */
+/* On paper the "Remove cover page" chip sits in the cover's
+   bottom-right corner (placed by coverFit), clear of the title. */
 html.mee-st .pell-content > .mee-cover-tools {
-  position: absolute; left: 10px; right: 10px; z-index: 3;
-  justify-content: flex-end; max-width: none;
-  margin: calc(8px - var(--mee-frame-y)) 0 0 !important;
+  position: absolute; left: auto; right: 10px; z-index: 3;
+  max-width: none; margin: 0 !important;
+}
+/* On paper the page-settings chip sits on the desk above the first
+   sheet instead of on the paper. */
+html.mee-st .pell-content > .mee-doc-legend {
+  margin: calc(-1 * (var(--mee-frame-y) + 4px) + 2px) calc(-1 * var(--mee-pad-x) + 10px) calc(var(--mee-frame-y) + 16px) !important;
 }
 html.mee-st .pell-content > .mee-cover-tools .mee-ct-label { display: none; }
 #mee-sheets .mee-sheet.mee-sheet-cover { background: transparent; background-image: none !important; box-shadow: 0 6px 18px rgba(0,0,0,0.10); }
@@ -389,9 +382,6 @@ export const SURFACE_SCRIPT = `(() => {
       var el = root();
       if (!el) return;
       var cs = getComputedStyle(el);
-      // Covers are drawn at their 940px design width and zoomed to fill
-      // the page width, so they look exactly like the exported page.
-      if (el.clientWidth > 0) document.documentElement.style.setProperty('--mee-cover-zoom', (el.clientWidth / 940).toFixed(4));
       var avail = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
       var f = Math.max(0.35, Math.min(1, avail / FIT_DESIGN));
       var g = f * 0.85;
@@ -422,7 +412,7 @@ export const SURFACE_SCRIPT = `(() => {
           var n = nodes[i], st = n.style, out = [];
           // Cover pages are not re-proportioned: they are shown at their
           // real design size and zoomed to the page (see CSS).
-          if (n.closest && n.closest('section.mee-cover:not(.mee-cover-frame)')) continue;
+          if (n.closest && n.closest('section.mee-cover:not(.mee-cover-frame), .mee-cover-tools, .mee-doc-legend, .mee-page-break-marker')) continue;
           f = coverF(n);
           if (f >= 1) continue;
           g = f * 0.85;
@@ -475,7 +465,92 @@ export const SURFACE_SCRIPT = `(() => {
       fitStyle.textContent = rules.join(' ');
       unstack(el, true);
       coverTools(el);
+      coverFit();
     }
+    // ---- Cover pages fit their page ----
+    // Explicit pixels only (no zoom, no var() arithmetic): iPhone's
+    // WebKit handled those differently from Chrome. Each cover is laid
+    // out 940px wide, page shaped, scaled to the page width with a
+    // transform, and its margins are set so it starts at the page's left
+    // edge and the next thing starts right under its scaled bottom. On
+    // paper a cover also fills its own sheet top to bottom
+    // (c.__meeCoverSheet tells the sheets script to leave it plain).
+    var coverStyle = null;
+    function coverFit() {
+      var el = root();
+      if (!el) return;
+      if (!coverStyle) {
+        coverStyle = document.createElement('style');
+        coverStyle.id = 'mee-cover-fit';
+        document.head.appendChild(coverStyle);
+      }
+      var onPaper = document.documentElement.classList.contains('mee-st');
+      var covers = Array.prototype.filter.call(el.children, function (c) {
+        return c.matches && c.matches('section.mee-cover:not(.mee-cover-frame)');
+      });
+      el.querySelectorAll('[data-mee-cv]').forEach(function (n) {
+        if (covers.indexOf(n) < 0) n.removeAttribute('data-mee-cv');
+      });
+      if (!covers.length) { coverStyle.textContent = ''; return; }
+      var W = el.clientWidth;
+      var k = Math.min(1, W / 940);
+      var pl = parseFloat(getComputedStyle(el).paddingLeft) || 0;
+      var sel = function (i) { return '.pell-content > section.mee-cover[data-mee-cv="' + i + '"]'; };
+      var base = function (i) {
+        return sel(i) + '{width:940px!important;max-width:none!important;min-height:1216px!important;height:auto!important;' +
+          'aspect-ratio:auto!important;box-sizing:border-box!important;transform:scale(' + k.toFixed(5) + ');transform-origin:0 0;';
+      };
+      var done = [];
+      covers.forEach(function (c, i) { c.setAttribute('data-mee-cv', String(i)); });
+      // Lay out every cover at full size with plain margins first.
+      coverStyle.textContent = covers.map(function (c, i) {
+        return base(i) + 'margin:0 0 0 ' + (-pl) + 'px!important;}';
+      }).join('');
+      covers.forEach(function (c, i) {
+        var h = c.offsetHeight;
+        var prev = c.previousElementSibling;
+        while (prev && prev.classList && (prev.classList.contains('mee-cover-tools') || prev.classList.contains('mee-stationery') ||
+          prev.classList.contains('mee-running-header') || prev.classList.contains('mee-doc-legend'))) prev = prev.previousElementSibling;
+        var next = c.nextElementSibling;
+        var mt = 0;
+        var mb = -h * (1 - k);
+        var sheet = false;
+        if (onPaper) {
+          var target = null;
+          if (!prev) {
+            var lg = el.querySelector(':scope > .mee-doc-legend');
+            target = lg ? lg.getBoundingClientRect().bottom + 6 : el.getBoundingClientRect().top;
+          } else if (prev.classList.contains('mee-page-break-marker')) {
+            target = prev.getBoundingClientRect().bottom;
+          }
+          if (target !== null) {
+            mt = target - c.getBoundingClientRect().top;
+            sheet = true;
+            if (next && next.classList.contains('mee-page-break-marker')) mb -= parseFloat(getComputedStyle(next).marginTop) || 0;
+          }
+        } else {
+          mb += 18;
+        }
+        c.__meeCoverSheet = sheet;
+        done.push(base(i) + 'margin:' + mt.toFixed(1) + 'px 0 ' + mb.toFixed(1) + 'px ' + (-pl) + 'px!important;}');
+        // Apply this cover's margins before measuring the next one.
+        coverStyle.textContent = done.concat(covers.slice(i + 1).map(function (c2, j) {
+          return base(i + 1 + j) + 'margin:0 0 0 ' + (-pl) + 'px!important;}';
+        })).join('');
+      });
+      // The "Remove cover page" chip sits in the cover's bottom-right
+      // corner, where covers are empty, clear of the title.
+      if (onPaper) {
+        var top0 = el.getBoundingClientRect().top;
+        covers.forEach(function (c) {
+          var t = c.previousElementSibling;
+          if (t && t.classList.contains('mee-cover-tools')) t.style.top = (c.getBoundingClientRect().bottom - top0 - 46) + 'px';
+        });
+      } else {
+        el.querySelectorAll(':scope > .mee-cover-tools').forEach(function (t) { t.style.top = ''; });
+      }
+    }
+    window.__meeCoverFit = coverFit;
     // A small "Remove cover page" chip above each cover, so a cover that
     // came with a new document can be taken off in one tap.
     function coverTools(el) {
@@ -797,30 +872,21 @@ export const STATIONERY_SCRIPT = `(() => {
       queued = false;
       var el = root();
       var L = ensureLayer();
-      if (!cfg || !el) { L.innerHTML = ''; return; }
+      if (!cfg || !el) { L.innerHTML = ''; if (window.__meeCoverFit) window.__meeCoverFit(); return; }
       var y0 = window.scrollY || 0;
       var x0 = window.scrollX || 0;
       var r = el.getBoundingClientRect();
       var top = r.top + y0;
       var bottom = r.bottom + y0;
-      // Cover pages: mark how each one meets its sheet so CSS can let it
-      // fill the sheet edge to edge.
-      var covers = [];
-      Array.prototype.forEach.call(el.children, function (c) {
-        if (!c.matches || !c.matches('section.mee-cover:not(.mee-cover-frame)')) return;
-        var prev = c.previousElementSibling;
-        while (prev && (prev.classList.contains('mee-cover-tools') || prev.classList.contains('mee-stationery') || prev.classList.contains('mee-running-header'))) prev = prev.previousElementSibling;
-        var next = c.nextElementSibling;
-        var bleed = !prev ? 'top' : prev.classList.contains('mee-page-break-marker') ? 'mid' : '';
-        if (bleed) { if (c.getAttribute('data-mee-bleed') !== bleed) c.setAttribute('data-mee-bleed', bleed); }
-        else if (c.hasAttribute('data-mee-bleed')) c.removeAttribute('data-mee-bleed');
-        var end = next && next.classList.contains('mee-page-break-marker');
-        if (end && bleed) c.setAttribute('data-mee-bleed-end', '1'); else c.removeAttribute('data-mee-bleed-end');
-        if (bleed) covers.push(c);
-      });
+      // Cover pages fill their own sheet and get no paper.
+      if (window.__meeCoverFit) window.__meeCoverFit();
+      var covers = Array.prototype.filter.call(el.children, function (c) { return c.__meeCoverSheet; });
       r = el.getBoundingClientRect();
       top = r.top + y0;
       bottom = r.bottom + y0;
+      // On paper the page-settings chip sits on the desk above the first sheet.
+      var lg = el.querySelector(':scope > .mee-doc-legend');
+      if (lg) top = lg.getBoundingClientRect().bottom + y0 + 6;
       var coverTops = covers.map(function (c) { return c.getBoundingClientRect().top + y0; });
       var cuts = Array.prototype.slice.call(el.querySelectorAll('.mee-page-break-marker'))
         .map(function (m) { var b = m.getBoundingClientRect(); return [b.top + y0, b.bottom + y0]; })
