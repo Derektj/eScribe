@@ -25,6 +25,7 @@
 // through the net BUT the enforcement pull accelerates faster.
 // (Design flavour — beacon lock gives you a little more time.)
 
+import { go } from "@/src/games/salihub/nav";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import {
@@ -1095,9 +1096,9 @@ export default function UnderwaterCanvas({
         onReplay={resetRun}
         onExit={() => {
           if (router.canGoBack()) {
-            router.back();
+            go(() => router.back());
           } else {
-            router.replace("/salihub/underwater" as any);
+            go(() => router.replace("/salihub/underwater" as any));
           }
         }}
       />}

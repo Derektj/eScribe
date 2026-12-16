@@ -16,6 +16,7 @@
 // requestAnimationFrame tick drives time, scores, level advance,
 // and the SVG background scroll.
 
+import { go } from "@/src/games/salihub/nav";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import {
@@ -1684,7 +1685,7 @@ export default function InnardsCanvas({ state, mission, onMissionEnd }: Props) {
   }, []);
 
   const onExit = () => {
-    router.replace("/salihub/innards" as any);
+    go(() => router.replace("/salihub/innards" as any));
   };
 
   const onLayout = (e: LayoutChangeEvent) => {

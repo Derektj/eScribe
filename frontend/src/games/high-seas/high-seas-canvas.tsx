@@ -25,6 +25,7 @@
 // the writer holds top speed on a clear stretch (passed to
 // CockpitView via the `sailFurl` prop, 0..1).
 
+import { go } from "@/src/games/salihub/nav";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import {
@@ -2049,9 +2050,9 @@ export default function HighSeasCanvas({ state, mission, onMissionEnd }: Props) 
         onReplay={resetRun}
         onExit={() => {
           if (router.canGoBack()) {
-            router.back();
+            go(() => router.back());
           } else {
-            router.replace("/salihub/high-seas" as any);
+            go(() => router.replace("/salihub/high-seas" as any));
           }
         }}
       />}

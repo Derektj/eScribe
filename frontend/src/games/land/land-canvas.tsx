@@ -23,6 +23,7 @@
 //   L8 Bumper cars + both mirrors lost by lap 20 (laps 18-20)
 //   L9 Final lap all-out (lap 21)
 
+import { go } from "@/src/games/salihub/nav";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import {
@@ -2383,9 +2384,9 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
           // If launched via deep-link/refresh, there is no history —
           // fall back to the start screen instead of a hard crash.
           if (router.canGoBack()) {
-            router.back();
+            go(() => router.back());
           } else {
-            router.replace("/salihub/land" as any);
+            go(() => router.replace("/salihub/land" as any));
           }
         }}
       />}

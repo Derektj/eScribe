@@ -22,6 +22,7 @@
 // Everything visual lives in src/games/salihub/hub/ so the screen
 // file keeps only state and flow.
 
+import { go } from "@/src/games/salihub/nav";
 import { RotationVeil } from "@/src/games/salihub/rotation";
 import { Stack, router, useFocusEffect } from "expo-router";
 import * as Haptics from "expo-haptics";
@@ -192,9 +193,12 @@ export default function SalihubScreen() {
           ),
         ),
       );
+  const [viewportW, setViewportW] = useState(0);
   const onViewport = useCallback((e: LayoutChangeEvent) => {
     const h = Math.round(e.nativeEvent.layout.height);
+    const w = Math.round(e.nativeEvent.layout.width);
     setViewportH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
+    setViewportW((prev) => (Math.abs(prev - w) > 1 ? w : prev));
   }, []);
   const onStage = useCallback((e: LayoutChangeEvent) => {
     const h = Math.round(e.nativeEvent.layout.height);
@@ -242,11 +246,13 @@ export default function SalihubScreen() {
     setWheelLock({ size: fitWheel, w: winW, h: viewportH });
   }
   const wheelSize = wheelLock?.size ?? fitWheel;
+  // After a turn, the page counts as settled once the viewport has
+  // been measured at the new width and the wheel is sized for it.
+  const turnSettled =
+    wheelLock != null && !screenChanged && Math.abs(viewportW - winW) < 2;
   const [reveal] = useState(() => new Animated.Value(0));
   const [minPassed, setMinPassed] = useState(false);
-  const [loaderReturning, setLoaderReturning] = useState(
-    loaderSeenThisSession,
-  );
+  const [loaderReturning, setLoaderReturning] = useState(loaderSeenThisSession);
   const [loaderRun, setLoaderRun] = useState(0);
   // The minimum is counted from when the card has actually appeared
   // on screen, not from mount (the first render can take a while).
@@ -529,15 +535,19 @@ export default function SalihubScreen() {
     setSheetSlug(g.slug);
   }, []);
   const playGame = useCallback((g: SaliGame) => {
-    setSheetSlug(null);
-    setPeekSlug(null);
-    router.push(`/salihub/${g.slug}` as never);
+    go(() => {
+      setSheetSlug(null);
+      setPeekSlug(null);
+      router.push(`/salihub/${g.slug}` as never);
+    });
   }, []);
   // Straight into a run (hold-to-peek "Play now", "Jump back in").
   const playNow = useCallback((g: SaliGame) => {
-    setPeekSlug(null);
-    markEnteringGame(g.slug);
-    router.push(`/salihub/${g.slug}/play` as never);
+    go(() => {
+      setPeekSlug(null);
+      markEnteringGame(g.slug);
+      router.push(`/salihub/${g.slug}/play` as never);
+    });
   }, []);
   const openPeek = useCallback(
     (g: SaliGame) => {
@@ -789,7 +799,10 @@ export default function SalihubScreen() {
 
               <View
                 ref={stageRef}
-                style={[styles.stage, short && { flex: 0, height: shortStageH }]}
+                style={[
+                  styles.stage,
+                  short && { flex: 0, height: shortStageH },
+                ]}
                 onLayout={onStage}
               >
                 <View style={{ marginTop: 10 }}>{wheelEl}</View>
@@ -932,7 +945,7 @@ export default function SalihubScreen() {
         slotCount={slotCount}
         pickedSlugs={picks}
       />
-      <RotationVeil color="#FBF3E8" />
+      <RotationVeil color="#FBF3E8" settled={turnSettled} />
     </SafeAreaView>
   );
 }

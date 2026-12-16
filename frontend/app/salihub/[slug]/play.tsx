@@ -12,13 +12,18 @@
 //   • Everything else lands here briefly, sees the "coming soon"
 //     block, and is pushed back to the game's start screen.
 
+import { go } from "@/src/games/salihub/nav";
 import Feather from "@react-native-vector-icons/feather";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { gameBySlug, SaliGame } from "@/src/games/registry";
-import { MGCConsole, type MGCControlState, type MGCGameRef } from "@/src/games/mgc/console";
+import {
+  MGCConsole,
+  type MGCControlState,
+  type MGCGameRef,
+} from "@/src/games/mgc/console";
 import SpaceGame from "@/src/games/space/space";
 import type { MissionRun } from "@/src/games/salihub/missions/engine";
 import {
@@ -66,7 +71,11 @@ const SHIPPING_TIERS: ReadonlySet<string> = new Set([
 ]);
 
 export default function SaliPlayScreen() {
-  const { slug, mission: missionParam, coords } = useLocalSearchParams<{
+  const {
+    slug,
+    mission: missionParam,
+    coords,
+  } = useLocalSearchParams<{
     slug: string;
     mission?: string;
     coords?: string;
@@ -225,9 +234,7 @@ export default function SaliPlayScreen() {
         onBack={() => {
           setLeaving(true);
         }}
-        throttleFloor={
-          game.slug === "space" ? spaceThrottleFloor : undefined
-        }
+        throttleFloor={game.slug === "space" ? spaceThrottleFloor : undefined}
       >
         {game.slug === "space" ? (
           // First shipped doodle. Tech-demo surface; see
@@ -237,7 +244,9 @@ export default function SaliPlayScreen() {
             mission={run.mission}
             coordsLocked={run.coords}
             onMissionEnd={onMissionEnd}
-            onExit={() => router.replace(`/salihub/${game.slug}` as any)}
+            onExit={() =>
+              go(() => router.replace(`/salihub/${game.slug}` as any))
+            }
           />
         ) : game.slug === "air" ? (
           // Second shipped doodle. Cockpit-first flight sim.
@@ -324,7 +333,9 @@ export default function SaliPlayScreen() {
         <PlayExit
           slug={game.slug}
           accent={game.accent}
-          onDone={() => router.dismissTo(`/salihub/${game.slug}` as never)}
+          onDone={() =>
+            go(() => router.dismissTo(`/salihub/${game.slug}` as never))
+          }
         />
       ) : null}
     </>
@@ -364,16 +375,19 @@ function DebugSurface({
       <View style={styles.debugGrid}>
         <DebugStat label="Pitch" value={state ? state.pitch.toFixed(2) : "—"} />
         <DebugStat label="Bank" value={state ? state.bank.toFixed(2) : "—"} />
-        <DebugStat label="Throttle" value={state ? state.throttle.toFixed(2) : "—"} />
+        <DebugStat
+          label="Throttle"
+          value={state ? state.throttle.toFixed(2) : "—"}
+        />
         <DebugStat label="Direction" value={state ? state.direction : "—"} />
         <DebugStat label="Level" value={state ? String(state.level) : "—"} />
         <DebugStat label="Hand" value={state ? state.handedness : "—"} />
       </View>
 
       <Text style={styles.debugHint}>
-        Move any slider, tap any round button — the values update
-        live. Double-tap both bank bars together, twice within 1.5s,
-        to invert the control clusters.
+        Move any slider, tap any round button — the values update live.
+        Double-tap both bank bars together, twice within 1.5s, to invert the
+        control clusters.
       </Text>
     </View>
   );

@@ -16,6 +16,7 @@
 // (src/games/salihub/hub/theme.ts), so it looks the same on every
 // phone and does not depend on the app-wide theme.
 
+import { go } from "@/src/games/salihub/nav";
 import { RotationVeil } from "@/src/games/salihub/rotation";
 import { LinearGradient } from "expo-linear-gradient";
 import {
@@ -48,7 +49,10 @@ import { LIVING_HEROES } from "@/src/games/salihub/heroes";
 import { feel, withFeel } from "@/src/games/salihub/feel";
 import { markEnteringGame, useGameIntro } from "@/src/games/salihub/intro";
 import { HERO, HeroArt } from "@/src/games/salihub/art";
-import { StartDoors, usePlayDoors } from "@/src/games/salihub/transition/entrance";
+import {
+  StartDoors,
+  usePlayDoors,
+} from "@/src/games/salihub/transition/entrance";
 import { getRuns as getSpaceRuns } from "@/src/games/space/highscores";
 import {
   missionSet,
@@ -437,8 +441,10 @@ export default function SalihubGameScreen() {
   }, []);
 
   const goBack = useCallback(() => {
-    if (router.canGoBack()) router.back();
-    else router.replace("/salihub" as never);
+    go(() => {
+      if (router.canGoBack()) router.back();
+      else router.replace("/salihub" as never);
+    });
   }, []);
 
   if (!fontsReady) {
@@ -458,7 +464,9 @@ export default function SalihubGameScreen() {
         <Text style={styles.missingCopy}>{t("salihubGame.unknownCopy")}</Text>
         <Pressable
           style={styles.missingBtn}
-          onPress={withFeel(() => router.replace("/salihub" as never))}
+          onPress={withFeel(() =>
+            go(() => router.replace("/salihub" as never)),
+          )}
           accessibilityRole="button"
         >
           <ChevronLeft color={hub.brand} />
@@ -821,10 +829,12 @@ export default function SalihubGameScreen() {
                   setMissions(true);
                   return;
                 }
-                markEnteringGame(game.slug);
-                doors.close(() =>
-                  router.push(`/salihub/${game.slug}/play` as never),
-                );
+                go(() => {
+                  markEnteringGame(game.slug);
+                  doors.close(() =>
+                    router.push(`/salihub/${game.slug}/play` as never),
+                  );
+                });
               }}
               accessibilityRole="button"
               accessibilityLabel={t(`${P}.a11yPlay`, { title: game.title })}
@@ -854,10 +864,12 @@ export default function SalihubGameScreen() {
                 </View>
                 <Pressable
                   onPress={() => {
-                    markEnteringGame(game.slug);
-                    doors.close(() =>
-                      router.push(`/salihub/${game.slug}/play` as never),
-                    );
+                    go(() => {
+                      markEnteringGame(game.slug);
+                      doors.close(() =>
+                        router.push(`/salihub/${game.slug}/play` as never),
+                      );
+                    });
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={t(`${P}.a11yPreview`)}
@@ -883,7 +895,9 @@ export default function SalihubGameScreen() {
           ) : (
             <>
               <Pressable
-                onPress={withFeel(() => router.push("/versions" as never))}
+                onPress={withFeel(() =>
+                  go(() => router.push("/versions" as never)),
+                )}
                 accessibilityRole="button"
                 testID={`salihub-upgrade-${game.slug}`}
                 style={({ pressed }) => [
@@ -914,17 +928,19 @@ export default function SalihubGameScreen() {
           slug={game.slug}
           lives={lives}
           onClose={() => setMissions(false)}
-          onStart={(m, coords) => {
-            markEnteringGame(game.slug);
-            doors.close(() => {
-              setMissions(false);
-              router.push(
-                `/salihub/${game.slug}/play?mission=${m.n}&coords=${
-                  coords === true ? "1" : coords === false ? "0" : ""
-                }` as never,
-              );
-            });
-          }}
+          onStart={(m, coords) =>
+            go(() => {
+              markEnteringGame(game.slug);
+              doors.close(() => {
+                setMissions(false);
+                router.push(
+                  `/salihub/${game.slug}/play?mission=${m.n}&coords=${
+                    coords === true ? "1" : coords === false ? "0" : ""
+                  }` as never,
+                );
+              });
+            })
+          }
         />
       ) : null}
       <RotationVeil color="#FBF3E8" />

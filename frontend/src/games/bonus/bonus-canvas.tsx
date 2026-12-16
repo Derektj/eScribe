@@ -18,6 +18,7 @@
 // corresponding germ pool and a "coming in next release" banner so
 // writers can taste the ladder shape without the full content.
 
+import { go } from "@/src/games/salihub/nav";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import {
@@ -2346,8 +2347,8 @@ export default function BBGCanvas({ state, mission, onMissionEnd }: Props) {
         viewportH={box.h}
         onReplay={resetRun}
         onExit={() => {
-          if (router.canGoBack()) router.back();
-          else router.replace("/salihub/bonus" as any);
+          if (router.canGoBack()) go(() => router.back());
+          else go(() => router.replace("/salihub/bonus" as any));
         }}
       />}
 
