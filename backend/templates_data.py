@@ -2304,3 +2304,10 @@ TEMPLATES = (
 """,
     },
 ])
+
+
+# Monogram papers get their new artwork (paper_art.py), the same SVG the
+# app draws in the Drive paper picker and the page previews.
+from paper_art import apply_paper_art  # noqa: E402
+
+apply_paper_art(TEMPLATES)

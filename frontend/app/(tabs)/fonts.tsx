@@ -52,11 +52,13 @@ import Animated, {
   FadeOutDown,
   interpolate,
   interpolateColor,
+  LinearTransition,
   runOnJS,
   useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
   useSharedValue,
+  type SharedValue,
   withSpring,
   withTiming,
 } from "react-native-reanimated";
@@ -65,6 +67,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/src/components/app-header";
 import { EditorScrollRail, type RailHeading } from "@/src/components/editor/editor-scroll-rail";
+import { PaperArt } from "@/src/components/paper-art";
 import { Paywall } from "@/src/components/paywall";
 import { api, type FontItem, type FontLicense, type LicenseDetail } from "@/src/lib/api";
 import { useBackground } from "@/src/lib/background";
@@ -649,6 +652,7 @@ export default function FontsScreen() {
         <Animated.View key="page" entering={FadeIn.duration(180)} style={{ flex: 1 }}>
           <PagePanel
             colors={colors}
+            bg={bg}
             bottomPad={bottomChrome + 40}
             focus={params.view === "page" ? params.focus : undefined}
             focusKey={params.k}
@@ -1331,165 +1335,250 @@ type PageFocus = "size" | "page" | "density";
 
 function PagePanel({
   colors,
+  bg,
   bottomPad,
   focus,
   focusKey,
 }: {
   colors: ThemeColors;
+  bg: string;
   bottomPad: number;
   focus?: string;
   focusKey?: string;
 }) {
   const prefs = useWriterPrefs();
-  // Scroll to the panel a shortcut asked for and give it a brief glow.
-  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const panelY = useRef<Partial<Record<PageFocus, number>>>({});
+  const ent = useEntitlements();
+  // The page stays pinned on top and shrinks as you scroll to the
+  // controls, so every change is visible while you make it.
+  const scrollY = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      scrollY.value = e.contentOffset.y;
+    },
+  });
+  // Scroll to the control a shortcut asked for and give it a brief glow.
+  const scrollRef = useAnimatedRef<Animated.ScrollView>();
+  const cardY = useRef(0);
+  const rowY = useRef<Partial<Record<PageFocus, number>>>({});
   const [lit, setLit] = useState<PageFocus | null>(null);
   const [laidOut, setLaidOut] = useState(0);
-  const onPanel = (k: PageFocus) => (e: { nativeEvent: { layout: { y: number } } }) => {
-    panelY.current[k] = e.nativeEvent.layout.y;
+  const onRow = (k: PageFocus) => (e: { nativeEvent: { layout: { y: number } } }) => {
+    rowY.current[k] = e.nativeEvent.layout.y;
     setLaidOut((n) => n + 1);
   };
   const handled = useRef<string | undefined>(undefined);
   useEffect(() => {
     const f = focus as PageFocus | undefined;
     if (!f || !(f in { size: 1, page: 1, density: 1 })) return;
-    const y = panelY.current[f];
+    const y = rowY.current[f];
     if (y == null || handled.current === `${f}:${focusKey}`) return;
     handled.current = `${f}:${focusKey}`;
-    scrollRef.current?.scrollTo({ y: Math.max(0, y - 10), animated: true });
+    scrollRef.current?.scrollTo({ y: Math.max(0, cardY.current + y - 40), animated: true });
     setLit(f);
     const id = setTimeout(() => setLit(null), 1600);
     return () => clearTimeout(id);
-  }, [focus, focusKey, laidOut]);
-  const glow = (k: PageFocus) =>
-    lit === k ? { borderColor: colors.brandPrimary, borderWidth: 2 } : null;
+  }, [focus, focusKey, laidOut, scrollRef]);
+  const glow = (k: PageFocus) => (lit === k ? { backgroundColor: MEE.orangeWash } : null);
+
+  // Papers this version can use (same list as Drive's Paper switch).
+  const { data: templates } = useQuery({
+    queryKey: ["templates"],
+    queryFn: () => api.listTemplates(),
+    staleTime: 30 * 60 * 1000,
+  });
+  const userRank = tierRank(ent.effectiveTier);
+  const papers = useMemo(
+    () =>
+      (templates ?? []).filter(
+        (tp) => (tp.type ?? "").toLowerCase() === "monogram_paper" && tierRank(tp.min_tier as Tier) <= userRank,
+      ),
+    [templates, userRank],
+  );
+  const paper = papers.find((p) => p.id === prefs.monogramPaperId) ?? null;
 
   const { width: screenW } = useWindowDimensions();
-  const sampleW = Math.round(Math.min(700, screenW) - SIDE * 2 - 30);
+  const sampleW = Math.round(Math.min(700, screenW) - SIDE * 2 - 34);
   const densityScale = DENSITY_SCALE[prefs.density];
 
   return (
-    <ScrollView
+    <Animated.ScrollView
       ref={scrollRef}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
+      stickyHeaderIndices={[0]}
       contentContainerStyle={[localStyles.pageScroll, { paddingBottom: bottomPad }]}
       showsVerticalScrollIndicator={false}
     >
-      {/* Live page: every choice below changes it straight away. */}
-      <LivePage
-        page={prefs.pageSize}
-        size={prefs.fontSize}
-        density={densityScale}
-        colors={colors}
-      />
-
-      {/* Text size */}
-      <View style={[localStyles.panel, glow("size")]} onLayout={onPanel("size")}>
-        <View style={localStyles.panelHead}>
-          <View style={{ flex: 1 }}>
-            <Text style={[localStyles.panelTitle, { color: colors.onSurface }]}>Text size</Text>
-            <Text style={[localStyles.panelHint, { color: colors.muted }]} numberOfLines={1}>
-              Slide or tap a size
-            </Text>
-          </View>
-          <View style={localStyles.sizeBadge}>
-            <Text style={[localStyles.sizeNum, { color: colors.brandPrimary }]}>{prefs.fontSize}</Text>
-            <Text style={[localStyles.sizeUnit, { color: colors.brandPrimary }]}>pt</Text>
-          </View>
-        </View>
-        {/* Drawn in the writer's default font, at the chosen size. */}
-        <View style={localStyles.sample}>
-          {prefs.fontFamily ? (
-            <FontLine
-              family={prefs.fontFamily}
-              text="Your story starts here."
-              size={Math.min(44, Math.round(prefs.fontSize * 1.33))}
-              width={sampleW}
-              height={66}
-              placeholderColor={colors.borderStrong}
-              placeholderSize={Math.min(30, prefs.fontSize)}
-            />
-          ) : (
-            <Text style={{ color: colors.onSurface, fontSize: prefs.fontSize, paddingLeft: TEXT_X }} numberOfLines={1}>
-              Your story starts here.
-            </Text>
-          )}
-        </View>
-        <SizeSlider
-          value={prefs.fontSize}
-          onChange={(n) => {
-            tap();
-            prefs.setFontSize(n);
-          }}
-          colors={colors}
+      <View style={{ backgroundColor: bg, paddingBottom: 6 }} testID="fonts-live-page">
+        <LivePage
+          page={prefs.pageSize}
+          size={prefs.fontSize}
+          density={densityScale}
+          paperId={paper?.id ?? null}
+          scrollY={scrollY}
         />
       </View>
 
-      {/* Page size */}
-      <View style={[localStyles.panel, glow("page")]} onLayout={onPanel("page")}>
-        <View style={localStyles.panelHead}>
-          <View style={{ flex: 1 }}>
-            <Text style={[localStyles.panelTitle, { color: colors.onSurface }]}>Page size</Text>
-            <Text style={[localStyles.panelHint, { color: colors.muted }]} numberOfLines={1}>
-              {PAGE_NOTE[prefs.pageSize]}
-            </Text>
+      <View
+        style={localStyles.panel}
+        onLayout={(e) => {
+          cardY.current = e.nativeEvent.layout.y;
+        }}
+      >
+        <PageStats page={prefs.pageSize} size={prefs.fontSize} density={densityScale} colors={colors} />
+
+        {/* Text size */}
+        <View style={[localStyles.ctlRow, glow("size")]} onLayout={onRow("size")}>
+          <View style={localStyles.ctlHead}>
+            <Text style={[localStyles.ctlLabel, { color: colors.onSurface }]}>Text size</Text>
+            <View style={localStyles.sizeBadge}>
+              <Text style={[localStyles.sizeNum, { color: colors.brandPrimary }]}>{prefs.fontSize}</Text>
+              <Text style={[localStyles.sizeUnit, { color: colors.brandPrimary }]}>pt</Text>
+            </View>
+          </View>
+          <View style={localStyles.sample}>
+            {prefs.fontFamily ? (
+              <FontLine
+                family={prefs.fontFamily}
+                text="Your story starts here."
+                size={Math.min(40, Math.round(prefs.fontSize * 1.33))}
+                width={sampleW}
+                height={60}
+                placeholderColor={colors.borderStrong}
+                placeholderSize={Math.min(28, prefs.fontSize)}
+              />
+            ) : (
+              <Text style={{ color: colors.onSurface, fontSize: prefs.fontSize, paddingLeft: TEXT_X }} numberOfLines={1}>
+                Your story starts here.
+              </Text>
+            )}
+          </View>
+          <SizeSlider
+            value={prefs.fontSize}
+            onChange={(n) => {
+              tap();
+              prefs.setFontSize(n);
+            }}
+            colors={colors}
+          />
+        </View>
+
+        {/* Page size */}
+        <View style={[localStyles.ctlRow, glow("page")]} onLayout={onRow("page")}>
+          <View style={localStyles.ctlHead}>
+            <Text style={[localStyles.ctlLabel, { color: colors.onSurface }]}>Page size</Text>
+            <Text style={[localStyles.ctlHint, { color: colors.muted }]}>{PAGE_NOTE[prefs.pageSize]}</Text>
+          </View>
+          <View style={localStyles.pages} testID="fonts-page-chips">
+            {PAGE_SIZES.map((p) => {
+              const on = prefs.pageSize === p;
+              const [w, h] = PAGE_MM[p];
+              const k = 40 / 356;
+              return (
+                <Pressable
+                  key={p}
+                  onPress={() => {
+                    tap();
+                    prefs.setPageSize(p as PageSize);
+                  }}
+                  style={[
+                    localStyles.pageTile,
+                    { borderColor: on ? colors.brandPrimary : colors.border, backgroundColor: on ? MEE.orangeWash : "#FFFFFF" },
+                  ]}
+                  testID={`page-chip-${p}`}
+                  accessibilityLabel={`${p}, ${w} by ${h} millimetres`}
+                  accessibilityState={{ selected: on }}
+                >
+                  <View style={localStyles.pageStage}>
+                    <View
+                      style={[
+                        localStyles.pageShape,
+                        { width: w * k, height: h * k, borderColor: on ? colors.brandPrimary : colors.borderStrong },
+                      ]}
+                    />
+                  </View>
+                  <Text style={[localStyles.tileTitle, { color: on ? colors.brandPrimary : colors.onSurface }]}>{p}</Text>
+                  <Text style={[localStyles.tileSub, { color: colors.muted }]}>
+                    {w}×{h}
+                  </Text>
+                </Pressable>
+              );
+            })}
           </View>
         </View>
-        <View style={localStyles.pages} testID="fonts-page-chips">
-          {PAGE_SIZES.map((p) => {
-            const on = prefs.pageSize === p;
-            const [w, h] = PAGE_MM[p];
-            const k = 58 / 356;
-            return (
-              <Squish
-                key={p}
-                onPress={() => {
-                  tap();
-                  prefs.setPageSize(p as PageSize);
-                }}
-                style={[
-                  localStyles.pageTile,
-                  { borderColor: on ? colors.brandPrimary : colors.border, backgroundColor: on ? MEE.orangeWash : "#FFFFFF" },
-                ]}
-                testID={`page-chip-${p}`}
-                accessibilityLabel={`${p}, ${w} by ${h} millimetres${on ? ", selected" : ""}`}
-              >
-                <View style={localStyles.pageStage}>
-                  <View
-                    style={[
-                      localStyles.pageShape,
-                      {
-                        width: w * k,
-                        height: h * k,
-                        borderColor: on ? colors.brandPrimary : colors.borderStrong,
-                        backgroundColor: "#FFFFFF",
-                      },
-                    ]}
-                  >
-                    {on ? <View style={[localStyles.pageFold, { backgroundColor: colors.brandPrimary }]} /> : null}
-                  </View>
-                </View>
-                <Text style={[localStyles.tileTitle, { color: on ? colors.brandPrimary : colors.onSurface }]}>{p}</Text>
-                <Text style={[localStyles.tileSub, { color: colors.muted }]}>
-                  {w}×{h} mm
-                </Text>
-              </Squish>
-            );
-          })}
-        </View>
-      </View>
 
-      {/* Density */}
-      <View style={[localStyles.panel, glow("density")]} onLayout={onPanel("density")} testID="fonts-density-panel">
-        <View style={localStyles.panelHead}>
-          <View style={{ flex: 1 }}>
-            <Text style={[localStyles.panelTitle, { color: colors.onSurface }]}>Template density</Text>
-            <Text style={[localStyles.panelHint, { color: colors.muted }]} numberOfLines={1}>
+        {/* Density */}
+        <View style={[localStyles.ctlRow, glow("density")]} onLayout={onRow("density")} testID="fonts-density-panel">
+          <View style={localStyles.ctlHead}>
+            <Text style={[localStyles.ctlLabel, { color: colors.onSurface }]}>Template density</Text>
+            <Text style={[localStyles.ctlHint, { color: colors.muted }]} numberOfLines={1}>
               {DENSITY_DESCRIPTION[prefs.density]}
             </Text>
           </View>
+          <DensitySwitch
+            value={prefs.density}
+            onChange={(d) => {
+              tap();
+              prefs.setDensity(d);
+            }}
+            colors={colors}
+          />
         </View>
-        <DensitySwitch value={prefs.density} onChange={(d) => { tap(); prefs.setDensity(d); }} colors={colors} />
+
+        {/* Paper */}
+        <View style={localStyles.ctlRow}>
+          <View style={localStyles.ctlHead}>
+            <Text style={[localStyles.ctlLabel, { color: colors.onSurface }]}>Paper</Text>
+            <Text style={[localStyles.ctlHint, { color: colors.muted }]} numberOfLines={1}>
+              {paper ? paper.name.replace(/^Monogram · /, "") : "Plain"}
+            </Text>
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={{ flexGrow: 0, marginHorizontal: -16 }}
+            contentContainerStyle={localStyles.paperStrip}
+            testID="fonts-paper-strip"
+          >
+            {[null, ...papers].map((pp) => {
+              const id = pp?.id ?? "";
+              const on = (prefs.monogramPaperId || "") === id || (!pp && !paper);
+              return (
+                <Pressable
+                  key={id || "plain"}
+                  onPress={() => {
+                    tap();
+                    prefs.setMonogramPaperId(id);
+                  }}
+                  style={localStyles.paperPick}
+                  testID={`fonts-paper-${id || "plain"}`}
+                  accessibilityLabel={`${pp ? pp.name.replace(/^Monogram · /, "") : "Plain"} paper${on ? ", selected" : ""}`}
+                >
+                  <View
+                    style={[
+                      localStyles.paperThumbWrap,
+                      { borderColor: on ? colors.brandPrimary : "rgba(0,0,0,0.08)", borderWidth: on ? 2 : 1 },
+                    ]}
+                  >
+                    {pp ? (
+                      <PaperArt id={pp.id} width={52} height={67} />
+                    ) : (
+                      <View style={localStyles.plainThumb}>
+                        <Feather name="slash" size={14} color={colors.muted} />
+                      </View>
+                    )}
+                  </View>
+                  <Text
+                    style={[localStyles.paperPickText, { color: on ? colors.brandPrimary : colors.muted }]}
+                    numberOfLines={1}
+                  >
+                    {pp ? pp.name.replace(/^Monogram · /, "") : "Plain"}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
       </View>
 
       <View style={localStyles.pageNote}>
@@ -1498,64 +1587,79 @@ function PagePanel({
           Saved automatically. Used for every new document.
         </Text>
       </View>
-    </ScrollView>
+    </Animated.ScrollView>
   );
 }
 
 // Pseudo-random but stable line lengths, so the mini page reads like text.
 const LINE_PATTERN = [0.96, 0.92, 0.98, 0.9, 0.95, 0.62, 0.97, 0.93, 0.88, 0.99, 0.94, 0.45];
 
-/** A to-scale page that redraws as text size, page size and density change. */
+function pageMath(page: PageSize, size: number, density: number) {
+  const [wMm, hMm] = PAGE_MM[page];
+  const marginMm = 20;
+  const pitchMm = size * 0.3528 * 1.45 * density; // line height in mm
+  const totalLines = Math.max(1, Math.floor((hMm - marginMm * 2) / pitchMm));
+  const wordsPerLine = (wMm - marginMm * 2) / (size * 0.3528 * density * 0.5 * 6);
+  const words = Math.round((totalLines * wordsPerLine) / 10) * 10;
+  return { wMm, hMm, marginMm, pitchMm, totalLines, words };
+}
+
+const STAGE_H = 330;
+const STAGE_MIN = 170;
+const LIVE_PAGE_H = 296;
+
+/** A to-scale page with the chosen paper, redrawn as the settings change.
+ *  It shrinks while you scroll down to the controls. */
 function LivePage({
   page,
   size,
   density,
-  colors,
+  paperId,
+  scrollY,
 }: {
   page: PageSize;
   size: number;
   density: number;
-  colors: ThemeColors;
+  paperId: string | null;
+  scrollY: SharedValue<number>;
 }) {
-  const [wMm, hMm] = PAGE_MM[page];
-  const PAGE_H = 232;
-  const pxPerMm = PAGE_H / hMm;
-  const pageW = wMm * pxPerMm;
-  const marginMm = 20;
-  const pitchMm = size * 0.3528 * 1.45 * density; // line height in mm
+  const { wMm, hMm, marginMm, pitchMm } = pageMath(page, size, density);
+  const pxPerMm = LIVE_PAGE_H / hMm;
+  const pageW = Math.round(wMm * pxPerMm);
   const pitch = pitchMm * pxPerMm;
   const bodyTop = marginMm * pxPerMm + pitch * 2.6; // after a heading
-  const lines = Math.max(1, Math.floor((PAGE_H - bodyTop - marginMm * pxPerMm) / pitch));
-  const textWMm = wMm - marginMm * 2;
-  const totalLines = Math.max(1, Math.floor((hMm - marginMm * 2) / pitchMm));
-  const wordsPerLine = textWMm / (size * 0.3528 * density * 0.5 * 6);
-  const words = Math.round((totalLines * wordsPerLine) / 10) * 10;
+  const lines = Math.max(1, Math.floor((LIVE_PAGE_H - bodyTop - marginMm * pxPerMm) / pitch));
 
-  const w = useSharedValue(pageW);
-  useEffect(() => {
-    w.value = withSpring(pageW, { damping: 18, stiffness: 200 });
-  }, [pageW, w]);
-  const pageStyle = useAnimatedStyle(() => ({ width: w.value }));
+  const stage = useAnimatedStyle(() => ({
+    height: interpolate(scrollY.value, [0, STAGE_H - STAGE_MIN], [STAGE_H, STAGE_MIN], "clamp"),
+  }));
+  const shrink = useAnimatedStyle(() => ({
+    transform: [
+      { scale: interpolate(scrollY.value, [0, STAGE_H - STAGE_MIN], [1, (STAGE_MIN - 20) / LIVE_PAGE_H], "clamp") },
+    ],
+  }));
 
   return (
-    <View style={localStyles.panel} testID="fonts-live-page">
-      <View style={localStyles.panelHead}>
-        <View style={{ flex: 1 }}>
-          <Text style={[localStyles.panelTitle, { color: colors.onSurface }]}>Your page</Text>
-          <Text style={[localStyles.panelHint, { color: colors.muted }]} numberOfLines={1}>
-            Drawn to scale, updates as you choose
-          </Text>
-        </View>
-      </View>
-      <LinearGradient colors={[MEE.orangeWash, MEE.orangeTint]} style={localStyles.stage}>
-        <Animated.View style={[localStyles.livePage, { height: PAGE_H }, pageStyle]}>
+    <Animated.View style={[localStyles.stageWrap, stage]}>
+      <LinearGradient colors={[MEE.orangeWash, MEE.orangeTint]} style={StyleSheet.absoluteFill} />
+      <Animated.View style={shrink}>
+        <Animated.View
+          layout={LinearTransition.springify().damping(18).stiffness(200)}
+          style={[localStyles.livePage, { width: pageW, height: LIVE_PAGE_H }]}
+        >
+          {paperId ? (
+            <Animated.View key={paperId} entering={FadeIn.duration(260)} style={StyleSheet.absoluteFill}>
+              <PaperArt id={paperId} width={pageW} height={LIVE_PAGE_H} />
+            </Animated.View>
+          ) : null}
           <View style={{ paddingHorizontal: marginMm * pxPerMm, paddingTop: marginMm * pxPerMm }}>
             <View
               style={{
                 width: "58%",
                 height: Math.max(3, pitch * 0.95),
                 borderRadius: 2,
-                backgroundColor: colors.brandPrimary,
+                backgroundColor: INK,
+                opacity: 0.75,
                 marginBottom: pitch * 1.65,
               }}
             />
@@ -1567,18 +1671,24 @@ function LivePage({
                   height: Math.max(1, pitch * 0.4),
                   marginBottom: pitch - Math.max(1, pitch * 0.4),
                   borderRadius: 1,
-                  backgroundColor: i % 12 === 11 ? "transparent" : "#CFCAC2",
+                  backgroundColor: i % 12 === 11 ? "transparent" : "rgba(28,25,23,0.28)",
                 }}
               />
             ))}
           </View>
         </Animated.View>
-      </LinearGradient>
-      <View style={localStyles.stats}>
-        <Stat value={`${wMm} × ${hMm}`} label="mm" colors={colors} />
-        <Stat value={`≈ ${totalLines}`} label="lines a page" colors={colors} />
-        <Stat value={`≈ ${words}`} label="words a page" colors={colors} />
-      </View>
+      </Animated.View>
+    </Animated.View>
+  );
+}
+
+function PageStats({ page, size, density, colors }: { page: PageSize; size: number; density: number; colors: ThemeColors }) {
+  const { wMm, hMm, totalLines, words } = pageMath(page, size, density);
+  return (
+    <View style={localStyles.stats}>
+      <Stat value={`${wMm} × ${hMm}`} label="mm" colors={colors} />
+      <Stat value={`≈ ${totalLines}`} label="lines a page" colors={colors} />
+      <Stat value={`≈ ${words}`} label="words a page" colors={colors} />
     </View>
   );
 }
@@ -2317,17 +2427,26 @@ const localStyles = StyleSheet.create({
   panelIcon: { width: 32, height: 32, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   panelTitle: { fontSize: 17, fontWeight: "800", letterSpacing: -0.3 },
   panelHint: { fontSize: 12.5, marginTop: 2 },
-  stage: { height: 262, borderRadius: 18, alignItems: "center", justifyContent: "center", overflow: "hidden" },
+  stageWrap: { borderRadius: 22, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   livePage: {
     backgroundColor: "#FFFFFF",
-    borderRadius: 4,
+    borderRadius: 3,
     overflow: "hidden",
     shadowColor: "#2B1B14",
-    shadowOpacity: 0.16,
-    shadowRadius: 14,
-    shadowOffset: { width: 0, height: 8 },
-    elevation: 6,
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 10 },
+    elevation: 7,
   },
+  ctlRow: { gap: 10, marginHorizontal: -8, paddingHorizontal: 8, paddingVertical: 6, borderRadius: 16 },
+  ctlHead: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 10, minHeight: 30 },
+  ctlLabel: { fontSize: 15, fontWeight: "800" },
+  ctlHint: { fontSize: 12.5, fontWeight: "600", flexShrink: 1, textAlign: "right" },
+  paperStrip: { gap: 10, paddingHorizontal: 16, paddingVertical: 2 },
+  paperPick: { width: 60, alignItems: "center", gap: 5 },
+  paperThumbWrap: { width: 56, height: 71, borderRadius: 8, overflow: "hidden", alignItems: "center", justifyContent: "center", backgroundColor: "#FFFFFF" },
+  plainThumb: { flex: 1, alignSelf: "stretch", alignItems: "center", justifyContent: "center", backgroundColor: "#FFFFFF" },
+  paperPickText: { fontSize: 10.5, fontWeight: "700" },
   stats: { flexDirection: "row", gap: 8 },
   stat: { flex: 1, borderRadius: 14, paddingVertical: 9, alignItems: "center" },
   statValue: { fontSize: 14.5, fontWeight: "800", letterSpacing: -0.2 },
@@ -2372,13 +2491,12 @@ const localStyles = StyleSheet.create({
   stopLabelHit: { position: "absolute", width: 28, alignItems: "center" },
   stopLabel: { fontSize: 10.5, fontWeight: "600" },
   pages: { flexDirection: "row", gap: 8 },
-  pageTile: { flex: 1, alignItems: "center", paddingVertical: 12, borderRadius: 18, borderWidth: 1.5 },
-  pageStage: { height: 62, justifyContent: "flex-end", alignItems: "center", marginBottom: 8 },
-  pageShape: { borderWidth: 1.5, borderRadius: 3, overflow: "hidden" },
-  pageFold: { position: "absolute", left: 4, right: 4, top: 5, height: 3, borderRadius: 1.5 },
+  pageTile: { flex: 1, alignItems: "center", paddingVertical: 10, borderRadius: 16, borderWidth: 1.5 },
+  pageStage: { height: 44, justifyContent: "flex-end", alignItems: "center", marginBottom: 6 },
+  pageShape: { borderWidth: 1.5, borderRadius: 3, backgroundColor: "#FFFFFF" },
   tileTitle: { fontSize: 14, fontWeight: "800" },
   tileSub: { fontSize: 10, fontWeight: "600", marginTop: 2 },
-  dSwitch: { flexDirection: "row", borderRadius: 20, padding: 4, height: 92 },
+  dSwitch: { flexDirection: "row", borderRadius: 18, padding: 4, height: 78 },
   dPill: {
     position: "absolute",
     top: 4,

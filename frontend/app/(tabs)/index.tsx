@@ -97,6 +97,7 @@ import { useWriterPrefs } from "@/src/lib/writer-prefs";
 import { storage } from "@/src/utils/storage";
 import * as themeModule from "@/src/theme";
 import { useTheme, type ThemeColors } from "@/src/theme";
+import { PAPER_H, PAPER_W, PaperArt } from "@/src/components/paper-art";
 
 // ─── Constants ───────────────────────────────────────────────────────────
 
@@ -2157,7 +2158,7 @@ function PaperPanel({
                 onPress={() => onPick(mp.id)}
                 style={[
                   local.paperTile,
-                  { width: tileW, height: Math.min(tileW, 96) },
+                  { width: tileW },
                   {
                     borderColor: on ? colors.brandPrimary : "rgba(0,0,0,0.05)",
                   },
@@ -2166,23 +2167,13 @@ function PaperPanel({
                 testID={`home-monogram-${mp.id}`}
                 accessibilityLabel={`${mp.name}${on ? " (selected)" : ""}`}
               >
-                <View
-                  style={[
-                    local.paperTileIcon,
-                    {
-                      backgroundColor: on
-                        ? colors.brandPrimary
-                        : colors.brandTertiary,
-                    },
-                  ]}
-                >
-                  <Feather
-                    name={(mp.icon as any) ?? "droplet"}
-                    size={16}
-                    color={on ? "#fff" : colors.brandPrimary}
-                  />
-                </View>
-                <Text style={local.paperTileName} numberOfLines={2}>
+                <PaperArt
+                  id={mp.id}
+                  width={tileW - 12}
+                  height={Math.round(((tileW - 12) * PAPER_H) / PAPER_W)}
+                  style={local.paperThumb}
+                />
+                <Text style={local.paperTileName} numberOfLines={1}>
                   {mp.name.replace(/^Monogram · /, "")}
                 </Text>
                 {on ? (
@@ -2205,36 +2196,8 @@ function PaperPanel({
   );
 }
 
-// react-native-webview has no web build; load it on native only.
-let WebViewImpl: any = null;
-if (Platform.OS !== "web") {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    WebViewImpl = require("react-native-webview").WebView;
-  } catch {
-    WebViewImpl = null;
-  }
-}
-
-const PAGE_W = 816; // letter @ 96dpi, same page size the papers are drawn for
-const PAGE_H = 1056;
 const PREVIEW_W = 104;
-const PREVIEW_H = Math.round((PREVIEW_W * PAGE_H) / PAGE_W);
-
-/** Draws a paper at full page size, scaled down, with grey "text" lines
- *  so it reads as a page you'd write on. */
-function paperPageHtml(paperHtml: string) {
-  const lines = Array.from({ length: 14 })
-    .map(
-      (_, i) =>
-        `<div style="height:18px;margin:0 0 22px;border-radius:9px;background:rgba(0,0,0,0.13);width:${i % 4 === 3 ? 55 : 92 - (i % 3) * 6}%"></div>`,
-    )
-    .join("");
-  const k = (PREVIEW_W / PAGE_W).toFixed(4);
-  // Scale with CSS (not the viewport tag) so the WebView on iOS and the
-  // iframe on web draw it the same way.
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"><style>html,body{margin:0;padding:0;width:${PREVIEW_W}px;height:${PREVIEW_H}px;overflow:hidden;background:#fff}.wrap{position:relative;width:${PAGE_W}px;height:${PAGE_H}px;overflow:hidden;transform:scale(${k});transform-origin:0 0}.wrap>section{min-height:${PAGE_H}px!important;height:${PAGE_H}px;box-sizing:border-box}.lines{position:absolute;left:96px;right:96px;top:150px}.title{height:40px;width:50%;border-radius:12px;background:rgba(0,0,0,0.22);margin-bottom:46px}</style></head><body><div class="wrap">${paperHtml}<div class="lines"><div class="title"></div>${lines}</div></div></body></html>`;
-}
+const PREVIEW_H = Math.round((PREVIEW_W * PAPER_H) / PAPER_W);
 
 function cleanPaperBlurb(d: string | undefined) {
   return (d ?? "")
@@ -2253,11 +2216,6 @@ function PaperPreview({
   paper: TemplateItem | null;
   onClear?: () => void;
 }) {
-  const { data } = useQuery({
-    ...templateQuery(paper?.id ?? ""),
-    enabled: !!paper && isFetchableTemplateId(paper.id),
-  });
-  const html = paper && data?.html ? paperPageHtml(data.html) : null;
   const name = paper ? paper.name.replace(/^Monogram · /, "") : "Plain paper";
   const blurb = paper
     ? cleanPaperBlurb(paper.description) ||
@@ -2270,35 +2228,22 @@ function PaperPreview({
       testID="home-paper-preview"
     >
       <View style={local.ppPage}>
-        {html && WebViewImpl ? (
-          <WebViewImpl
-            key={paper?.id}
-            originWhitelist={["*"]}
-            source={{ html }}
-            style={{
-              width: PREVIEW_W,
-              height: PREVIEW_H,
-              backgroundColor: "#fff",
-            }}
-            scrollEnabled={false}
-            pointerEvents="none"
-            showsVerticalScrollIndicator={false}
-            showsHorizontalScrollIndicator={false}
-          />
-        ) : html && Platform.OS === "web" ? (
-          <iframe
-            key={paper?.id}
-            srcDoc={html}
-            title={name}
-            width={PREVIEW_W}
-            height={PREVIEW_H}
-            style={
-              { border: 0, display: "block", pointerEvents: "none" } as any
-            }
-          />
-        ) : paper ? (
-          <View style={local.ppLoading}>
-            <ActivityIndicator color={colors.brandPrimary} />
+        {paper ? (
+          <View>
+            <PaperArt id={paper.id} width={PREVIEW_W} height={PREVIEW_H} />
+            {/* Grey "text" so it reads as a page you write on. */}
+            <View style={local.ppOverlay} pointerEvents="none">
+              {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+                <View
+                  key={i}
+                  style={[
+                    local.ppLine,
+                    { width: i === 0 ? "50%" : i % 4 === 3 ? "58%" : "92%" },
+                    i === 0 && { height: 5, marginBottom: 6 },
+                  ]}
+                />
+              ))}
+            </View>
           </View>
         ) : (
           <View style={local.ppPlain}>
@@ -3145,7 +3090,7 @@ const local = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(0,0,0,0.08)",
   },
-  ppLoading: { flex: 1, alignItems: "center", justifyContent: "center" },
+  ppOverlay: { position: "absolute", left: 13, right: 13, top: 22, gap: 5 },
   ppPlain: { flex: 1, paddingHorizontal: 12, paddingTop: 18, gap: 5 },
   ppLine: { height: 3, borderRadius: 2, backgroundColor: "rgba(0,0,0,0.13)" },
   ppEyebrow: { fontSize: 10, fontWeight: "800", letterSpacing: 1.2 },
@@ -3169,22 +3114,21 @@ const local = StyleSheet.create({
   ppClearText: { fontSize: 12.5, fontWeight: "800" },
   paperTile: {
     width: 104,
-    height: 104,
-    padding: 10,
-    justifyContent: "space-between",
+    padding: 6,
+    paddingBottom: 9,
+    gap: 7,
     borderRadius: 18,
     borderWidth: 1,
     backgroundColor: CARD_BG,
     ...SHADOW,
   },
-  paperTileIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
+  paperThumb: {
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(0,0,0,0.08)",
   },
   paperTileName: {
+    paddingHorizontal: 4,
     color: INK,
     fontSize: 12.5,
     fontWeight: "800",

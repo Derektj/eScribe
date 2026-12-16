@@ -831,6 +831,23 @@ async def list_templates_gallery(locale: Optional[str] = None):
     ]
 
 
+@api_router.get("/papers/{template_id}.svg")
+async def get_paper_svg(template_id: str):
+    """Full-page SVG of a monogram paper, drawn natively by the app so
+    the paper picker shows exactly what lands in the document."""
+    from fastapi.responses import Response
+    from paper_art import paper_svg, parse_paper_id
+
+    parsed = parse_paper_id(template_id)
+    if not parsed:
+        raise HTTPException(status_code=404, detail="Paper not found")
+    return Response(
+        content=paper_svg(*parsed),
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
+
+
 @api_router.get("/templates/{template_id}/thumbnail.png")
 async def get_template_thumbnail(template_id: str):
     """Chromium-rendered PNG preview of a cover or monogram slot.
