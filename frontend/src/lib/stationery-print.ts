@@ -15,11 +15,11 @@
 //      sheets, each with its own frame picture and its text inside it,
 //      one sheet per printed page. Every engine prints that the same way.
 //
-// All layout is in 96-per-inch CSS pixels. iOS's print view counts 72 per
-// inch, so the sheets are zoomed by 0.75 there and the page size we pass
-// to expo-print is always in points.
+// All layout is in 96-per-inch CSS pixels, which is what both print
+// engines use for the page (checked on derek's iPhone export); the page
+// size handed to expo-print is in points.
 
-import { BAND, BAND_GAP, STATIONERY_W, stationeryColors, stationerySvg } from "./stationery";
+import { STATIONERY_W, TEXT_INSET, stationeryColors, stationerySvg } from "./stationery";
 
 export type SheetSpec = {
   /** Sheet size in 96-dpi CSS px. */
@@ -47,9 +47,8 @@ export function sheetSpec(pageSize: string): SheetSpec {
   const w = Math.round(wi * 96);
   const h = Math.round(hi * 96);
   const k = w / STATIONERY_W;
-  const band = BAND * k;
-  const padX = Math.round(band + BAND_GAP * k * 1.6);
-  const padY = Math.round(band + BAND_GAP * k * 1.2);
+  const padX = Math.round(TEXT_INSET.x * k);
+  const padY = Math.round(Math.max(TEXT_INSET.top, TEXT_INSET.bottom) * k);
   return {
     w,
     h,
@@ -78,22 +77,21 @@ export function stationeryContentCss(opts: {
   color: ${opts.ink}; letter-spacing: normal; word-spacing: normal; text-align: left; display: flow-root;
   overflow-wrap: break-word; -webkit-text-size-adjust: 100%; }
 .mee-pc * { box-sizing: border-box; }
-.mee-pc h1, .mee-pc h2, .mee-pc h3, .mee-pc h4 { line-height: 1.25 !important; color: ${opts.deep}; margin: 0.5em 0 0.4em; font-weight: 700; }
+.mee-pc h1, .mee-pc h2, .mee-pc h3, .mee-pc h4 { line-height: 1.25 !important; margin: 0.5em 0 0.4em; font-weight: 700; }
 .mee-pc h1 { font-size: ${fs * 2}px; } .mee-pc h2 { font-size: ${fs * 1.6}px; } .mee-pc h3 { font-size: ${fs * 1.3}px; }
 .mee-pc > :first-child { margin-top: 0 !important; }
 .mee-pc p { margin: 0.5em 0; }
 .mee-pc ul, .mee-pc ol { padding-left: 1.4em; margin: 0.4em 0; }
-.mee-pc li::marker { color: ${opts.accent}; }
-.mee-pc blockquote { margin: 0.5em 0; padding-left: 1em; border-left: 3px solid ${opts.accent}; font-style: italic; }
+.mee-pc blockquote { margin: 0.5em 0; padding-left: 1em; border-left: 3px solid #C9C7BE; color: #4D4B46; }
 .mee-pc img, .mee-pc svg, .mee-pc video { max-width: 100% !important; height: auto; max-height: ${Math.floor(opts.contentH)}px; }
 .mee-pc table { width: 100% !important; border-collapse: collapse; font-size: 0.92em; line-height: 1.4; margin: 0.6em 0; }
 .mee-pc th, .mee-pc td { border: 1px solid rgba(0,0,0,0.22); padding: 0.4em 0.5em; vertical-align: top; min-width: 0 !important; }
 .mee-pc th { background: rgba(0,0,0,0.04); text-align: left; }
 .mee-pc pre, .mee-pc code { font-family: ui-monospace, Menlo, monospace; font-size: 0.88em; white-space: pre-wrap; }
 .mee-pc section.mee-cover, .mee-pc section.mee-cover-frame, .mee-pc section.mee-cover-option { min-height: 0 !important; max-width: 100%; }
-.mee-pc .mee-section-running-header { margin: 0 0 1em; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: ${opts.deep}; border-bottom: 1px solid rgba(0,0,0,0.15); }
+.mee-pc .mee-section-running-header { margin: 0 0 1em; font-size: 11px; letter-spacing: 2px; text-transform: uppercase; color: #5B4F38; border-bottom: 1px solid rgba(0,0,0,0.15); }
 .mee-pc .mee-print-footnotes { margin-top: 2em; padding-top: 8px; border-top: 1px solid rgba(0,0,0,0.15); font-size: 11px; line-height: 1.5; }
-.mee-pc sup.mee-print-fn { font-weight: 700; color: ${opts.deep}; }
+.mee-pc sup.mee-print-fn { font-weight: 700; }
 .mee-pc .mee-stationery, .mee-pc .mee-cover-tools { display: none !important; }
 `;
 }
@@ -116,7 +114,8 @@ export function stationeryPaginateScript(opts: {
   }
   try {
     var W = ${Math.floor(opts.contentW)}, H = ${Math.floor(opts.contentH)};
-    var BUDGET = Math.floor(H * 0.975);
+    // Leave a little room: print can wrap a line differently.
+    var BUDGET = Math.floor(H * 0.94);
     var host = document.createElement('div');
     host.setAttribute('aria-hidden', 'true');
     host.style.cssText = 'position:absolute;left:-30000px;top:0;width:' + W + 'px;visibility:hidden;pointer-events:none;';
@@ -302,8 +301,6 @@ export function buildStationeryPrintHtml(opts: {
   title: string;
   fontFamily: string;
   fontSize: number;
-  /** iOS prints at 72 per inch: zoom the 96-dpi sheets to fit. */
-  zoom?: number;
   pageNumbers?: boolean;
 }): string {
   const spec = sheetSpec(opts.pageSize);
@@ -313,14 +310,13 @@ export function buildStationeryPrintHtml(opts: {
   const css = stationeryContentCss({
     fontFamily: opts.fontFamily,
     fontSize: opts.fontSize,
-    ink: colors.ink,
+    ink: "#1C1C1A",
     deep: colors.deep,
     accent: colors.accent,
     contentH: spec.contentH,
   });
   const fam = opts.fontFamily.replace(/["<>]/g, "");
   const google = fam.replace(/\s+/g, "+");
-  const zoom = opts.zoom && opts.zoom !== 1 ? `zoom:${opts.zoom};` : "";
   const n = opts.pages.length;
   const sheets = opts.pages
     .map(
@@ -339,7 +335,6 @@ export function buildStationeryPrintHtml(opts: {
 <style>
 @page { size: ${spec.w}px ${spec.h}px; margin: 0; }
 html, body { margin: 0; padding: 0; background: ${colors.paper}; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-body { ${zoom} }
 .sheet { position: relative; width: ${spec.w}px; height: ${spec.h - 1}px; overflow: hidden; background: ${colors.paper};
   page-break-after: always; break-after: page; page-break-inside: avoid; break-inside: avoid; }
 .sheet.last { page-break-after: auto; break-after: auto; }
