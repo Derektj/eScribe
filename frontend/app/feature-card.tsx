@@ -21,7 +21,6 @@
 // `expo-screen-orientation` on mount and release on unmount.
 
 import Feather from "@react-native-vector-icons/feather";
-import Constants from "expo-constants";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Print from "expo-print";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -31,7 +30,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Image,
   Linking,
   Platform,
   ScrollView,
@@ -44,21 +42,43 @@ import {
 import ViewShot from "react-native-view-shot";
 
 import { AppHeader } from "@/src/components/app-header";
+import { TemplateThumb } from "@/src/components/template-thumb";
+import * as themeModule from "@/src/theme";
 import { useTheme, spacing } from "@/src/theme";
 
-// Thumbnail URL helper — mirrors the one in preview-gallery.tsx. Loads
-// the server-rendered PNG at /api/templates/{id}/thumbnail.png so we
-// don't need to re-render HTML on-device.
-const BACKEND_URL =
-  (Constants.expoConfig?.extra?.EXPO_BACKEND_URL as string | undefined) ??
-  (process.env.EXPO_PUBLIC_BACKEND_URL as string | undefined) ??
-  "";
-function thumbUrl(id: string): string {
-  const base = BACKEND_URL.replace(/\/+$/, "");
-  return base
-    ? `${base}/api/templates/${id}/thumbnail.png`
-    : `/api/templates/${id}/thumbnail.png`;
-}
+// MEE tokens (src/theme.ts `mee` when present, else the same values).
+const T: Record<string, string> = ((themeModule as any).mee ?? {}) as Record<string, string>;
+const M = {
+  orange: T.orange ?? "#D2642D",
+  orangeDeep: T.orangeDeep ?? "#B0501F",
+  orangeInk: T.orangeInk ?? "#8A3C17",
+  orangeSoft: T.orangeSoft ?? "#EC9A6E",
+  orangeTint: T.orangeTint ?? "#FBE6D8",
+  orangeWash: T.orangeWash ?? "#FDF4ED",
+  orangeLine: T.orangeLine ?? "#F2CBB2",
+  lagoon: T.lagoon ?? "#1F5E5B",
+  lagoonTint: T.lagoonTint ?? "#E0EFEC",
+  lagoonInk: T.lagoonInk ?? "#123B39",
+  lagoonLight: T.lagoonLight ?? "#3F8A84",
+  paper: T.paper ?? "#FBF8F4",
+  ink: T.ink ?? "#1F1B18",
+  muted: "#6E6A62",
+  line: "#ECE6DE",
+};
+
+// Each shipped version gets a deeper step of orange so the columns read
+// as a ladder; planned versions use the lagoon teal.
+const TIER_ACCENT: Record<string, string> = {
+  blueprint: M.orangeSoft,
+  author: M.orange,
+  studio: M.orangeDeep,
+  carpet: M.orangeInk,
+  publisher: M.lagoon,
+  v6: M.lagoonInk,
+};
+
+const HERO_W = 72;
+const HERO_H = Math.round(HERO_W * 1.36);
 
 // One cover + one monogram per tier is highlighted in the hero preview
 // strip so writers can see — at a glance — exactly what that tier's
@@ -138,7 +158,16 @@ const ROWS: Row[] = [
 ];
 
 export default function FeatureCardScreen() {
-  const { colors } = useTheme();
+  const { colors: themeColors } = useTheme();
+  // Brand orange on every version (derek, 15 Dec): never the per-tier wine.
+  const colors = {
+    ...themeColors,
+    brandPrimary: M.orange,
+    onBrand: "#FFFFFF",
+    brandTertiary: M.orangeTint,
+    onBrandTertiary: M.orangeInk,
+    background: M.paper,
+  };
   const styles = makeStyles(colors);
   const params = useLocalSearchParams<{ mode?: string }>();
   const mode = params?.mode === "4" ? "4" : "6";
@@ -343,21 +372,39 @@ export default function FeatureCardScreen() {
     else groups.push({ group: r.group, rows: [r] });
   });
 
-  // Each cell is a fixed-width square-ish rectangle so the grid stays
-  // tabular on any screen width.
+  // Fixed-width columns keep the grid tabular on any screen. The
+  // captured width is the natural grid width so the exported PNG shows
+  // every column even when the screen only reveals part of it.
   const colCount = cols.length + 1; // +1 for the row label column
-  const minColWidth = 110;
+  const minColWidth = 120;
   const totalMin = minColWidth * colCount;
   const grow = Math.max(0, width - totalMin - spacing.md * 2);
-  const extraPerCol = grow / colCount;
-  const colWidth = minColWidth + extraPerCol;
+  const colWidth = minColWidth + grow / colCount;
+  const exportColWidth = Math.max(colWidth, 168);
+  const labelColWidth = exportColWidth;
+  const exportWidth = labelColWidth + exportColWidth * cols.length + spacing.md * 2;
 
-  // The captured width must be the natural grid width so the exported
-  // PNG shows every column; the on-screen horizontal ScrollView may
-  // only reveal part of it. We compute the "ideal" layout width that
-  // fits a cleaner column size (160 px) for export.
-  const exportColWidth = Math.max(colWidth, 160);
-  const exportWidth = exportColWidth * colCount + spacing.md * 2;
+  const renderValue = (v: string, planned: boolean) => {
+    if (v === "✓") {
+      return (
+        <View style={[styles.check, planned && styles.checkPlanned]}>
+          <Feather name="check" size={13} color="#FFFFFF" />
+        </View>
+      );
+    }
+    if (!v) return <View style={styles.dash} />;
+    const isPlanned = v.includes("planned");
+    const [main, ...rest] = v.split("\n");
+    return (
+      <View style={{ alignItems: "center" }}>
+        <Text style={[styles.valueText, isPlanned && styles.valuePlanned]}>
+          {isPlanned ? main.replace(" (planned)", "") : main}
+        </Text>
+        {isPlanned ? <Text style={styles.valueSoon}>planned</Text> : null}
+        {rest.length ? <Text style={styles.valueSmall}>{rest.join(" ")}</Text> : null}
+      </View>
+    );
+  };
 
   return (
     <View style={styles.screen}>
@@ -375,31 +422,28 @@ export default function FeatureCardScreen() {
       <View style={styles.actionBar}>
         {!isLandscape ? (
           <View style={styles.rotateHint}>
-            <Feather name="rotate-cw" size={13} color={colors.brandPrimary} />
-            <Text style={styles.rotateHintText}>
-              Tilt sideways for best readability
-            </Text>
+            <Feather name="rotate-cw" size={13} color={M.orangeInk} />
+            <Text style={styles.rotateHintText}>Turn your phone sideways to compare</Text>
           </View>
         ) : (
           <View style={{ flex: 1 }} />
         )}
 
-        {/* PNG — image share */}
         <TouchableOpacity
           style={[styles.exportBtn, styles.exportBtnGhost, !!exporting && { opacity: 0.5 }]}
           onPress={handleSharePng}
           disabled={!!exporting}
           testID="feature-card-share-png"
+          accessibilityLabel="Share as picture"
         >
           {exporting === "png" ? (
-            <ActivityIndicator size="small" color={colors.brandPrimary} />
+            <ActivityIndicator size="small" color={M.orange} />
           ) : (
-            <Feather name="image" size={14} color={colors.brandPrimary} />
+            <Feather name="image" size={14} color={M.orangeDeep} />
           )}
-          <Text style={styles.exportBtnGhostText}>PNG</Text>
+          <Text style={styles.exportBtnGhostText}>Picture</Text>
         </TouchableOpacity>
 
-        {/* PDF — recommended path (direct Save to Files / Downloads) */}
         <TouchableOpacity
           style={[styles.exportBtn, styles.exportBtnPrimary, !!exporting && { opacity: 0.5 }]}
           onPress={handleSavePdf}
@@ -407,14 +451,13 @@ export default function FeatureCardScreen() {
           testID="feature-card-save-pdf"
         >
           {exporting === "pdf" ? (
-            <ActivityIndicator size="small" color={colors.onBrand} />
+            <ActivityIndicator size="small" color="#FFFFFF" />
           ) : (
-            <Feather name="file-text" size={14} color={colors.onBrand} />
+            <Feather name="download" size={14} color="#FFFFFF" />
           )}
           <Text style={styles.exportBtnPrimaryText}>Save PDF</Text>
         </TouchableOpacity>
 
-        {/* Print — opens native print dialog with "Save as PDF" */}
         <TouchableOpacity
           style={[styles.exportBtn, styles.exportBtnGhost, !!exporting && { opacity: 0.5 }]}
           onPress={handlePrint}
@@ -422,196 +465,170 @@ export default function FeatureCardScreen() {
           testID="feature-card-print"
         >
           {exporting === "print" ? (
-            <ActivityIndicator size="small" color={colors.brandPrimary} />
+            <ActivityIndicator size="small" color={M.orange} />
           ) : (
-            <Feather name="printer" size={14} color={colors.brandPrimary} />
+            <Feather name="printer" size={14} color={M.orangeDeep} />
           )}
           <Text style={styles.exportBtnGhostText}>Print</Text>
         </TouchableOpacity>
       </View>
 
-      {/*
-        Two-axis scroll. Outer vertical ScrollView lets the writer
-        scroll through all the feature rows; inner horizontal
-        ScrollView lets them scroll across the 6 (or 4) tier columns
-        on narrow phones. The ViewShot wraps the FULL grid at its
-        natural width so the export PNG contains every row + column
-        regardless of the viewport.
-      */}
-      <ScrollView
-        contentContainerStyle={styles.scrollV}
-        showsVerticalScrollIndicator
-      >
-        <ScrollView
-          horizontal
-          contentContainerStyle={styles.scrollH}
-          showsHorizontalScrollIndicator
-        >
+      {/* Two-axis scroll; ViewShot wraps the FULL grid for export. */}
+      <ScrollView contentContainerStyle={styles.scrollV} showsVerticalScrollIndicator>
+        <ScrollView horizontal contentContainerStyle={styles.scrollH} showsHorizontalScrollIndicator>
           <ViewShot
             ref={viewShotRef}
             options={{ format: "png", quality: 0.95, result: "tmpfile" }}
-            style={{ backgroundColor: colors.background, width: exportWidth, padding: spacing.md }}
+            style={{ backgroundColor: M.paper, width: exportWidth, padding: spacing.md }}
           >
-            {/* Header row */}
-            <View style={styles.row}>
-              <View style={[styles.cellHeader, { width: exportColWidth }]}>
-                <Text style={styles.cellHeaderLabel}>FEATURE</Text>
-              </View>
-              {cols.map((c) => (
-                <View
-                  key={c.key}
-                  style={[
-                    styles.cellHeader,
-                    { width: exportColWidth },
-                    c.highlight === "planned" && styles.cellHeaderPlanned,
-                  ]}
-                >
-                  <Text style={styles.colVersion}>{c.version}</Text>
-                  <Text style={styles.colName}>{c.name}</Text>
-                  <Text style={styles.colPrice}>{c.price}</Text>
-                  <Text style={styles.colTagline} numberOfLines={2}>
-                    {c.tagline}
-                  </Text>
-                  {c.highlight === "planned" ? (
-                    <View style={styles.plannedBadge}>
-                      <Text style={styles.plannedBadgeText}>PLANNED</Text>
-                    </View>
-                  ) : null}
-                </View>
-              ))}
+            {/* Title */}
+            <View style={styles.titleRow}>
+              <Text style={styles.eyebrow}>MY ESCRIBE ENGINE</Text>
+              <Text style={styles.title}>Pick the MEE that fits your writing</Text>
+              <Text style={styles.subtitle}>
+                Every version keeps everything from the one before it, then adds more.
+              </Text>
             </View>
 
-            {/* Hero preview strip — one representative cover + monogram
-                per tier so the writer sees the visual upgrade pull at
-                a glance. Thumbnails come from the backend's cached
-                headless-Chromium renders. */}
+            {/* Version cards */}
             <View style={styles.row}>
-              <View style={[styles.heroLabelCell, { width: exportColWidth }]}>
-                <Text style={styles.cellHeaderLabel}>HERO PREVIEW</Text>
-                <Text style={styles.heroLabelSub}>Signature cover · monogram paper</Text>
+              <View style={[styles.cornerCell, { width: labelColWidth }]}>
+                <Text style={styles.cornerLabel}>Versions</Text>
+                <Text style={styles.cornerHint}>One-time price</Text>
               </View>
               {cols.map((c) => {
-                const hero = HERO_PICKS[c.key];
-                const dim = c.highlight === "planned";
-                // Planned tiers (V5 Extant, V6 Terra) are hidden from the
-                // Preview Gallery per the writer's roadmap. Only V1-V4
-                // columns drill into the gallery; planned columns stay
-                // as inert preview tiles with the "reserved" tag.
-                const clickable = !dim;
+                const planned = c.highlight === "planned";
+                const accent = TIER_ACCENT[c.key] ?? M.orange;
                 return (
-                  <TouchableOpacity
-                    key={c.key}
-                    style={[
-                      styles.heroCell,
-                      { width: exportColWidth },
-                      dim && styles.cellHeaderPlanned,
-                    ]}
-                    activeOpacity={clickable ? 0.75 : 1}
-                    disabled={!clickable}
-                    onPress={() => {
-                      if (!clickable) return;
-                      router.push(
-                        `/preview-gallery?from=feature-card&focus=${c.key}` as any,
-                      );
-                    }}
-                    testID={`feature-hero-${c.key}`}
-                  >
-                    {hero ? (
-                      <View style={styles.heroPair}>
-                        <View style={styles.heroThumbWrap}>
-                          <Image
-                            source={{ uri: thumbUrl(hero.cover) }}
-                            style={[styles.heroThumb, dim && styles.heroThumbDim]}
-                            resizeMode="contain"
-                          />
+                  <View key={c.key} style={[styles.colWrap, { width: exportColWidth }]}>
+                    <View style={[styles.verCard, planned && styles.verCardPlanned]}>
+                      <View style={[styles.verStripe, { backgroundColor: accent }]} />
+                      <View style={styles.verTop}>
+                        <View style={[styles.verChip, { backgroundColor: planned ? M.lagoonTint : M.orangeTint }]}>
+                          <Text style={[styles.verChipText, { color: planned ? M.lagoonInk : M.orangeInk }]}>
+                            {c.version}
+                          </Text>
                         </View>
-                        <View style={styles.heroThumbWrap}>
-                          <Image
-                            source={{ uri: thumbUrl(hero.mono) }}
-                            style={[styles.heroThumb, dim && styles.heroThumbDim]}
-                            resizeMode="contain"
-                          />
-                        </View>
+                        {planned ? (
+                          <View style={styles.plannedBadge}>
+                            <Feather name="clock" size={9} color="#FFFFFF" />
+                            <Text style={styles.plannedBadgeText}>Planned</Text>
+                          </View>
+                        ) : null}
                       </View>
-                    ) : null}
-                    {dim ? (
-                      <View style={styles.heroReserved}>
-                        <Text style={styles.heroReservedText}>RESERVED</Text>
-                      </View>
-                    ) : null}
-                    {/* Tap-to-open affordance */}
-                    <View style={styles.heroTapHint} pointerEvents="none">
-                      <Feather name="external-link" size={10} color={colors.onSurface} />
-                      <Text style={styles.heroTapHintText}>Open gallery</Text>
+                      <Text style={styles.colName}>{c.name}</Text>
+                      <Text style={[styles.colPrice, { color: planned ? M.lagoon : M.orangeDeep }]}>
+                        {c.price}
+                      </Text>
+                      <Text style={styles.colTagline} numberOfLines={3}>
+                        {c.tagline}
+                      </Text>
                     </View>
-                  </TouchableOpacity>
+                  </View>
                 );
               })}
             </View>
 
-            {/* Grouped rows */}
-            {groups.map((g, gi) => (
-              <View key={g.group}>
-                <View style={styles.groupHeaderRow}>
-                  <Text style={styles.groupHeader}>{g.group}</Text>
-                </View>
-                {g.rows.map((r, ri) => (
-                  <View
-                    key={`${gi}-${ri}`}
-                    style={[
-                      styles.row,
-                      ri % 2 === 0 && { backgroundColor: colors.surfaceSecondary },
-                    ]}
-                  >
-                    <View style={[styles.cellLabel, { width: exportColWidth }]}>
-                      <Text style={styles.cellLabelText}>{r.label}</Text>
-                    </View>
-                    {cols.map((c) => {
-                      const v = r.cells[c.key] ?? "";
-                      return (
-                        <View
-                          key={c.key}
-                          style={[
-                            styles.cellValue,
-                            { width: exportColWidth },
-                            c.highlight === "planned" && styles.cellValuePlanned,
-                          ]}
-                        >
-                          <Text
+            {/* Hero previews: one signature cover + one paper per version,
+                drawn on the phone (no server pictures needed). */}
+            <View style={[styles.row, { marginTop: 10 }]}>
+              <View style={[styles.cornerCell, { width: labelColWidth, justifyContent: "center" }]}>
+                <Text style={styles.cornerLabel}>Looks</Text>
+                <Text style={styles.cornerHint}>Signature cover and paper. Tap to see them all.</Text>
+              </View>
+              {cols.map((c) => {
+                const hero = HERO_PICKS[c.key];
+                const planned = c.highlight === "planned";
+                return (
+                  <View key={c.key} style={[styles.colWrap, { width: exportColWidth }]}>
+                    <TouchableOpacity
+                      style={[styles.heroCard, planned && styles.heroCardPlanned]}
+                      activeOpacity={planned ? 1 : 0.8}
+                      disabled={planned}
+                      onPress={() =>
+                        router.push(`/preview-gallery?from=feature-card&focus=${c.key}` as any)
+                      }
+                      testID={`feature-hero-${c.key}`}
+                      accessibilityLabel={`${c.name} covers and papers`}
+                    >
+                      {hero ? (
+                        <View style={[styles.heroPair, planned && { opacity: 0.45 }]}>
+                          <View style={[styles.heroSheet, { transform: [{ rotate: "-5deg" }], zIndex: 1 }]}>
+                            <TemplateThumb id={hero.cover} width={HERO_W} height={HERO_H} />
+                          </View>
+                          <View
                             style={[
-                              styles.cellValueText,
-                              v === "✓" && styles.cellCheck,
-                              v.includes("planned") && styles.cellPlannedText,
+                              styles.heroSheet,
+                              { marginLeft: -14, marginTop: 8, transform: [{ rotate: "4deg" }], zIndex: 2 },
                             ]}
                           >
-                            {v || "—"}
-                          </Text>
+                            <TemplateThumb id={hero.mono} width={HERO_W} height={HERO_H} />
+                          </View>
                         </View>
-                      );
-                    })}
+                      ) : null}
+                      {planned ? (
+                        <Text style={styles.heroSoon}>Coming later</Text>
+                      ) : (
+                        <View style={styles.heroLink}>
+                          <Text style={styles.heroLinkText}>See all</Text>
+                          <Feather name="chevron-right" size={12} color={M.orangeDeep} />
+                        </View>
+                      )}
+                    </TouchableOpacity>
                   </View>
-                ))}
-              </View>
-            ))}
+                );
+              })}
+            </View>
 
-            {/* Previews-available note — tappable, routes to the full
-                Preview Gallery (grouped by version with per-cell theme
-                labels). */}
-            <TouchableOpacity
-              style={styles.footerRow}
-              onPress={() =>
-                router.push("/preview-gallery?from=feature-card" as any)
-              }
-              testID="feature-card-open-gallery"
-            >
-              <Feather name="external-link" size={12} color={colors.brandPrimary} />
-              <Text style={styles.footerLink}>
-                Open the full Preview Gallery
-              </Text>
-              <Text style={styles.footerText}>
-                — grouped by version, every cover and monogram paper.
-              </Text>
-            </TouchableOpacity>
+            {/* Grouped feature rows */}
+            <View style={styles.table}>
+              {groups.map((g, gi) => (
+                <View key={g.group}>
+                  <View style={[styles.groupRow, gi === 0 && { borderTopWidth: 0 }]}>
+                    <View style={styles.groupDot} />
+                    <Text style={styles.groupHeader}>{g.group}</Text>
+                  </View>
+                  {g.rows.map((r, ri) => (
+                    <View key={`${gi}-${ri}`} style={[styles.row, styles.featRow, ri % 2 === 1 && styles.featRowAlt]}>
+                      <View style={[styles.cellLabel, { width: labelColWidth }]}>
+                        <Text style={styles.cellLabelText}>{r.label}</Text>
+                      </View>
+                      {cols.map((c) => {
+                        const planned = c.highlight === "planned";
+                        return (
+                          <View
+                            key={c.key}
+                            style={[styles.cellValue, { width: exportColWidth }, planned && styles.cellValuePlanned]}
+                          >
+                            {renderValue(r.cells[c.key] ?? "", planned)}
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ))}
+                </View>
+              ))}
+            </View>
+
+            {/* Legend + gallery link */}
+            <View style={styles.footerRow}>
+              <View style={styles.legend}>
+                <View style={[styles.check, { width: 18, height: 18 }]}>
+                  <Feather name="check" size={11} color="#FFFFFF" />
+                </View>
+                <Text style={styles.legendText}>Included</Text>
+                <View style={[styles.dash, { marginLeft: 10 }]} />
+                <Text style={styles.legendText}>Not in this version</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.footerLinkBtn}
+                onPress={() => router.push("/preview-gallery?from=feature-card" as any)}
+                testID="feature-card-open-gallery"
+              >
+                <Feather name="grid" size={13} color="#FFFFFF" />
+                <Text style={styles.footerLink}>Open the Preview Gallery</Text>
+              </TouchableOpacity>
+            </View>
           </ViewShot>
         </ScrollView>
       </ScrollView>
@@ -620,291 +637,188 @@ export default function FeatureCardScreen() {
 }
 
 function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
+  const shadow = {
+    shadowColor: "#7A3A16",
+    shadowOpacity: 0.08,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: 5 },
+    elevation: 2,
+  };
   return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: colors.background },
+    screen: { flex: 1, backgroundColor: M.paper },
     actionBar: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 10,
+      gap: 8,
       paddingHorizontal: spacing.md,
-      paddingVertical: 10,
-      backgroundColor: colors.surface,
-      borderBottomWidth: 1,
-      borderBottomColor: colors.border,
-    },
-    shareBtn: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 6,
-      paddingHorizontal: 14,
       paddingVertical: 8,
-      borderRadius: 999,
-      backgroundColor: colors.brandPrimary,
-    },
-    shareBtnText: {
-      color: colors.onBrand,
-      fontSize: 12,
-      fontWeight: "800",
-      letterSpacing: 1,
-      textTransform: "uppercase",
+      backgroundColor: M.paper,
+      borderBottomWidth: 1,
+      borderBottomColor: M.line,
     },
     exportBtn: {
       flexDirection: "row",
       alignItems: "center",
       gap: 6,
-      paddingHorizontal: 12,
-      paddingVertical: 8,
+      paddingHorizontal: 14,
       borderRadius: 999,
-      minHeight: 36,
+      minHeight: 38,
     },
-    exportBtnPrimary: {
-      backgroundColor: colors.brandPrimary,
-    },
-    exportBtnPrimaryText: {
-      color: colors.onBrand,
-      fontSize: 12,
-      fontWeight: "800",
-      letterSpacing: 1,
-      textTransform: "uppercase",
-    },
+    exportBtnPrimary: { backgroundColor: M.orange, ...shadow },
+    exportBtnPrimaryText: { color: "#FFFFFF", fontSize: 13, fontWeight: "800" },
     exportBtnGhost: {
-      backgroundColor: colors.surface,
+      backgroundColor: "#FFFFFF",
       borderWidth: 1,
-      borderColor: colors.brandPrimary,
+      borderColor: M.orangeLine,
     },
-    exportBtnGhostText: {
-      color: colors.brandPrimary,
-      fontSize: 12,
-      fontWeight: "800",
-      letterSpacing: 1,
-      textTransform: "uppercase",
-    },
+    exportBtnGhostText: { color: M.orangeDeep, fontSize: 13, fontWeight: "800" },
     rotateHint: {
       flex: 1,
       flexDirection: "row",
       alignItems: "center",
       gap: 8,
-      backgroundColor: colors.brandTertiary,
+      backgroundColor: M.orangeWash,
       paddingVertical: 8,
-      paddingHorizontal: 10,
-      borderRadius: 8,
+      paddingHorizontal: 12,
+      borderRadius: 999,
     },
-    rotateHintText: { color: colors.onBrandTertiary, fontSize: 12, fontWeight: "700" },
-    scrollH: { padding: spacing.md },
+    rotateHintText: { color: M.orangeInk, fontSize: 12, fontWeight: "700" },
+    scrollH: { paddingBottom: spacing.md },
     scrollV: {},
-    row: {
-      flexDirection: "row",
-    },
-    cellHeader: {
-      padding: 8,
-      borderWidth: 1,
-      borderColor: colors.border,
-      backgroundColor: colors.surface,
-      minHeight: 92,
-    },
-    cellHeaderPlanned: {
-      backgroundColor: colors.brandTertiary,
-    },
-    cellHeaderLabel: {
-      color: colors.muted,
-      fontSize: 10,
-      fontWeight: "800",
-      letterSpacing: 2,
-    },
-    heroLabelCell: {
-      padding: 8,
-      borderWidth: 1,
-      borderColor: colors.border,
-      backgroundColor: colors.surface,
-      justifyContent: "center",
-      gap: 4,
-    },
-    heroLabelSub: {
-      color: colors.muted,
-      fontSize: 9,
-      letterSpacing: 1,
-    },
-    heroCell: {
-      padding: 6,
-      borderWidth: 1,
-      borderColor: colors.border,
-      backgroundColor: "#FFFFFF",
-      minHeight: 150,
-      justifyContent: "center",
-      alignItems: "center",
-      position: "relative",
-    },
-    heroPair: {
-      flexDirection: "row",
-      gap: 6,
-      width: "100%",
-      height: 136,
-    },
-    heroThumbWrap: {
+    row: { flexDirection: "row" },
+
+    titleRow: { paddingHorizontal: 4, paddingBottom: 14 },
+    eyebrow: { color: M.orange, fontSize: 11, fontWeight: "900", letterSpacing: 2 },
+    title: { color: M.ink, fontSize: 24, fontWeight: "900", marginTop: 4, letterSpacing: -0.3 },
+    subtitle: { color: M.muted, fontSize: 13, marginTop: 4 },
+
+    cornerCell: { paddingHorizontal: 4, paddingVertical: 10, justifyContent: "flex-end" },
+    cornerLabel: { color: M.ink, fontSize: 15, fontWeight: "900" },
+    cornerHint: { color: M.muted, fontSize: 11, marginTop: 3, lineHeight: 15, paddingRight: 8 },
+    colWrap: { paddingHorizontal: 5 },
+    verCard: {
       flex: 1,
       backgroundColor: "#FFFFFF",
-      borderRadius: 4,
+      borderRadius: 18,
+      padding: 14,
+      paddingTop: 16,
       overflow: "hidden",
       borderWidth: 1,
-      borderColor: colors.border,
-      justifyContent: "center",
-      alignItems: "center",
+      borderColor: M.line,
+      ...shadow,
     },
-    heroThumb: {
-      width: "100%",
-      height: "100%",
-    },
-    heroThumbDim: {
-      opacity: 0.5,
-    },
-    heroReserved: {
-      position: "absolute",
-      top: 8,
-      alignSelf: "center",
-      backgroundColor: colors.onSurface,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      borderRadius: 4,
-    },
-    heroReservedText: {
-      color: colors.surface,
-      fontSize: 9,
-      fontWeight: "900",
-      letterSpacing: 2,
-    },
-    heroTapHint: {
-      position: "absolute",
-      bottom: 4,
-      right: 6,
+    verCardPlanned: { backgroundColor: "#F7FBFA", borderColor: M.lagoonTint },
+    verStripe: { position: "absolute", top: 0, left: 0, right: 0, height: 5 },
+    verTop: { flexDirection: "row", alignItems: "center", gap: 6 },
+    verChip: { paddingHorizontal: 9, paddingVertical: 3, borderRadius: 999 },
+    verChipText: { fontSize: 11, fontWeight: "900", letterSpacing: 1 },
+    plannedBadge: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 3,
-      backgroundColor: colors.surface,
-      paddingHorizontal: 6,
-      paddingVertical: 2,
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 3,
       borderRadius: 999,
-      borderWidth: 1,
-      borderColor: colors.border,
-      opacity: 0.95,
+      backgroundColor: M.lagoon,
     },
-    heroTapHintText: {
-      fontSize: 8,
-      fontWeight: "900",
-      letterSpacing: 1,
-      color: colors.onSurface,
-      textTransform: "uppercase",
-    },
-    colVersion: {
-      color: colors.brandPrimary,
-      fontSize: 11,
-      fontWeight: "800",
-      letterSpacing: 2,
-    },
-    colName: {
-      color: colors.onSurface,
-      fontSize: 15,
-      fontWeight: "900",
-      marginTop: 2,
-    },
-    colPrice: {
-      color: colors.onSurface,
-      fontSize: 12,
-      fontWeight: "700",
-      marginTop: 1,
-    },
-    colTagline: {
-      color: colors.muted,
-      fontSize: 10,
-      marginTop: 4,
-      lineHeight: 13,
-    },
-    plannedBadge: {
-      alignSelf: "flex-start",
-      marginTop: 4,
-      paddingHorizontal: 5,
-      paddingVertical: 1,
-      borderRadius: 999,
-      backgroundColor: colors.brandPrimary,
-    },
-    plannedBadgeText: {
-      color: colors.onBrand,
-      fontSize: 8,
-      fontWeight: "900",
-      letterSpacing: 1,
-    },
-    groupHeaderRow: {
-      backgroundColor: colors.brandTertiary,
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-      borderBottomWidth: 1,
-      borderBottomColor: colors.border,
-    },
-    groupHeader: {
-      color: colors.onBrandTertiary,
-      fontSize: 10,
-      fontWeight: "900",
-      letterSpacing: 2,
-    },
-    cellLabel: {
-      padding: 8,
-      borderWidth: 1,
-      borderColor: colors.border,
+    plannedBadgeText: { color: "#FFFFFF", fontSize: 10, fontWeight: "800" },
+    colName: { color: M.ink, fontSize: 19, fontWeight: "900", marginTop: 10 },
+    colPrice: { fontSize: 22, fontWeight: "900", marginTop: 2, letterSpacing: -0.3 },
+    colTagline: { color: M.muted, fontSize: 11.5, marginTop: 6, lineHeight: 16 },
+
+    heroCard: {
+      flex: 1,
+      alignItems: "center",
       justifyContent: "center",
-    },
-    cellLabelText: {
-      color: colors.onSurface,
-      fontSize: 11,
-      fontWeight: "700",
-    },
-    cellValue: {
-      padding: 8,
+      backgroundColor: M.orangeWash,
+      borderRadius: 18,
+      paddingTop: 14,
+      paddingBottom: 10,
       borderWidth: 1,
-      borderColor: colors.border,
+      borderColor: M.orangeLine,
+    },
+    heroCardPlanned: { backgroundColor: "#F2F7F6", borderColor: M.lagoonTint },
+    heroPair: { flexDirection: "row", alignItems: "flex-start", height: HERO_H + 14 },
+    heroSheet: {
+      borderRadius: 4,
+      backgroundColor: "#FFFFFF",
+      shadowColor: "#000",
+      shadowOpacity: 0.16,
+      shadowRadius: 6,
+      shadowOffset: { width: 0, height: 3 },
+      elevation: 3,
+      overflow: "visible",
+    },
+    heroLink: { flexDirection: "row", alignItems: "center", gap: 2, marginTop: 8 },
+    heroLinkText: { color: M.orangeDeep, fontSize: 12, fontWeight: "800" },
+    heroSoon: { color: M.lagoon, fontSize: 12, fontWeight: "800", marginTop: 8 },
+
+    table: {
+      marginTop: 14,
+      backgroundColor: "#FFFFFF",
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: M.line,
+      overflow: "hidden",
+    },
+    groupRow: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 14,
+      paddingTop: 14,
+      paddingBottom: 8,
+      borderTopWidth: 1,
+      borderTopColor: M.line,
+    },
+    groupDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: M.orange },
+    groupHeader: { color: M.orangeInk, fontSize: 12, fontWeight: "900", letterSpacing: 1.5, textTransform: "uppercase" },
+    featRow: { minHeight: 44 },
+    featRowAlt: { backgroundColor: "#FCFAF7" },
+    cellLabel: { paddingHorizontal: 14, paddingVertical: 10, justifyContent: "center" },
+    cellLabelText: { color: M.ink, fontSize: 13, fontWeight: "600" },
+    cellValue: {
+      paddingHorizontal: 8,
+      paddingVertical: 10,
       alignItems: "center",
       justifyContent: "center",
     },
-    cellValuePlanned: {
-      backgroundColor: `${colors.brandTertiary}55`,
+    cellValuePlanned: { backgroundColor: "rgba(224,239,236,0.45)" },
+    check: {
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      backgroundColor: M.orange,
+      alignItems: "center",
+      justifyContent: "center",
     },
-    cellValueText: {
-      color: colors.onSurface,
-      fontSize: 11,
-      textAlign: "center",
-    },
-    cellCheck: {
-      color: colors.brandPrimary,
-      fontWeight: "900",
-      fontSize: 14,
-    },
-    cellPlannedText: {
-      fontStyle: "italic",
-      color: colors.muted,
-    },
+    checkPlanned: { backgroundColor: M.lagoonLight },
+    dash: { width: 12, height: 2, borderRadius: 1, backgroundColor: "#D9D3CB" },
+    valueText: { color: M.ink, fontSize: 13, fontWeight: "800", textAlign: "center" },
+    valuePlanned: { color: M.lagoon },
+    valueSoon: { color: M.lagoon, fontSize: 10, fontWeight: "700", marginTop: 1 },
+    valueSmall: { color: M.muted, fontSize: 10.5, lineHeight: 14, textAlign: "center", marginTop: 3 },
+
     footerRow: {
       flexDirection: "row",
       alignItems: "center",
-      gap: 6,
-      marginTop: 12,
-      paddingVertical: 10,
-      paddingHorizontal: 12,
-      borderRadius: 8,
-      backgroundColor: colors.surfaceSecondary,
-      borderWidth: 1,
-      borderColor: colors.border,
+      justifyContent: "space-between",
+      gap: 12,
+      marginTop: 14,
       flexWrap: "wrap",
     },
-    footerLink: {
-      color: colors.brandPrimary,
-      fontSize: 11,
-      fontWeight: "900",
-      letterSpacing: 1,
-      textTransform: "uppercase",
-      textDecorationLine: "underline",
+    legend: { flexDirection: "row", alignItems: "center", gap: 6 },
+    legendText: { color: M.muted, fontSize: 12 },
+    footerLinkBtn: {
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 8,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      borderRadius: 999,
+      backgroundColor: M.orange,
+      ...shadow,
     },
-    footerText: {
-      color: colors.muted,
-      fontSize: 11,
-      fontStyle: "italic",
-    },
+    footerLink: { color: "#FFFFFF", fontSize: 13, fontWeight: "800" },
   });
 }
