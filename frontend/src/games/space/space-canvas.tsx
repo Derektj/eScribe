@@ -64,7 +64,7 @@ import GameOverCard, {
   type LocalRank,
 } from "./game-over-card";
 import ThrottleFloorBrief from "@/src/games/common/throttle-floor-brief";
-import type { Mission } from "./missions";
+import type { Mission } from "@/src/games/salihub/missions/data";
 import { useEntranceActive } from "@/src/games/salihub/transition/entrance";
 import CreatureSprite from "./creature-sprite";
 import { clamp, clamp01, pseudo, nowSeconds } from "./space-math";

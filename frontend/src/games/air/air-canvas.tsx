@@ -52,6 +52,13 @@ import JetHero from "./jet-hero";
 import ThrottleFloorBrief from "@/src/games/common/throttle-floor-brief";
 import { useAirVoice } from "./voice";
 import { feel } from "@/src/games/salihub/feel";
+import {
+  MISSION_CLEARED,
+  type MissionProps,
+  useEntranceHold,
+  useMissionReport,
+  useMissionStart,
+} from "@/src/games/salihub/missions/engine";
 
 // ----------------------------------------------------------------- //
 // Tunables                                                          //
@@ -216,12 +223,27 @@ type Tracer = {
 // Component                                                         //
 // ----------------------------------------------------------------- //
 
-type Props = {
+type Props = MissionProps & {
   state: MGCControlState | null;
 };
 
-export default function AirCanvas({ state }: Props) {
+// Endings that mean the last level was flown home.
+const AIR_WIN = (r: string) =>
+  r.startsWith("Touchdown") || r === "Debrief: Mission complete.";
+
+export default function AirCanvas({
+  state,
+  mission,
+  coordsLocked,
+  onMissionEnd,
+}: Props) {
+  // Mission mode (see salihub/missions): one sortie of three levels.
+  // The play screen remounts the game for each run, so the first
+  // value is the only one.
+  const [sortie] = useState(mission);
   const mgc = useMGC();
+  // Hold the run still while the entrance countdown shows.
+  const entranceHold = useEntranceHold();
   const beeps = useBeeps();
   const voice = useAirVoice();
   // QA fix: mgc + voice context values get a new identity on every
@@ -595,7 +617,7 @@ export default function AirCanvas({ state }: Props) {
       const dt = dtMs / 1000;
       lastTimeRef.current = ts;
 
-      if (!gameOverReason && !briefingPendingRef.current && !l12BranchModalOpenRef.current) {
+      if (!gameOverReason && !entranceHold.current && !briefingPendingRef.current && !l12BranchModalOpenRef.current) {
         tickGame(dt);
       }
 
@@ -783,6 +805,11 @@ export default function AirCanvas({ state }: Props) {
 
   const advanceLevel = useCallback((fromDebug: boolean = false) => {
     const prev = levelRef.current;
+    // Mission mode: surviving the sortie's last level is a clear.
+    if (sortie && prev >= sortie.last && sortie.last < AIR_LEVELS.length) {
+      void triggerGameOver(MISSION_CLEARED);
+      return;
+    }
     const next = Math.min(AIR_LEVELS.length, prev + 1);
     if (next === prev) {
       // Beat the final level (L12) — handled by L12 touchdown logic
@@ -912,7 +939,7 @@ export default function AirCanvas({ state }: Props) {
       setL12ShortFinal(false);
     }
     setTimeout(() => setBrief(null), 3200);
-  }, [mgc, beeps, voice, triggerGameOver, setShowRestartSafe]);
+  }, [mgc, beeps, voice, triggerGameOver, setShowRestartSafe, sortie]);
 
   // Finalise an L12 debug-jump once the writer picks a branch in the
   // preview modal.
@@ -1743,6 +1770,27 @@ export default function AirCanvas({ state }: Props) {
   // ---------------------------------------------------------------- //
   const spec = airLevel(levelRef.current);
 
+  // --- Mission hand-off --------------------------------------------
+  // Start on the sortie's first level, entered the way normal play
+  // enters it, and report the run to the play screen when it ends.
+  const jumpTo = useCallback(
+    (lvl: number) => {
+      if (coordsLocked != null) coordLockedRef.current = coordsLocked;
+      levelRef.current = lvl - 1;
+      advanceLevel();
+    },
+    [advanceLevel, coordsLocked],
+  );
+  useMissionStart(sortie, jumpTo);
+  useMissionReport({
+    mission: sortie,
+    onMissionEnd,
+    reason: gameOverReason,
+    recap,
+    isWin: AIR_WIN,
+    coordsLocked: () => coordLockedRef.current,
+  });
+
   return (
     <View style={styles.wrap} onLayout={onLayout}>
       <Svg width="100%" height="100%" viewBox={`0 0 ${box.w} ${box.h}`}>
@@ -2277,8 +2325,8 @@ export default function AirCanvas({ state }: Props) {
         </Text>
       </Pressable>
 
-      {/* Mission recap */}
-      <AirGameOverCard
+      {/* Mission recap (mission runs show the play screen's result) */}
+      {sortie ? null : <AirGameOverCard
         reason={gameOverReason}
         recap={recap}
         fallbackLevel={levelRef.current}
@@ -2286,7 +2334,7 @@ export default function AirCanvas({ state }: Props) {
         fallbackScore={Math.round(scoreRef.current)}
         viewportH={box.h}
         onReplay={resetRun}
-      />
+      />}
 
       {briefingPending ? (
         <ThrottleFloorBrief

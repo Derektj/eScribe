@@ -84,6 +84,13 @@ import {
 import PitStopModal from "./pit-stop-modal";
 import StandingsOverlay from "./standings-overlay";
 import { feel } from "@/src/games/salihub/feel";
+import {
+  MISSION_CLEARED,
+  type MissionProps,
+  useEntranceHold,
+  useMissionReport,
+  useMissionStart,
+} from "@/src/games/salihub/missions/engine";
 
 // ----------------------------------------------------------------- //
 // Tunables                                                          //
@@ -157,12 +164,18 @@ type GrudgeState = {
 // Component                                                         //
 // ----------------------------------------------------------------- //
 
-type Props = {
+type Props = MissionProps & {
   state: MGCControlState | null;
 };
 
-export default function LandCanvas({ state }: Props) {
+const LAND_WIN = (r: string) => r.startsWith("Chequered flag");
+
+export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
+  // Mission mode: one round of three levels (see salihub/missions).
+  const [round] = useState(mission);
   const mgc = useMGC();
+  // Hold the run still while the entrance countdown shows.
+  const entranceHold = useEntranceHold();
   // QA fix: mgc context value changes identity on every level /
   // throttle / bank change; keep it in a ref so resetRun is stable.
   const mgcRef = useRef(mgc);
@@ -577,7 +590,7 @@ export default function LandCanvas({ state }: Props) {
       const dtMs = Math.min(64, t - last);
       const dt = dtMs / 1000;
       lastTimeRef.current = t;
-      if (!gameOverReason && !briefingPendingRef.current) tickGame(dt);
+      if (!gameOverReason && !entranceHold.current && !briefingPendingRef.current) tickGame(dt);
       setTick((n) => (n + 1) % 1_000_000);
       rafRef.current = requestAnimationFrame(loop);
     };
@@ -1558,6 +1571,11 @@ export default function LandCanvas({ state }: Props) {
 
   const advanceLevel = useCallback((fromDebug: boolean = false) => {
     const prev = levelRef.current;
+    // Mission mode: finishing the round's last level is a clear.
+    if (round && prev >= round.last && round.last < LAND_LEVELS.length) {
+      void triggerGameOver(MISSION_CLEARED);
+      return;
+    }
     const next = Math.min(LAND_LEVELS.length, prev + 1);
     if (next === prev) return;
     levelRef.current = next;
@@ -1734,7 +1752,7 @@ export default function LandCanvas({ state }: Props) {
     setBrief(spec.intro);
     beeps.play("chime");
     setTimeout(() => setBrief(null), 3000);
-  }, [beeps]);
+  }, [beeps, round, triggerGameOver]);
 
   // Elite-tier handoff. Called when the player taps "ENTER BLIND"
   // on the L9 debrief — dismisses the game-over card and bumps us
@@ -1745,6 +1763,38 @@ export default function LandCanvas({ state }: Props) {
     setRecap(null);
     advanceLevel(false);
   }, [advanceLevel]);
+
+  // --- Mission hand-off --------------------------------------------
+  // Levels 4 and 7 are entered mid-race (lap counter set the way the
+  // race would have it); Level 10 starts a new race like the Elite
+  // button does. In The Title (L10-L12) each chequered flag before
+  // the last rolls straight into the next race.
+  const jumpTo = useCallback(
+    (lvl: number) => {
+      levelRef.current = lvl - 1;
+      advanceLevel(lvl - 1 !== 9);
+    },
+    [advanceLevel],
+  );
+  useMissionStart(round, jumpTo);
+  const rollOn =
+    !!round &&
+    !!recap &&
+    !!gameOverReason &&
+    LAND_WIN(gameOverReason) &&
+    recap.maxLevel < round.last;
+  useEffect(() => {
+    if (!rollOn) return;
+    const t = setTimeout(enterElite, 1400);
+    return () => clearTimeout(t);
+  }, [rollOn, enterElite]);
+  useMissionReport({
+    mission: round,
+    onMissionEnd,
+    reason: rollOn ? null : gameOverReason,
+    recap: rollOn ? null : recap,
+    isWin: LAND_WIN,
+  });
 
   // Render
   const spec = landLevel(levelRef.current);
@@ -2281,7 +2331,7 @@ export default function LandCanvas({ state }: Props) {
         />
       ) : null}
 
-      <LandGameOverCard
+      {round ? null : <LandGameOverCard
         reason={gameOverReason}
         recap={recap}
         fallbackLevel={levelRef.current}
@@ -2338,7 +2388,7 @@ export default function LandCanvas({ state }: Props) {
             router.replace("/salihub/land" as any);
           }
         }}
-      />
+      />}
 
       {briefingPending ? (
         <ThrottleFloorBrief

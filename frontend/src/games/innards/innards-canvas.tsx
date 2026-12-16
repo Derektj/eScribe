@@ -56,6 +56,12 @@ import ColonyPuzzleOverlay, {
   type ForensicResult,
 } from "./colony-puzzle-overlay";
 import { feel } from "@/src/games/salihub/feel";
+import {
+  MISSION_CLEARED,
+  type MissionProps,
+  useEntranceHold,
+  useMissionReport,
+} from "@/src/games/salihub/missions/engine";
 
 // ----------------------------------------------------------------- //
 // Dev helper                                                        //
@@ -259,12 +265,18 @@ const L12_CAPTION_STEP_SEC = 2.0;
 // Component                                                         //
 // ----------------------------------------------------------------- //
 
-type Props = {
+type Props = MissionProps & {
   state: MGCControlState | null;
 };
 
-export default function InnardsCanvas({ state }: Props) {
+export default function InnardsCanvas({ state, mission, onMissionEnd }: Props) {
+  // Mission mode: one passage of three levels (see salihub/missions).
+  // resetRun boots straight into its first scene, the same path the
+  // QA start level uses.
+  const [passage] = useState(mission);
   const mgc = useMGC();
+  // Hold the run still while the entrance countdown shows.
+  const entranceHold = useEntranceHold();
   const mgcRef = useRef(mgc);
   mgcRef.current = mgc;
   const beeps = useBeeps();
@@ -391,12 +403,16 @@ export default function InnardsCanvas({ state }: Props) {
   }, []);
 
   // ---- reset ---- //
+  // advanceLevel ends a cleared passage through endRun, declared below.
+  const endRunRef = useRef<
+    ((reason: string, outcome: "win" | "fail") => Promise<void>) | null
+  >(null);
   const resetRun = useCallback(() => {
     if (introTimerRef.current) {
       clearTimeout(introTimerRef.current);
       introTimerRef.current = null;
     }
-    const startLevel = Math.max(1, Math.min(12, DEV_START_LEVEL));
+    const startLevel = Math.max(1, Math.min(12, passage?.first ?? DEV_START_LEVEL));
     levelRef.current = startLevel;
     levelElapsedRef.current = 0;
     scoreRef.current = 0;
@@ -492,7 +508,7 @@ export default function InnardsCanvas({ state }: Props) {
       .catch(() => {
         prevTelemetryRef.current = null;
       });
-  }, []);
+  }, [passage]);
 
   const seedColonyGhosts = useCallback(() => {
     const prev = prevTelemetryRef.current;
@@ -534,6 +550,11 @@ export default function InnardsCanvas({ state }: Props) {
   // ---- advance level ---- //
   const advanceLevel = useCallback(() => {
     const prev = levelRef.current;
+    // Mission mode: getting through the passage's last level clears it.
+    if (passage && prev >= passage.last && passage.last < INNARDS_LEVELS.length) {
+      void endRunRef.current?.(MISSION_CLEARED, "win");
+      return;
+    }
     const next = prev + 1;
     if (next > INNARDS_LEVELS.length) return;
 
@@ -770,7 +791,7 @@ export default function InnardsCanvas({ state }: Props) {
       l12DoneRef.current = false;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [beeps, showBrief, seedColonyGhosts]);
+  }, [beeps, showBrief, seedColonyGhosts, passage]);
 
   // ---- end run ---- //
   const endRun = useCallback(
@@ -857,6 +878,16 @@ export default function InnardsCanvas({ state }: Props) {
     },
     [],
   );
+  useEffect(() => {
+    endRunRef.current = endRun;
+  }, [endRun]);
+  useMissionReport({
+    mission: passage,
+    onMissionEnd,
+    reason: gameOverReason,
+    recap,
+    isWin: () => recap?.outcome === "win",
+  });
 
   // ---- MGC control push ---- //
   useEffect(() => {
@@ -890,7 +921,7 @@ export default function InnardsCanvas({ state }: Props) {
       const now = ts();
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      if (!gameOverReasonRef.current && !briefingPendingRef.current) {
+      if (!gameOverReasonRef.current && !entranceHold.current && !briefingPendingRef.current) {
         runTick(dt);
       }
       // nudge render to pick up SVG ref changes
@@ -1875,7 +1906,7 @@ export default function InnardsCanvas({ state }: Props) {
       </View>
 
       {/* Game-over debrief */}
-      <InnardsGameOverCard
+      {passage ? null : <InnardsGameOverCard
         reason={gameOverReason}
         recap={recap}
         fallbackLevel={level}
@@ -1885,7 +1916,7 @@ export default function InnardsCanvas({ state }: Props) {
         onReplay={resetRun}
         onInstantRematch={resetRun}
         onExit={onExit}
-      />
+      />}
 
       {briefingPending ? (
         <ThrottleFloorBrief

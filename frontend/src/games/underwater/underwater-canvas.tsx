@@ -63,6 +63,13 @@ import UWInteriorView from "./interior-view";
 import ThrottleFloorBrief from "@/src/games/common/throttle-floor-brief";
 import { useSubSounds } from "./sounds";
 import { feel } from "@/src/games/salihub/feel";
+import {
+  MISSION_CLEARED,
+  type MissionProps,
+  useEntranceHold,
+  useMissionReport,
+  useMissionStart,
+} from "@/src/games/salihub/missions/engine";
 
 // ----------------------------------------------------------------- //
 // Tunables                                                          //
@@ -98,8 +105,18 @@ function ts() {
   return typeof performance !== "undefined" ? performance.now() : Date.now();
 }
 
-export default function UnderwaterCanvas({ state }: Props) {
+export default function UnderwaterCanvas({
+  state,
+  mission,
+  onMissionEnd,
+}: Props & MissionProps) {
+  // Mission mode: one dive of three levels (see salihub/missions).
+  const [dive] = useState(mission);
+  // Whether the run ended on a winning surface (set by triggerGameOver).
+  const victoryRef = useRef(false);
   const mgc = useMGC();
+  // Hold the run still while the entrance countdown shows.
+  const entranceHold = useEntranceHold();
   const mgcRef = useRef(mgc);
   mgcRef.current = mgc;
   const sounds = useSubSounds();
@@ -281,6 +298,7 @@ export default function UnderwaterCanvas({ state }: Props) {
     async (reason: string, victory: boolean) => {
       if (gameOverReasonRef.current) return;
       gameOverReasonRef.current = reason;
+      victoryRef.current = victory;
       setGameOverReason(reason);
       setWarning(null);
       setBeaconPromptLive(false);
@@ -391,7 +409,7 @@ export default function UnderwaterCanvas({ state }: Props) {
       const dtMs = Math.min(64, t - last);
       const dt = dtMs / 1000;
       lastTimeRef.current = t;
-      if (!gameOverReasonRef.current && !briefingPendingRef.current) tickGame(dt);
+      if (!gameOverReasonRef.current && !entranceHold.current && !briefingPendingRef.current) tickGame(dt);
       setTick((n) => (n + 1) % 1_000_000);
       rafRef.current = requestAnimationFrame(loop);
     };
@@ -777,6 +795,11 @@ export default function UnderwaterCanvas({ state }: Props) {
 
   const advanceLevel = useCallback(() => {
     const prev = levelRef.current;
+    // Mission mode: getting through the dive's last level clears it.
+    if (dive && prev >= dive.last && dive.last < UW_LEVELS.length) {
+      void triggerGameOver(MISSION_CLEARED, true);
+      return;
+    }
     const next = Math.min(UW_LEVELS.length, prev + 1);
     if (next === prev) return;
     levelRef.current = next;
@@ -794,7 +817,27 @@ export default function UnderwaterCanvas({ state }: Props) {
     setBrief(spec.intro);
     sounds.play("chime");
     setTimeout(() => setBrief(null), 2800);
-  }, [sounds]);
+  }, [sounds, dive, triggerGameOver]);
+
+  // --- Mission hand-off --------------------------------------------
+  // Enter the dive's first level at the beat the descent would have
+  // reached, and report the run to the play screen when it ends.
+  const jumpTo = useCallback(
+    (lvl: number) => {
+      levelRef.current = lvl - 1;
+      beatRef.current = Math.max(beatRef.current, uwLevel(lvl - 1).endLap);
+      advanceLevel();
+    },
+    [advanceLevel],
+  );
+  useMissionStart(dive, jumpTo);
+  useMissionReport({
+    mission: dive,
+    onMissionEnd,
+    reason: gameOverReason,
+    recap,
+    isWin: () => victoryRef.current,
+  });
 
   // ----- Render -----
   const spec = uwLevel(levelRef.current);
@@ -1042,7 +1085,7 @@ export default function UnderwaterCanvas({ state }: Props) {
         </View>
       ) : null}
 
-      <UWGameOverCard
+      {dive ? null : <UWGameOverCard
         reason={gameOverReason}
         recap={recap}
         fallbackLevel={levelRef.current}
@@ -1057,7 +1100,7 @@ export default function UnderwaterCanvas({ state }: Props) {
             router.replace("/salihub/underwater" as any);
           }
         }}
-      />
+      />}
 
       {briefingPending ? (
         <ThrottleFloorBrief

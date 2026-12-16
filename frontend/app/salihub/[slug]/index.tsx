@@ -49,8 +49,11 @@ import { markEnteringGame, useGameIntro } from "@/src/games/salihub/intro";
 import { HERO, HeroArt } from "@/src/games/salihub/art";
 import { StartDoors, usePlayDoors } from "@/src/games/salihub/transition/entrance";
 import { getRuns as getSpaceRuns } from "@/src/games/space/highscores";
-import { takeMissionListRequest } from "@/src/games/space/missions";
-import { MissionSheet } from "@/src/games/space/missions-ui";
+import {
+  missionSet,
+  takeMissionListRequest,
+} from "@/src/games/salihub/missions/data";
+import { MissionSheet } from "@/src/games/salihub/missions/ui";
 import { getRuns as getAirRuns } from "@/src/games/air/highscores";
 import { getRuns as getLandRuns } from "@/src/games/land/highscores";
 import { getRuns as getInnardsRuns } from "@/src/games/innards/highscores";
@@ -366,7 +369,7 @@ export default function SalihubGameScreen() {
   const fontsReady = useHubFonts();
   const float = useFloat();
 
-  // Space: Play opens the mission list first. The play screen's
+  // Every game: Play opens its mission list first. The play screen's
   // "Missions" buttons come back here and reopen it.
   const [missions, setMissions] = useState(false);
   useFocusEffect(
@@ -812,7 +815,7 @@ export default function SalihubGameScreen() {
           {state === "play" ? (
             <Pressable
               onPress={() => {
-                if (game.slug === "space") {
+                if (missionSet(game.slug)) {
                   feel("select");
                   setMissions(true);
                   return;
@@ -905,8 +908,10 @@ export default function SalihubGameScreen() {
           )}
         </View>
       </View>
-      {missions && game.slug === "space" ? (
+      {missions && missionSet(game.slug) ? (
         <MissionSheet
+          slug={game.slug}
+          lives={lives}
           onClose={() => setMissions(false)}
           onStart={(m, coords) => {
             markEnteringGame(game.slug);

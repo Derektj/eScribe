@@ -20,20 +20,21 @@ import { StyleSheet, Text, View } from "react-native";
 import { gameBySlug, SaliGame } from "@/src/games/registry";
 import { MGCConsole, type MGCControlState, type MGCGameRef } from "@/src/games/mgc/console";
 import SpaceGame from "@/src/games/space/space";
-import type { MissionRun } from "@/src/games/space/space-canvas";
+import type { MissionRun } from "@/src/games/salihub/missions/engine";
 import {
   type Mission,
   missionByN,
+  missionSet,
   pad2,
   progressNow,
   requestMissionList,
   saveOutcome,
-} from "@/src/games/space/missions";
+} from "@/src/games/salihub/missions/data";
 import {
   MissionPause,
   MissionResult,
   type ResultData,
-} from "@/src/games/space/missions-ui";
+} from "@/src/games/salihub/missions/ui";
 import { throttleFloor as spaceThrottleFloor } from "@/src/games/space/levels";
 import AirGame from "@/src/games/air/air";
 import LandGame from "@/src/games/land/land";
@@ -72,6 +73,9 @@ export default function SaliPlayScreen() {
   }>();
   const ent = useEntitlements();
   const game = gameBySlug(String(slug ?? ""));
+  // Every game plays one mission (three levels) at a time.
+  const gameSlug = String(slug ?? "") || "space";
+  const set = missionSet(gameSlug);
 
   const [ctrl, setCtrl] = useState<MGCControlState | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -85,7 +89,7 @@ export default function SaliPlayScreen() {
     key: number;
     coords: boolean | null;
   }>(() => ({
-    mission: missionByN(Number(missionParam) || 1),
+    mission: missionByN(gameSlug, Number(missionParam) || 1),
     key: 0,
     coords: coords === "1" ? true : coords === "0" ? false : null,
   }));
@@ -94,7 +98,7 @@ export default function SaliPlayScreen() {
   const onMissionEnd = useCallback(
     (r: MissionRun) => {
       const m = run.mission;
-      saveOutcome({
+      saveOutcome(gameSlug, {
         mission: m.n,
         cleared: r.cleared,
         score: r.score,
@@ -105,31 +109,34 @@ export default function SaliPlayScreen() {
           reason: r.reason,
           score: r.score,
           levelsCleared: r.cleared
-            ? 3
-            : Math.max(0, Math.min(3, r.maxLevel - m.first)),
-          ink: r.ink,
+            ? m.last - m.first + 1
+            : Math.max(0, Math.min(m.last - m.first + 1, r.maxLevel - m.first)),
+          extra:
+            r.ink !== undefined
+              ? { label: "Ink", value: String(r.ink) }
+              : undefined,
           best,
           newBest,
         });
       });
     },
-    [run.mission],
+    [run.mission, gameSlug],
   );
 
-  const startMission = useCallback((n: number) => {
+  const startMission = (n: number) => {
     setResult(null);
     setCtrl(null);
     setRun((prev) => ({
-      mission: missionByN(n),
+      mission: missionByN(gameSlug, n),
       key: prev.key + 1,
-      coords: progressNow()?.coordsLocked ?? prev.coords,
+      coords: progressNow(gameSlug)?.coordsLocked ?? prev.coords,
     }));
-  }, []);
+  };
 
-  const toMissions = useCallback(() => {
+  const toMissions = () => {
     requestMissionList();
     setLeaving(true);
-  }, []);
+  };
 
   // Bounce back to start screen only if the writer's tier doesn't
   // own this game. Reserved-but-tier-owned games are allowed in so
@@ -144,7 +151,9 @@ export default function SaliPlayScreen() {
     }
   }, [game, ent.effectiveTier, ent.loading]);
 
-  const isSpace = game?.slug === "space";
+  const isMission = !!set;
+  const unit = (set?.unit ?? "Mission").toUpperCase();
+  const span = run.mission.last - run.mission.first + 1;
 
   if (!game) {
     return (
@@ -170,22 +179,23 @@ export default function SaliPlayScreen() {
         }}
       />
       <MGCConsole
-        key={isSpace ? `space-${run.key}` : "console"}
+        key={`${gameSlug}-${run.key}`}
         ref={gameRef}
         title={game.title}
         letter={game.letter}
-        initialLevel={isSpace ? run.mission.first : 1}
-        minLevel={isSpace ? run.mission.first : 1}
+        initialLevel={isMission ? run.mission.first : 1}
+        minLevel={isMission ? run.mission.first : 1}
         levelLabel={
-          isSpace
+          isMission
             ? (lvl) =>
-                `MISSION ${pad2(run.mission.n)} · LEVEL ${Math.min(3, Math.max(1, lvl - run.mission.first + 1))} OF 3`
+                `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
             : undefined
         }
         renderPause={
-          isSpace && !result
+          isMission && !result
             ? ({ resume, hud, level }) => (
                 <MissionPause
+                  slug={gameSlug}
                   mission={run.mission}
                   level={level}
                   hud={hud}
@@ -197,8 +207,8 @@ export default function SaliPlayScreen() {
             : undefined
         }
         maxLevel={
-          game.slug === "space"
-            ? run.mission.last /* one mission: three of the twelve levels */
+          isMission
+            ? run.mission.last /* one mission: three of the game's levels */
             : game.slug === "air"
               ? 12 /* Air Elite L10/L11/L12 shipped (L11 placeholder) */
               : game.slug === "land"
@@ -231,26 +241,51 @@ export default function SaliPlayScreen() {
           />
         ) : game.slug === "air" ? (
           // Second shipped doodle. Cockpit-first flight sim.
-          <AirGame state={ctrl} />
+          <AirGame
+            state={ctrl}
+            mission={run.mission}
+            coordsLocked={run.coords}
+            onMissionEnd={onMissionEnd}
+          />
         ) : game.slug === "land" ? (
           // Third shipped doodle. Graph-paper landspeed F1.
-          <LandGame state={ctrl} />
+          <LandGame
+            state={ctrl}
+            mission={run.mission}
+            coordsLocked={run.coords}
+            onMissionEnd={onMissionEnd}
+          />
         ) : game.slug === "innards" ? (
           // Fourth shipped doodle. Pill-cam submersible expedition
           // through the human body — hand-drawn SVG throughout.
-          <InnardsGame state={ctrl} />
+          <InnardsGame
+            state={ctrl}
+            mission={run.mission}
+            coordsLocked={run.coords}
+            onMissionEnd={onMissionEnd}
+          />
         ) : game.slug === "high-seas" ? (
           // Fifth shipped doodle. Cigar-boat racing on a watercolour
           // sea — quad outboards, buoys, aggressive rivals, 9 levels
           // and 21 laps with the throttle-floor race rule.
-          <HighSeasGame state={ctrl} />
+          <HighSeasGame
+            state={ctrl}
+            mission={run.mission}
+            coordsLocked={run.coords}
+            onMissionEnd={onMissionEnd}
+          />
         ) : game.slug === "underwater" ? (
           // Sixth shipped doodle. Single-seat deep-sea submersible
           // with a 9-level scripted descent (launch → beacon lock →
           // shallow valleys → shadowed canyon → squid pin → deep
           // chase with rearview mirror → pike siege → emergency
           // ascent → drift-net escape with the torch arm).
-          <UnderwaterGame state={ctrl} />
+          <UnderwaterGame
+            state={ctrl}
+            mission={run.mission}
+            coordsLocked={run.coords}
+            onMissionEnd={onMissionEnd}
+          />
         ) : game.slug === "bonus" ? (
           // Seventh (and final) SALIHUB doodle. Toddler vs. germs
           // platformer-basher. BANK aims a bash crosshair, THROTTLE
@@ -258,13 +293,19 @@ export default function SaliPlayScreen() {
           // threshold), PITCH jumps between crib tiers. Nursery
           // zone (L1-L3) ships fully playable; Kitchen & Bathroom
           // zones scaffold the same loop for now.
-          <BonusGame state={ctrl} />
+          <BonusGame
+            state={ctrl}
+            mission={run.mission}
+            coordsLocked={run.coords}
+            onMissionEnd={onMissionEnd}
+          />
         ) : (
           <DebugSurface game={game} state={ctrl} />
         )}
       </MGCConsole>
-      {isSpace && result ? (
+      {isMission && result ? (
         <MissionResult
+          slug={gameSlug}
           mission={run.mission}
           data={result}
           onNext={() => startMission(run.mission.n + 1)}

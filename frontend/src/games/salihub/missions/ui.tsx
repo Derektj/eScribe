@@ -1,19 +1,16 @@
-// Space — mission screens.
+// SaliHub — mission screens for every game.
 // -----------------------------------------------------------------
-// The screens around a Space run, drawn from the approved mockups
-// (SpaceSelect, SpaceBrief, SpacePause, SpaceResult):
+// The screens around a run, from the approved Space mockups
+// (SpaceSelect, SpaceBrief, SpacePause, SpaceResult), now shared by
+// all seven games. Layout and behaviour are the same everywhere; the
+// world (backdrop, colours, art, wording) comes from each game:
+// ./themes.tsx and ./data.ts.
 //
-//   • MissionSheet  — on the start page: the mission list, then the
-//                     briefing for the mission picked.
-//   • MissionPause  — over the console while a mission is paused.
+//   • MissionSheet  — on the start page: the list, then the briefing.
+//   • MissionPause  — over the console while a run is paused.
 //   • MissionResult — over the play screen when a run ends.
-//
-// One night-sky look for all of them: deep navy, a quiet star field,
-// a soft planet, warm orange for the one action that moves you on.
-// Every screen lays out for portrait and landscape.
 
-import { LinearGradient } from "expo-linear-gradient";
-import { memo, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Animated,
   Easing,
@@ -31,107 +28,50 @@ import Svg, {
   Ellipse,
   LinearGradient as SvgLinear,
   Path,
-  RadialGradient,
   Stop,
 } from "react-native-svg";
 
+import { gameBySlug } from "@/src/games/registry";
+import { ArtStage, HERO, HeroArt } from "@/src/games/salihub/art";
 import { feel } from "@/src/games/salihub/feel";
-import { font } from "@/src/games/salihub/hub/theme";
 import { useLoop } from "@/src/games/salihub/heroes/motion";
+import { font } from "@/src/games/salihub/hub/theme";
 import {
-  MISSIONS,
   type Mission,
   type MissionProgress,
+  type MissionSet,
   isUnlocked,
   loadProgress,
   missionLevels,
+  missionSet,
   pad2,
   progressNow,
   upNext,
-} from "./missions";
-
-export const SPACE = {
-  orange: "#F0A75A",
-  orangeInk: "#2A1A0C",
-  ink: "#EEF1FA",
-  soft: "#B9C1DA",
-  faint: "#8C96B5",
-  card: "rgba(255,255,255,0.06)",
-  cardLine: "rgba(255,255,255,0.08)",
-  green: "#7FD3A6",
-  coral: "#E8746A",
-  panel: "#141C3A",
-  night: "#0E1633",
-} as const;
+} from "./data";
+import { type MissionTheme, missionTheme } from "./themes";
 
 const fmt = (n: number) => Math.round(n).toLocaleString("en-US");
 
-// ----------------------------------------------------------------- //
-// Backdrop                                                           //
-// ----------------------------------------------------------------- //
-
-function seeded(i: number) {
-  const x = Math.sin(i * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
+type Kit = {
+  slug: string;
+  T: MissionTheme;
+  st: ReturnType<typeof makeStyles>;
+  set: MissionSet;
+};
+function kitFor(slug: string): Kit {
+  return {
+    slug,
+    T: missionTheme(slug),
+    st: stylesFor(slug),
+    set: missionSet(slug) ?? missionSet("space")!,
+  };
 }
-
-const STARS = Array.from({ length: 70 }, (_, i) => ({
-  x: seeded(i),
-  y: seeded(i + 100),
-  r: 0.5 + seeded(i + 200) * 0.9,
-  o: 0.25 + seeded(i + 300) * 0.6,
-}));
-
-/** Navy sky, stars and a soft planet. Static: cheap to keep on screen. */
-export const SpaceBackdrop = memo(function SpaceBackdrop({
-  width,
-  height,
-  planet = true,
-}: {
-  width: number;
-  height: number;
-  planet?: boolean;
-}) {
-  const pr = Math.min(width, height) * 0.36;
-  return (
-    <View style={[StyleSheet.absoluteFill, { overflow: "hidden" }]} pointerEvents="none">
-      <LinearGradient
-        colors={["#1B2A5C", "#0E1633", "#070B1C"]}
-        start={{ x: 0.85, y: 0 }}
-        end={{ x: 0.15, y: 1 }}
-        style={StyleSheet.absoluteFill}
-      />
-      <Svg width={width} height={height} style={StyleSheet.absoluteFill}>
-        <Defs>
-          <RadialGradient id="pl" cx="38%" cy="34%" r="70%">
-            <Stop offset="0" stopColor="#8593CC" stopOpacity="0.8" />
-            <Stop offset="0.55" stopColor="#2B3566" stopOpacity="0.6" />
-            <Stop offset="1" stopColor="#141A38" stopOpacity="0" />
-          </RadialGradient>
-        </Defs>
-        {STARS.map((s, i) => (
-          <Circle
-            key={i}
-            cx={s.x * width}
-            cy={s.y * height}
-            r={s.r}
-            fill="#FFFFFF"
-            opacity={s.o}
-          />
-        ))}
-        {planet ? (
-          <Circle cx={width - pr * 0.35} cy={height * 0.17} r={pr} fill="url(#pl)" />
-        ) : null}
-      </Svg>
-    </View>
-  );
-});
 
 // ----------------------------------------------------------------- //
 // Small pieces                                                       //
 // ----------------------------------------------------------------- //
 
-function Dashes({ n, of = 4 }: { n: number; of?: number }) {
+function Dashes({ k, n, of = 4 }: { k: Kit; n: number; of?: number }) {
   return (
     <View style={{ flexDirection: "row", gap: 4 }}>
       {Array.from({ length: of }, (_, i) => (
@@ -141,7 +81,7 @@ function Dashes({ n, of = 4 }: { n: number; of?: number }) {
             width: 12,
             height: 3,
             borderRadius: 2,
-            backgroundColor: i < n ? SPACE.orange : "rgba(255,255,255,0.18)",
+            backgroundColor: i < n ? k.T.accent : "rgba(255,255,255,0.18)",
           }}
         />
       ))}
@@ -149,14 +89,14 @@ function Dashes({ n, of = 4 }: { n: number; of?: number }) {
   );
 }
 
-function Hearts({ n, of = 3, size = 14 }: { n: number; of?: number; size?: number }) {
+function Hearts({ k, n, of = 3, size = 14 }: { k: Kit; n: number; of?: number; size?: number }) {
   return (
     <View style={{ flexDirection: "row", gap: 4 }}>
       {Array.from({ length: of }, (_, i) => (
         <Svg key={i} width={size} height={size} viewBox="0 0 24 24">
           <Path
             d="M12 21s-7.5-4.6-9.6-9.1C.9 8.6 2.9 4.5 6.7 4.5c2.2 0 3.8 1.2 5.3 3 1.5-1.8 3.1-3 5.3-3 3.8 0 5.8 4.1 4.3 7.4C19.5 16.4 12 21 12 21z"
-            fill={i < n ? SPACE.coral : "rgba(255,255,255,0.18)"}
+            fill={i < n ? k.T.fail : "rgba(255,255,255,0.18)"}
           />
         </Svg>
       ))}
@@ -164,7 +104,7 @@ function Hearts({ n, of = 3, size = 14 }: { n: number; of?: number; size?: numbe
   );
 }
 
-function Chevron({ color = SPACE.ink }: { color?: string }) {
+function Chevron({ color }: { color: string }) {
   return (
     <Svg width={18} height={18} viewBox="0 0 24 24">
       <Path
@@ -180,10 +120,12 @@ function Chevron({ color = SPACE.ink }: { color?: string }) {
 }
 
 function RoundBack({
+  k,
   onPress,
   label,
   testID,
 }: {
+  k: Kit;
   onPress: () => void;
   label: string;
   testID?: string;
@@ -199,20 +141,22 @@ function RoundBack({
       accessibilityLabel={label}
       testID={testID}
       style={({ pressed }) => [
-        styles.back,
+        k.st.back,
         { transform: [{ scale: pressed ? 0.94 : 1 }] },
       ]}
     >
-      <Chevron />
+      <Chevron color={k.T.ink} />
     </Pressable>
   );
 }
 
 function Primary({
+  k,
   label,
   onPress,
   testID,
 }: {
+  k: Kit;
   label: string;
   onPress: () => void;
   testID?: string;
@@ -223,11 +167,11 @@ function Primary({
       accessibilityRole="button"
       testID={testID}
       style={({ pressed }) => [
-        styles.primary,
+        k.st.primary,
         { transform: [{ scale: pressed ? 0.97 : 1 }] },
       ]}
     >
-      <Text allowFontScaling={false} style={styles.primaryText}>
+      <Text allowFontScaling={false} style={k.st.primaryText}>
         {label}
       </Text>
     </Pressable>
@@ -235,11 +179,13 @@ function Primary({
 }
 
 function Secondary({
+  k,
   label,
   onPress,
   testID,
   flex,
 }: {
+  k: Kit;
   label: string;
   onPress: () => void;
   testID?: string;
@@ -254,12 +200,12 @@ function Secondary({
       accessibilityRole="button"
       testID={testID}
       style={({ pressed }) => [
-        styles.secondary,
+        k.st.secondary,
         flex ? { flex: 1 } : null,
         { transform: [{ scale: pressed ? 0.97 : 1 }] },
       ]}
     >
-      <Text allowFontScaling={false} style={styles.secondaryText}>
+      <Text allowFontScaling={false} style={k.st.secondaryText}>
         {label}
       </Text>
     </Pressable>
@@ -306,7 +252,7 @@ function Rise({
 }
 
 // ----------------------------------------------------------------- //
-// Rocket (briefing art)                                              //
+// Briefing art                                                       //
 // ----------------------------------------------------------------- //
 
 function Rocket({ height }: { height: number }) {
@@ -368,26 +314,79 @@ function Rocket({ height }: { height: number }) {
   );
 }
 
+/** The game's own hero, floating in its world. Vehicles float free;
+ *  full scenes sit in a framed porthole of the game's picture. */
+function BriefArt({ slug, height, width }: { slug: string; height: number; width: number }) {
+  const hover = useLoop(3600, true, { pingpong: true });
+  const game = gameBySlug(slug);
+  if (slug === "space") return <Rocket height={height} />;
+  if (!game) return null;
+  const scene = HERO[slug]?.kind === "scene";
+  const y = hover.interpolate({ inputRange: [0, 1], outputRange: [-5, 5] });
+  if (!scene) {
+    const w = Math.min(width * 0.86, height * 1.9);
+    return (
+      <Animated.View style={{ transform: [{ translateY: y }] }}>
+        <HeroArt game={game} width={w} height={height * 0.8} />
+        <View
+          style={{
+            alignSelf: "center",
+            width: w * 0.6,
+            height: 10,
+            borderRadius: 5,
+            backgroundColor: "rgba(0,0,0,0.22)",
+            marginTop: 4,
+          }}
+        />
+      </Animated.View>
+    );
+  }
+  const w = Math.min(width * 0.86, height * 1.55);
+  const h = Math.round(w / 1.55);
+  return (
+    <Animated.View
+      style={{
+        width: w,
+        height: h,
+        borderRadius: 24,
+        overflow: "hidden",
+        borderWidth: 1,
+        borderColor: "rgba(255,255,255,0.22)",
+        boxShadow: "0px 18px 34px rgba(0,0,0,0.35)",
+        transform: [{ translateY: y }],
+      }}
+    >
+      <ArtStage game={game} width={w} height={h} />
+    </Animated.View>
+  );
+}
+
 // ----------------------------------------------------------------- //
 // Mission list + briefing (start page)                               //
 // ----------------------------------------------------------------- //
 
 export function MissionSheet({
+  slug,
+  lives = 3,
   onClose,
   onStart,
 }: {
+  slug: string;
+  /** Lives a run starts with (the game's forgiveness setting). */
+  lives?: number;
   onClose: () => void;
   onStart: (m: Mission, coordsLocked: boolean | null) => void;
 }) {
+  const k = kitFor(slug);
   const { width: W, height: H } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [progress, setProgress] = useState<MissionProgress | null>(progressNow());
+  const [progress, setProgress] = useState<MissionProgress | null>(progressNow(slug));
   const [picked, setPicked] = useState<Mission | null>(null);
   const [shown] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     let alive = true;
-    loadProgress().then((p) => {
+    loadProgress(slug).then((p) => {
       if (alive) setProgress(p);
     });
     Animated.timing(shown, {
@@ -399,7 +398,7 @@ export function MissionSheet({
     return () => {
       alive = false;
     };
-  }, [shown]);
+  }, [shown, slug]);
 
   const close = () => {
     Animated.timing(shown, {
@@ -409,18 +408,21 @@ export function MissionSheet({
       useNativeDriver: true,
     }).start(() => onClose());
   };
+  const Backdrop = k.T.Backdrop;
 
   return (
     <Animated.View
-      style={[StyleSheet.absoluteFill, styles.sheet, { opacity: shown }]}
-      testID="space-missions"
+      style={[StyleSheet.absoluteFill, k.st.sheet, { opacity: shown }]}
+      testID="game-missions"
     >
-      <SpaceBackdrop width={W} height={H} />
+      <Backdrop width={W} height={H} />
       {picked ? (
         <Brief
+          k={k}
           key={picked.n}
           mission={picked}
           progress={progress}
+          lives={lives}
           W={W}
           H={H}
           top={insets.top}
@@ -430,6 +432,7 @@ export function MissionSheet({
         />
       ) : (
         <List
+          k={k}
           progress={progress}
           W={W}
           top={insets.top}
@@ -446,6 +449,7 @@ export function MissionSheet({
 }
 
 function List({
+  k,
   progress,
   W,
   top,
@@ -453,6 +457,7 @@ function List({
   onBack,
   onPick,
 }: {
+  k: Kit;
   progress: MissionProgress | null;
   W: number;
   top: number;
@@ -460,11 +465,14 @@ function List({
   onBack: () => void;
   onPick: (m: Mission) => void;
 }) {
+  const { set, st, T } = k;
+  const total = set.missions.length;
   const cleared = progress?.cleared.length ?? 0;
   const bests = Object.values(progress?.best ?? {});
   const best = bests.length ? Math.max(...bests) : 0;
-  const next = upNext(progress);
+  const next = upNext(set, progress);
   const colW = Math.min(W - 40, 560);
+  const unit = set.unit;
   return (
     <ScrollView
       contentContainerStyle={{
@@ -475,20 +483,20 @@ function List({
       showsVerticalScrollIndicator={false}
     >
       <View style={{ width: colW }}>
-        <RoundBack onPress={onBack} label="Close missions" testID="space-missions-close" />
+        <RoundBack k={k} onPress={onBack} label={`Close ${set.title.toLowerCase()}`} testID="missions-close" />
         <Rise delay={40}>
-          <Text style={styles.eyebrow}>SPACE · ZERO-GRAVITY ADVENTURE</Text>
-          <Text style={styles.h1}>Missions</Text>
-          <Text style={styles.sub}>
+          <Text style={st.eyebrow}>{set.eyebrow}</Text>
+          <Text style={st.h1}>{set.title}</Text>
+          <Text style={st.sub}>
             {cleared === 0
-              ? "Four missions, three levels each."
-              : `${cleared} of 4 cleared${best ? ` · Best ${fmt(best)}` : ""}`}
+              ? set.intro
+              : `${cleared} of ${total} cleared${best ? ` · Best ${fmt(best)}` : ""}`}
           </Text>
-          <View style={styles.track}>
-            <View style={[styles.trackFill, { width: `${(cleared / 4) * 100}%` }]} />
+          <View style={st.track}>
+            <View style={[st.trackFill, { width: `${(cleared / total) * 100}%` }]} />
           </View>
         </Rise>
-        {MISSIONS.map((m, i) => {
+        {set.missions.map((m, i) => {
           const open = isUnlocked(progress, m.n);
           const done = !!progress?.cleared.includes(m.n);
           const isNext = open && !done && m.n === next;
@@ -500,39 +508,39 @@ function List({
                 onPress={() => onPick(m)}
                 accessibilityRole="button"
                 accessibilityState={{ disabled: !open }}
-                accessibilityLabel={`Mission ${m.n}, ${m.name}${open ? "" : ", locked"}`}
-                testID={`space-mission-${m.n}`}
+                accessibilityLabel={`${unit} ${m.n}, ${m.name}${open ? "" : ", locked"}`}
+                testID={`mission-${m.n}`}
                 style={({ pressed }) => [
-                  styles.card,
-                  isNext && styles.cardNext,
+                  st.card,
+                  isNext && st.cardNext,
                   !open && { opacity: 0.55 },
                   { transform: [{ scale: pressed ? 0.98 : 1 }] },
                 ]}
               >
                 <Text
                   allowFontScaling={false}
-                  style={[styles.num, { color: isNext ? SPACE.orange : "#C9D0E6" }]}
+                  style={[st.num, { color: isNext ? T.accent : T.numeral }]}
                 >
                   {pad2(m.n)}
                 </Text>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.cardTitle}>{m.name}</Text>
-                  <Text style={styles.cardLine}>{m.line}</Text>
-                  <View style={styles.cardFoot}>
+                  <Text style={st.cardTitle}>{m.name}</Text>
+                  <Text style={st.cardLine}>{m.line}</Text>
+                  <View style={st.cardFoot}>
                     {done ? (
-                      <Text style={[styles.status, { color: SPACE.green }]}>
+                      <Text style={[st.status, { color: T.cleared }]}>
                         ✓ Cleared{b ? ` · ${fmt(b)}` : ""}
                       </Text>
                     ) : isNext ? (
-                      <Text style={[styles.status, { color: SPACE.orange }]}>● Up next</Text>
+                      <Text style={[st.status, { color: T.accent }]}>● Up next</Text>
                     ) : open ? (
-                      <Text style={[styles.status, { color: SPACE.soft }]}>Open</Text>
+                      <Text style={[st.status, { color: T.soft }]}>Open</Text>
                     ) : (
-                      <Text style={[styles.status, { color: SPACE.faint }]}>
+                      <Text style={[st.status, { color: T.faint }]}>
                         Locked · clear {pad2(m.n - 1)}
                       </Text>
                     )}
-                    <Dashes n={m.difficulty} />
+                    <Dashes k={k} n={m.difficulty} />
                   </View>
                 </View>
               </Pressable>
@@ -545,8 +553,10 @@ function List({
 }
 
 function Brief({
+  k,
   mission: m,
   progress,
+  lives,
   W,
   H,
   top,
@@ -554,8 +564,10 @@ function Brief({
   onBack,
   onStart,
 }: {
+  k: Kit;
   mission: Mission;
   progress: MissionProgress | null;
+  lives: number;
   W: number;
   H: number;
   top: number;
@@ -563,63 +575,64 @@ function Brief({
   onBack: () => void;
   onStart: () => void;
 }) {
+  const { set, st, T } = k;
   const land = W > H;
   const best = progress?.best[String(m.n)];
   const coords = progress?.coordsLocked;
+  const unit = set.unit;
+  const count = m.last - m.first + 1;
+  const cf = set.coordsFor;
   const body = (
     <View>
-      <Text style={styles.eyebrow}>MISSION {pad2(m.n)}</Text>
-      <Text style={styles.h2}>{m.name}</Text>
-      <Text style={styles.brief}>{m.brief}</Text>
-      <Text style={styles.levels}>
-        {missionLevels(m)
+      <Text style={st.eyebrow}>
+        {unit.toUpperCase()} {pad2(m.n)}
+      </Text>
+      <Text style={st.h2}>{m.name}</Text>
+      <Text style={st.brief}>{m.brief}</Text>
+      <Text style={st.levels}>
+        {missionLevels(set, m)
           .map((n, i) => `${pad2(m.first + i)} ${n}`)
           .join("   ·   ")}
       </Text>
-      {m.n === 4 ? (
-        <Text style={[styles.levels, { color: coords ? SPACE.green : SPACE.faint }]}>
-          {coords === true
-            ? "Earth's coordinates: locked in Mission 01. Clear re-entry."
-            : coords === false
-              ? "Earth's coordinates: not locked in Mission 01. Blind re-entry."
-              : "Earth's coordinates: not on file yet. Blind re-entry."}
+      {cf && cf.mission === m.n ? (
+        <Text style={[st.levels, { color: coords ? T.cleared : T.faint }]}>
+          {coords === true ? cf.locked : coords === false ? cf.open : cf.unknown}
         </Text>
       ) : null}
-      <View style={styles.tiles}>
-        <View style={styles.tile}>
-          <Text style={styles.tileLabel}>OBJECTIVE</Text>
-          <Text style={styles.tileValue}>3 levels</Text>
+      <View style={st.tiles}>
+        <View style={st.tile}>
+          <Text style={st.tileLabel}>OBJECTIVE</Text>
+          <Text style={st.tileValue}>{count} levels</Text>
         </View>
-        <View style={styles.tile}>
-          <Text style={styles.tileLabel}>DIFFICULTY</Text>
+        <View style={st.tile}>
+          <Text style={st.tileLabel}>DIFFICULTY</Text>
           <View style={{ marginTop: 9 }}>
-            <Dashes n={m.difficulty} />
+            <Dashes k={k} n={m.difficulty} />
           </View>
         </View>
-        <View style={styles.tile}>
-          <Text style={styles.tileLabel}>LIVES</Text>
+        <View style={st.tile}>
+          <Text style={st.tileLabel}>LIVES</Text>
           <View style={{ marginTop: 7 }}>
-            <Hearts n={3} />
+            <Hearts k={k} n={lives} of={Math.max(3, lives)} />
           </View>
         </View>
       </View>
-      <Primary
-        label="Start mission"
-        testID="space-mission-start"
-        onPress={onStart}
-      />
-      <Text style={styles.bestLine}>
-        {best ? `Best on this mission · ${fmt(best)}` : "No runs on this mission yet"}
+      <Primary k={k} label={set.start} testID="mission-start" onPress={onStart} />
+      <Text style={st.bestLine}>
+        {best
+          ? `Best on this ${unit.toLowerCase()} · ${fmt(best)}`
+          : `No runs on this ${unit.toLowerCase()} yet`}
       </Text>
     </View>
   );
 
   if (land) {
     const colW = Math.min(460, W * 0.52);
+    const artH = Math.min(H * 0.62, 260);
     return (
       <View style={{ flex: 1, flexDirection: "row" }}>
         <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-          <Rocket height={Math.min(H * 0.62, 260)} />
+          <BriefArt slug={k.slug} height={artH} width={W - colW - 40} />
         </View>
         <ScrollView
           style={{ width: colW, flexGrow: 0 }}
@@ -633,7 +646,7 @@ function Brief({
           <Rise>{body}</Rise>
         </ScrollView>
         <View style={{ position: "absolute", left: 20, top: top + 12 }}>
-          <RoundBack onPress={onBack} label="Back to missions" testID="space-brief-back" />
+          <RoundBack k={k} onPress={onBack} label={`Back to ${set.title.toLowerCase()}`} testID="mission-brief-back" />
         </View>
       </View>
     );
@@ -653,12 +666,12 @@ function Brief({
             paddingHorizontal: 20,
           }}
         >
-          <RoundBack onPress={onBack} label="Back to missions" testID="space-brief-back" />
+          <RoundBack k={k} onPress={onBack} label={`Back to ${set.title.toLowerCase()}`} testID="mission-brief-back" />
           <View style={{ flex: 1, alignItems: "center", justifyContent: "center" }}>
-            <Rocket height={Math.min(H * 0.3, 240)} />
+            <BriefArt slug={k.slug} height={Math.min(H * 0.3, 240)} width={colW - 40} />
           </View>
         </View>
-        <Rise style={[styles.briefPanel, { paddingBottom: bottom + 20 }]}>{body}</Rise>
+        <Rise style={[st.briefPanel, { paddingBottom: bottom + 20 }]}>{body}</Rise>
       </View>
     </ScrollView>
   );
@@ -669,6 +682,7 @@ function Brief({
 // ----------------------------------------------------------------- //
 
 export function MissionPause({
+  slug,
   mission: m,
   level,
   hud,
@@ -676,6 +690,7 @@ export function MissionPause({
   onRestart,
   onMissions,
 }: {
+  slug: string;
   mission: Mission;
   level: number;
   hud: { score: number; lives: number };
@@ -683,6 +698,9 @@ export function MissionPause({
   onRestart: () => void;
   onMissions: () => void;
 }) {
+  const k = kitFor(slug);
+  const { st, set } = k;
+  const count = m.last - m.first + 1;
   const [v] = useState(() => new Animated.Value(0));
   useEffect(() => {
     Animated.timing(v, {
@@ -693,11 +711,11 @@ export function MissionPause({
     }).start();
   }, [v]);
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, styles.pauseScrim, { opacity: v }]}>
+    <Animated.View style={[StyleSheet.absoluteFill, st.pauseScrim, { opacity: v }]}>
       <Animated.View
-        testID="space-pause"
+        testID="mission-pause"
         style={[
-          styles.pauseCard,
+          st.pauseCard,
           {
             transform: [
               { scale: v.interpolate({ inputRange: [0, 1], outputRange: [0.96, 1] }) },
@@ -705,35 +723,41 @@ export function MissionPause({
           },
         ]}
       >
-        <Text style={[styles.eyebrow, { textAlign: "center" }]}>
-          PAUSED · MISSION {pad2(m.n)}
+        <Text style={[st.eyebrow, { textAlign: "center" }]}>
+          PAUSED · {set.unit.toUpperCase()} {pad2(m.n)}
         </Text>
-        <Text style={styles.pauseTitle}>Take a breath</Text>
-        <View style={styles.pauseMeta}>
-          <Text style={styles.pauseMetaText}>
-            {fmt(hud.score)} pts · Level {Math.min(3, Math.max(1, level - m.first + 1))} of 3
+        <Text style={st.pauseTitle}>Take a breath</Text>
+        <View style={st.pauseMeta}>
+          <Text style={st.pauseMetaText}>
+            {fmt(hud.score)} pts · Level {Math.min(count, Math.max(1, level - m.first + 1))} of {count}
           </Text>
-          <Hearts n={hud.lives} size={12} />
+          <Hearts k={k} n={hud.lives} of={Math.max(3, hud.lives)} size={12} />
         </View>
         <Primary
+          k={k}
           label="Resume"
-          testID="space-resume"
+          testID="mission-resume"
           onPress={() => {
             feel("tap");
             onResume();
           }}
         />
-        <Secondary label="Restart mission" testID="space-restart" onPress={onRestart} />
+        <Secondary
+          k={k}
+          label={`Restart ${set.unit.toLowerCase()}`}
+          testID="mission-restart"
+          onPress={onRestart}
+        />
         <Pressable
           onPress={() => {
             feel("tap");
             onMissions();
           }}
           accessibilityRole="button"
-          testID="space-pause-missions"
+          testID="mission-pause-list"
           style={{ paddingVertical: 12, alignItems: "center" }}
         >
-          <Text style={styles.textBtn}>Mission select</Text>
+          <Text style={st.textBtn}>{set.unit} select</Text>
         </Pressable>
       </Animated.View>
     </Animated.View>
@@ -749,24 +773,29 @@ export type ResultData = {
   reason: string;
   score: number;
   levelsCleared: number;
-  ink: number;
+  /** Optional third stat: label and value from the game. */
+  extra?: { label: string; value: string };
   best: number;
   newBest: boolean;
 };
 
 export function MissionResult({
+  slug,
   mission: m,
   data,
   onNext,
   onReplay,
   onMissions,
 }: {
+  slug: string;
   mission: Mission;
   data: ResultData;
   onNext: () => void;
   onReplay: () => void;
   onMissions: () => void;
 }) {
+  const k = kitFor(slug);
+  const { st, T, set } = k;
   const { width: W, height: H } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const land = W > H;
@@ -791,16 +820,19 @@ export function MissionResult({
     ]).start();
   }, [v, badge, data.cleared]);
 
-  const tone = data.cleared ? SPACE.green : SPACE.coral;
-  const last = m.n === 4;
+  const tone = data.cleared ? T.cleared : T.fail;
+  const last = m.n === set.missions.length;
+  const count = m.last - m.first + 1;
+  const unit = set.unit;
+  const Backdrop = T.Backdrop;
   const head = (
     <View style={{ alignItems: "center" }}>
       <Animated.View
         style={[
-          styles.badge,
+          st.badge,
           {
             borderColor: tone,
-            backgroundColor: data.cleared ? "rgba(127,211,166,0.12)" : "rgba(232,116,106,0.12)",
+            backgroundColor: `${tone}1F`,
             transform: [{ scale: badge }],
           },
         ]}
@@ -816,35 +848,36 @@ export function MissionResult({
           />
         </Svg>
       </Animated.View>
-      <Text style={[styles.eyebrow, { color: tone, marginTop: 16, textAlign: "center" }]}>
-        MISSION {pad2(m.n)} {data.cleared ? "CLEARED" : "FAILED"}
+      <Text style={[st.eyebrow, { color: tone, marginTop: 16, textAlign: "center" }]}>
+        {unit.toUpperCase()} {pad2(m.n)} {data.cleared ? "CLEARED" : "FAILED"}
       </Text>
-      <Text style={[styles.h2, { textAlign: "center" }]}>{m.name}</Text>
-      <Text style={[styles.sub, { textAlign: "center" }]}>
+      <Text style={[st.h2, { textAlign: "center" }]}>{m.name}</Text>
+      <Text style={[st.sub, { textAlign: "center" }]}>
         {data.cleared
           ? data.newBest
-            ? "New best on this mission"
+            ? `New best on this ${unit.toLowerCase()}`
             : last
-              ? "Home again. Every mission cleared."
-              : `Mission ${pad2(m.n + 1)} is open`
+              ? `Every ${unit.toLowerCase()} cleared.`
+              : `${unit} ${pad2(m.n + 1)} is open`
           : data.reason}
       </Text>
     </View>
   );
   const stats = (
-    <View style={styles.grid}>
-      <Stat label="SCORE" value={fmt(data.score)} />
-      <Stat label="LEVELS" value={`${data.levelsCleared} of 3`} />
-      <Stat label="INK COLLECTED" value={fmt(data.ink)} />
-      <Stat label="BEST" value={fmt(data.best)} />
+    <View style={st.grid}>
+      <Stat k={k} label="SCORE" value={fmt(data.score)} />
+      <Stat k={k} label="LEVELS" value={`${data.levelsCleared} of ${count}`} />
+      {data.extra ? <Stat k={k} label={data.extra.label} value={data.extra.value} /> : null}
+      <Stat k={k} label="BEST" value={fmt(data.best)} />
     </View>
   );
   const actions = (
     <View style={{ gap: 10 }}>
       {data.cleared && !last ? (
         <Primary
-          label={`Continue to Mission ${pad2(m.n + 1)}`}
-          testID="space-result-next"
+          k={k}
+          label={`Continue to ${unit} ${pad2(m.n + 1)}`}
+          testID="mission-result-next"
           onPress={() => {
             feel("commit");
             onNext();
@@ -852,8 +885,9 @@ export function MissionResult({
         />
       ) : (
         <Primary
-          label={data.cleared ? "Fly it again" : "Retry"}
-          testID="space-result-retry"
+          k={k}
+          label={data.cleared ? "Play it again" : "Retry"}
+          testID="mission-result-retry"
           onPress={() => {
             feel("commit");
             onReplay();
@@ -862,9 +896,9 @@ export function MissionResult({
       )}
       <View style={{ flexDirection: "row", gap: 10 }}>
         {data.cleared && !last ? (
-          <Secondary label="Replay" flex onPress={onReplay} testID="space-result-replay" />
+          <Secondary k={k} label="Replay" flex onPress={onReplay} testID="mission-result-replay" />
         ) : null}
-        <Secondary label="Missions" flex onPress={onMissions} testID="space-result-missions" />
+        <Secondary k={k} label={set.title} flex onPress={onMissions} testID="mission-result-list" />
       </View>
     </View>
   );
@@ -872,9 +906,9 @@ export function MissionResult({
   return (
     <Animated.View
       style={[StyleSheet.absoluteFill, { opacity: v, zIndex: 80, elevation: 80 }]}
-      testID="space-result"
+      testID="mission-result"
     >
-      <SpaceBackdrop width={W} height={H} />
+      <Backdrop width={W} height={H} />
       {land ? (
         <View
           style={{
@@ -912,20 +946,21 @@ export function MissionResult({
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ k, label, value }: { k: Kit; label: string; value: string }) {
   return (
-    <View style={styles.stat}>
-      <Text style={styles.tileLabel}>{label}</Text>
-      <Text style={styles.statValue}>{value}</Text>
+    <View style={k.st.stat}>
+      <Text style={k.st.tileLabel}>{label}</Text>
+      <Text style={k.st.statValue}>{value}</Text>
     </View>
   );
 }
 
 // ----------------------------------------------------------------- //
 
-const styles = StyleSheet.create({
+function makeStyles(S: MissionTheme) {
+  return StyleSheet.create({
   sheet: {
-    backgroundColor: SPACE.night,
+    backgroundColor: S.night,
     zIndex: 40,
     elevation: 40,
   },
@@ -941,24 +976,24 @@ const styles = StyleSheet.create({
     ...font.bodyHeavy,
     fontSize: 11,
     letterSpacing: 2,
-    color: SPACE.orange,
+    color: S.accent,
   },
   h1: {
     ...font.display,
     fontSize: 30,
-    color: SPACE.ink,
+    color: S.ink,
     marginTop: 6,
   },
   h2: {
     ...font.display,
     fontSize: 28,
-    color: SPACE.ink,
+    color: S.ink,
     marginTop: 6,
   },
   sub: {
     ...font.body,
     fontSize: 14,
-    color: SPACE.soft,
+    color: S.soft,
     marginTop: 4,
   },
   track: {
@@ -972,7 +1007,7 @@ const styles = StyleSheet.create({
   trackFill: {
     height: 3,
     borderRadius: 2,
-    backgroundColor: SPACE.orange,
+    backgroundColor: S.accent,
   },
   card: {
     flexDirection: "row",
@@ -980,14 +1015,14 @@ const styles = StyleSheet.create({
     gap: 16,
     padding: 18,
     borderRadius: 18,
-    backgroundColor: SPACE.card,
+    backgroundColor: S.card,
     borderWidth: 1,
-    borderColor: SPACE.cardLine,
+    borderColor: S.cardLine,
     marginBottom: 12,
   },
   cardNext: {
-    borderColor: "rgba(240,167,90,0.7)",
-    backgroundColor: "rgba(240,167,90,0.06)",
+    borderColor: `${S.accent}B3`,
+    backgroundColor: `${S.accent}10`,
   },
   num: {
     ...font.displaySemi,
@@ -997,13 +1032,13 @@ const styles = StyleSheet.create({
   cardTitle: {
     ...font.display,
     fontSize: 18,
-    color: SPACE.ink,
+    color: S.ink,
   },
   cardLine: {
     ...font.body,
     fontSize: 13,
     lineHeight: 18,
-    color: SPACE.soft,
+    color: S.soft,
     marginTop: 2,
   },
   cardFoot: {
@@ -1017,12 +1052,12 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   briefPanel: {
-    backgroundColor: "rgba(14,22,51,0.92)",
+    backgroundColor: `${S.panel}EB`,
     borderTopLeftRadius: 26,
     borderTopRightRadius: 26,
     borderWidth: 1,
     borderBottomWidth: 0,
-    borderColor: SPACE.cardLine,
+    borderColor: S.cardLine,
     padding: 22,
     flexGrow: 1,
   },
@@ -1030,13 +1065,13 @@ const styles = StyleSheet.create({
     ...font.body,
     fontSize: 15,
     lineHeight: 22,
-    color: "#E8ECF4",
+    color: S.ink,
     marginTop: 10,
   },
   levels: {
     ...font.bodyBold,
     fontSize: 12,
-    color: SPACE.faint,
+    color: S.faint,
     marginTop: 12,
   },
   tiles: {
@@ -1049,24 +1084,24 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: 12,
     borderRadius: 14,
-    backgroundColor: SPACE.card,
+    backgroundColor: S.card,
   },
   tileLabel: {
     ...font.bodyHeavy,
     fontSize: 10,
     letterSpacing: 1.6,
-    color: SPACE.faint,
+    color: S.faint,
   },
   tileValue: {
     ...font.bodyHeavy,
     fontSize: 15,
-    color: SPACE.ink,
+    color: S.ink,
     marginTop: 6,
   },
   primary: {
     height: 52,
     borderRadius: 26,
-    backgroundColor: SPACE.orange,
+    backgroundColor: S.accent,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 18,
@@ -1074,7 +1109,7 @@ const styles = StyleSheet.create({
   primaryText: {
     ...font.bodyHeavy,
     fontSize: 16,
-    color: SPACE.orangeInk,
+    color: S.accentInk,
   },
   secondary: {
     height: 48,
@@ -1087,22 +1122,22 @@ const styles = StyleSheet.create({
   secondaryText: {
     ...font.bodyHeavy,
     fontSize: 15,
-    color: SPACE.ink,
+    color: S.ink,
   },
   textBtn: {
     ...font.bodyBold,
     fontSize: 15,
-    color: SPACE.soft,
+    color: S.soft,
   },
   bestLine: {
     ...font.body,
     fontSize: 13,
-    color: SPACE.faint,
+    color: S.faint,
     textAlign: "center",
     marginTop: 12,
   },
   pauseScrim: {
-    backgroundColor: "rgba(5,8,20,0.72)",
+    backgroundColor: "rgba(3,6,14,0.66)",
     alignItems: "center",
     justifyContent: "center",
     zIndex: 60,
@@ -1113,9 +1148,9 @@ const styles = StyleSheet.create({
     width: "100%",
     maxWidth: 340,
     borderRadius: 24,
-    backgroundColor: SPACE.panel,
+    backgroundColor: S.panel,
     borderWidth: 1,
-    borderColor: SPACE.cardLine,
+    borderColor: S.cardLine,
     paddingHorizontal: 20,
     paddingTop: 22,
     paddingBottom: 8,
@@ -1124,7 +1159,7 @@ const styles = StyleSheet.create({
   pauseTitle: {
     ...font.display,
     fontSize: 26,
-    color: SPACE.ink,
+    color: S.ink,
     textAlign: "center",
   },
   pauseMeta: {
@@ -1137,7 +1172,7 @@ const styles = StyleSheet.create({
   pauseMetaText: {
     ...font.body,
     fontSize: 13,
-    color: SPACE.soft,
+    color: S.soft,
   },
   badge: {
     width: 72,
@@ -1157,12 +1192,18 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     padding: 14,
     borderRadius: 14,
-    backgroundColor: SPACE.card,
+    backgroundColor: S.card,
   },
   statValue: {
     ...font.display,
     fontSize: 20,
-    color: SPACE.ink,
+    color: S.ink,
     marginTop: 6,
   },
 });
+}
+
+const styleCache: Record<string, ReturnType<typeof makeStyles>> = {};
+function stylesFor(slug: string) {
+  return (styleCache[slug] ??= makeStyles(missionTheme(slug)));
+}
