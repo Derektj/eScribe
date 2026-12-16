@@ -47,7 +47,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import ConfettiBurst from "@/src/components/confetti-burst";
-import { EliteDebriefModal } from "@/src/components/elite-debrief-modal";
+import { DebriefSheet } from "@/src/games/salihub/hub/debrief";
 import { SALIHUB_GAMES, type SaliGame } from "@/src/games/registry";
 import {
   EliteRow,
@@ -94,6 +94,7 @@ import { useGlobalForgiveness } from "@/src/lib/forgiveness";
 import { useSalihubPicks } from "@/src/lib/salihub-picks";
 import { TIER_ORDER, type Tier } from "@/src/lib/tier";
 import { TIER_PALETTES } from "@/src/theme";
+import { useHubTheme } from "@/src/games/salihub/hub-theme";
 import { markEnteringGame, warmIntros } from "@/src/games/salihub/intro";
 import { playPickSound, warmPickSounds } from "@/src/games/salihub/pick-sound";
 
@@ -302,6 +303,8 @@ export default function SalihubScreen() {
       useNativeDriver: true,
     }).start();
   }, [ready, locked, minPassed, reveal]);
+  // The hub's own piano-and-violin theme, once the page has revealed.
+  useHubTheme(ready && locked && minPassed);
 
   const picks = picksApi.picks;
   const slotCount = picksApi.slotCount;
@@ -894,7 +897,7 @@ export default function SalihubScreen() {
         />
       ) : null}
 
-      <EliteDebriefModal
+      <DebriefSheet
         visible={debriefOpen}
         onClose={() => setDebriefOpen(false)}
         slotCount={slotCount}
