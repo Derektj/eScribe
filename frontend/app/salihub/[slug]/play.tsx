@@ -12,6 +12,7 @@
 //   • Everything else lands here briefly, sees the "coming soon"
 //     block, and is pushed back to the game's start screen.
 
+import { SpaceLaunch } from "@/src/games/space/launch/launch-sequence";
 import { go } from "@/src/games/salihub/nav";
 import Feather from "@react-native-vector-icons/feather";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -322,13 +323,17 @@ export default function SaliPlayScreen() {
           onMissions={toMissions}
         />
       ) : null}
-      <PlayEntrance
-        key={`entrance-${run.key}`}
-        slug={game.slug}
-        accent={game.accent}
-        letter={game.letter}
-        title={game.title}
-      />
+      {game.slug === "space" ? (
+        <SpaceLaunch key={`entrance-${run.key}`} accent={game.accent} />
+      ) : (
+        <PlayEntrance
+          key={`entrance-${run.key}`}
+          slug={game.slug}
+          accent={game.accent}
+          letter={game.letter}
+          title={game.title}
+        />
+      )}
       {leaving ? (
         <PlayExit
           slug={game.slug}
