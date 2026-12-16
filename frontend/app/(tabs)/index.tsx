@@ -617,6 +617,10 @@ export default function DriveScreen() {
     },
     onSuccess: async ({ doc, orientationName }) => {
       setBusyMsg(null);
+      // A cover belongs to the document it was picked for. Clearing it
+      // here stops it sneaking onto the top of every later document
+      // (a Meeting Agenda opening with a book cover).
+      if (prefs.coverOptionId) void prefs.setCoverOptionId("");
       if (orientationName) await promptRotateForLandscape(orientationName);
       openCreatedDoc(doc);
     },

@@ -242,6 +242,19 @@ body {
   margin-top: 18px !important;
   transform: none !important;
 }
+.pell-content .mee-cover-tools {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 2px 0 8px; font-family: -apple-system, system-ui, sans-serif;
+  user-select: none; -webkit-user-select: none;
+}
+.pell-content .mee-ct-label {
+  font-size: 10px; font-weight: 800; letter-spacing: 1.6px; text-transform: uppercase; color: var(--mee-muted);
+}
+.pell-content .mee-ct-remove {
+  font: 700 12.5px -apple-system, system-ui, sans-serif; color: var(--mee-accent);
+  background: var(--mee-accent-soft); border: 0; border-radius: 999px; padding: 8px 14px; min-height: 34px;
+}
+@media print { .pell-content .mee-cover-tools { display: none !important; } }
 .pell-content section.mee-cover h1,
 .pell-content section.mee-cover h2 { overflow-wrap: normal; word-break: normal; hyphens: manual; text-wrap: balance; }
 
@@ -343,11 +356,19 @@ export const SURFACE_SCRIPT = `(() => {
             var val = st.getPropertyValue(prop);
             if (!val || val.indexOf('px') < 0) continue;
             var isType = prop === 'line-height' || prop === 'letter-spacing' || prop === 'word-spacing';
-            if (isType && !fsRatio) continue;
+            // Wide tracking (S P A C E D  caps) narrows with the page
+            // even when the text itself keeps its size.
+            var trackOnly = isType && !fsRatio;
+            if (trackOnly && prop !== 'letter-spacing') continue;
             if (/border.*width|^border$|^border-(top|right|bottom|left)$|outline|box-shadow|text-shadow/.test(prop)) continue;
             var changed = false;
             var nv = val.replace(/(-?[0-9.]+)px/g, function (m, num) {
               var x = parseFloat(num);
+              if (trackOnly) {
+                if (Math.abs(x) <= 2) return m;
+                changed = true;
+                return (x * Math.max(f, 0.5)).toFixed(1) + 'px';
+              }
               if (isType) { changed = true; return (x * fsRatio).toFixed(1) + 'px'; }
               if (Math.abs(x) <= 8) return m;
               changed = true;
@@ -364,7 +385,45 @@ export const SURFACE_SCRIPT = `(() => {
       }
       fitStyle.textContent = rules.join(' ');
       unstack(el, f < 1);
+      coverTools(el);
     }
+    // A small "Remove cover page" chip above each cover, so a cover that
+    // came with a new document can be taken off in one tap.
+    function coverTools(el) {
+      var covers = el.querySelectorAll(':scope > section.mee-cover:not(.mee-cover-frame)');
+      el.querySelectorAll(':scope > .mee-cover-tools').forEach(function (t) {
+        var nx = t.nextElementSibling;
+        if (!nx || !nx.matches('section.mee-cover')) t.parentNode.removeChild(t);
+      });
+      covers.forEach(function (c, i) {
+        var prev = c.previousElementSibling;
+        if (prev && prev.classList.contains('mee-cover-tools')) return;
+        var bar = document.createElement('div');
+        bar.className = 'mee-cover-tools';
+        bar.setAttribute('contenteditable', 'false');
+        var kind = c.classList.contains('mee-monogram') ? 'paper' : 'cover page';
+        bar.innerHTML = '<span class="mee-ct-label">' + (kind === 'paper' ? 'Paper' : 'Cover page') + '</span>' +
+          '<button type="button" class="mee-ct-remove">Remove ' + kind + '</button>';
+        bar.querySelector('button').addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          var all = Array.prototype.slice.call(el.querySelectorAll(':scope > section.mee-cover:not(.mee-cover-frame)'));
+          post('MEE_REMOVE_COVER', { index: all.indexOf(c), kind: kind });
+        });
+        c.parentNode.insertBefore(bar, c);
+      });
+    }
+    window.__meeRemoveCover = function (index) {
+      var el = root();
+      if (!el) return;
+      var all = el.querySelectorAll(':scope > section.mee-cover:not(.mee-cover-frame)');
+      var c = all[index];
+      if (!c) return;
+      var prev = c.previousElementSibling;
+      if (prev && prev.classList.contains('mee-cover-tools')) prev.parentNode.removeChild(prev);
+      c.parentNode.removeChild(c);
+      fire();
+    };
     // A label pinned with position:absolute (an author line in a cover
     // corner, a footer tag) can land on top of the title once the page
     // is narrow. If it overlaps other text, drop it back into the flow.

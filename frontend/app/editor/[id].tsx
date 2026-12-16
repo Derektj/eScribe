@@ -1509,6 +1509,30 @@ export default function EditorScreen() {
         keepCaretVisibleRef.current?.();
         return;
       }
+      if (msg.type === "MEE_REMOVE_COVER") {
+        const index = Number(msg.data?.index ?? -1);
+        const kind = String(msg.data?.kind ?? "cover page");
+        if (index < 0) return;
+        Alert.alert(
+          kind === "paper" ? "Remove this paper?" : "Remove the cover page?",
+          "The rest of your document stays as it is. You can undo with the undo button.",
+          [
+            { text: "Keep it", style: "cancel" },
+            {
+              text: "Remove",
+              style: "destructive",
+              onPress: () => {
+                try {
+                  editorRef.current?.injectJavascript?.(
+                    `window.__meeRemoveCover && window.__meeRemoveCover(${index}); true;`,
+                  );
+                } catch {}
+              },
+            },
+          ],
+        );
+        return;
+      }
       if (msg.type === "MEE_SCROLL_TO") {
         const y = Number(msg.data?.y ?? 0);
         const target = Math.max(0, paperYRef.current + y * pageScaleRef.current - 90);
