@@ -13,7 +13,8 @@
 //     selected state. The logo is a button with an expanded state.
 //   • With VoiceOver / TalkBack on, the menu stays open (no hidden tabs).
 //   • With Reduce Motion on, it cross-fades instead of flying.
-//   • Until the writer opens it once, the logo gives a slow "tap me" pulse.
+//   • Until the writer opens it once, the logo gives a slow "tap me" pulse,
+//     and now and then it spreads open by itself for a moment (a "peek").
 //   • Landscape (short screens) uses a slimmer bar; wide screens cap the
 //     row width so icons don't drift to the far edges.
 //   • Only Reanimated drives these views (no mixing with RN Animated).
@@ -68,6 +69,15 @@ const NAV = {
 
 const OPENED_KEY = "nav.logo.opened.v1";
 
+// "Peek": now and then the logo spreads open by itself for a moment and
+// folds back, so people learn that it holds the sections. It plays once
+// per app launch for the first few launches, then about every two days.
+const PEEK_KEY = "nav.logo.peek.v1";
+const PEEK_FIRST_LAUNCHES = 5;
+const PEEK_EVERY_MS = 2 * 24 * 60 * 60 * 1000;
+const PEEK_DELAY_MS = 2600; // after the tabs appear
+const PEEK_HOLD_MS = 1700; // how long it stays open
+
 // Section icons and labels, by route name (order comes from the router).
 type ItemDef = {
   label: string;
@@ -121,6 +131,8 @@ export function MeeNavBar({
   const burst = useSharedValue(0);
   const hint = useSharedValue(0);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Set once the writer touches the nav, so a peek never fights them.
+  const touched = useRef(false);
 
   // Accessibility settings (and keep them in sync).
   useEffect(() => {
@@ -197,7 +209,36 @@ export function MeeNavBar({
     [],
   );
 
+  // The occasional self-opening peek (see PEEK_KEY). Silent: no haptic.
+  useEffect(() => {
+    if (keepOpen) return; // already open for screen-reader users
+    let alive = true;
+    let start: ReturnType<typeof setTimeout> | null = null;
+    void storage
+      .getItem<string>(PEEK_KEY, "0:0") // "count:lastTimestamp"
+      .then((rec) => {
+        if (!alive) return;
+        const [n, last] = String(rec ?? "0:0").split(":").map((x) => Number(x) || 0);
+        const due = n < PEEK_FIRST_LAUNCHES || Date.now() - last > PEEK_EVERY_MS;
+        if (!due) return;
+        start = setTimeout(() => {
+          if (!alive || touched.current) return;
+          void storage.setItem(PEEK_KEY, `${n + 1}:${Date.now()}`);
+          setOpen(true);
+          if (closeTimer.current) clearTimeout(closeTimer.current);
+          closeTimer.current = setTimeout(() => {
+            if (!touched.current) setOpen(false);
+          }, PEEK_HOLD_MS);
+        }, PEEK_DELAY_MS);
+      });
+    return () => {
+      alive = false;
+      if (start) clearTimeout(start);
+    };
+  }, [keepOpen]);
+
   const toggle = useCallback(() => {
+    touched.current = true;
     if (closeTimer.current) clearTimeout(closeTimer.current);
     setOpen((o) => {
       fire(o ? "close" : "open");
@@ -227,6 +268,7 @@ export function MeeNavBar({
   };
 
   const onPick = (routeKey: string, focused: boolean) => {
+    touched.current = true;
     const event = emitter.emit({
       type: "tabPress",
       target: routeKey,
@@ -269,7 +311,8 @@ export function MeeNavBar({
     transform: [{ scale: 0.6 + burst.value * 1.6 }],
   }));
   const hintStyle = useAnimatedStyle(() => ({
-    opacity: hint.value <= 0 ? 0 : 0.5 * (1 - hint.value),
+    // Hidden while the menu is open (it rings the folded logo only).
+    opacity: hint.value <= 0 ? 0 : 0.5 * (1 - hint.value) * (1 - p.value),
     transform: [{ scale: 1 + hint.value * 0.35 }],
   }));
   const crumbStyle = useAnimatedStyle(() => ({
