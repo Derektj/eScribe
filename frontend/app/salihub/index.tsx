@@ -40,6 +40,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  Dimensions,
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
@@ -314,21 +315,32 @@ export default function SalihubScreen() {
     loaderSeenThisSession = true;
     setLoaderMounted(false);
   }, []);
-  // Coming back to the hub (from a start page, a game, anywhere)
-  // plays the loading card again. The first focus is the mount itself.
+  // The loading card plays each time someone enters SaliHub (the hub
+  // mounts afresh). Coming back from a start page or a game does NOT
+  // replay it, unless the phone was turned while away: then it covers
+  // the hub while the wheel is sized for the new screen.
   const focusedOnce = useRef(false);
+  const blurSize = useRef<{ w: number; h: number } | null>(null);
   useFocusEffect(
     useCallback(() => {
-      if (!focusedOnce.current) {
-        focusedOnce.current = true;
-        return;
+      const first = !focusedOnce.current;
+      focusedOnce.current = true;
+      const now = Dimensions.get("window");
+      const was = blurSize.current;
+      const turned =
+        was != null && (was.w !== now.width || was.h !== now.height);
+      if (!first && turned) {
+        setLoaderReturning(true);
+        setLoaderShown(false);
+        setLoaderCapped(false);
+        setMinPassed(false);
+        setLoaderMounted(true);
+        setLoaderRun((r) => r + 1);
       }
-      setLoaderReturning(true);
-      setLoaderShown(false);
-      setLoaderCapped(false);
-      setMinPassed(false);
-      setLoaderMounted(true);
-      setLoaderRun((r) => r + 1);
+      return () => {
+        const d = Dimensions.get("window");
+        blurSize.current = { w: d.width, h: d.height };
+      };
     }, []),
   );
   // ---- First-time tour ----------------------------------------------------
