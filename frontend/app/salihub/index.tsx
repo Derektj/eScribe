@@ -200,9 +200,12 @@ export default function SalihubScreen() {
     setViewportH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
     setViewportW((prev) => (Math.abs(prev - w) > 1 ? w : prev));
   }, []);
+  const [stageW, setStageW] = useState(0);
   const onStage = useCallback((e: LayoutChangeEvent) => {
     const h = Math.round(e.nativeEvent.layout.height);
+    const w = Math.round(e.nativeEvent.layout.width);
     setStageH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
+    setStageW((prev) => (Math.abs(prev - w) > 1 ? w : prev));
   }, []);
   // Layout counts as settled once neither height has changed for a
   // short beat (the header and safe area can nudge them once more).
@@ -238,18 +241,50 @@ export default function SalihubScreen() {
     size: number;
     w: number;
     h: number;
+    /** Sized from measurements taken at this screen size. */
+    fresh: boolean;
   } | null>(null);
+  // The page's measurements belong to the current screen only once
+  // the viewport and the wheel's stage have been laid out at its
+  // width. Right after a turn (and when coming back to the hub after
+  // turning the phone on another page) they still hold the old
+  // orientation's sizes: a wheel sized from those came out far too big.
+  const measured =
+    Math.abs(viewportW - winW) < 2 &&
+    Math.abs(stageW - (side ? Math.round(sideW * 0.5) : contentW)) < 2;
   const screenChanged =
     wheelLock != null &&
-    (wheelLock.w !== winW || Math.abs(wheelLock.h - viewportH) > 80);
-  if (ready && layoutSettled && (wheelLock == null || screenChanged)) {
-    setWheelLock({ size: fitWheel, w: winW, h: viewportH });
+    (wheelLock.w !== winW ||
+      Math.abs(wheelLock.h - viewportH) > 80 ||
+      (!wheelLock.fresh && measured));
+  // For a short window after a change of screen (while the veil or the
+  // loader covers the page) the wheel may still follow the layout as it
+  // settles, since the first pass after a turn mixes old and new sizes.
+  // After that it is frozen again, so small nudges never resize it.
+  const [settling, setSettling] = useState(false);
+  const fitOff = wheelLock != null && Math.abs(fitWheel - wheelLock.size) > 2;
+  if (
+    ready &&
+    layoutSettled &&
+    (wheelLock == null || screenChanged || (settling && measured && fitOff))
+  ) {
+    if (wheelLock != null && !settling) setSettling(true);
+    setWheelLock({ size: fitWheel, w: winW, h: viewportH, fresh: measured });
   }
+  useEffect(() => {
+    if (!settling) return;
+    const id = setTimeout(() => setSettling(false), 900);
+    return () => clearTimeout(id);
+  }, [settling, wheelLock]);
   const wheelSize = wheelLock?.size ?? fitWheel;
   // After a turn, the page counts as settled once the viewport has
   // been measured at the new width and the wheel is sized for it.
   const turnSettled =
-    wheelLock != null && !screenChanged && Math.abs(viewportW - winW) < 2;
+    wheelLock != null &&
+    wheelLock.fresh &&
+    !screenChanged &&
+    measured &&
+    !fitOff;
   const [reveal] = useState(() => new Animated.Value(0));
   const [minPassed, setMinPassed] = useState(false);
   const [loaderReturning, setLoaderReturning] = useState(loaderSeenThisSession);
@@ -266,6 +301,14 @@ export default function SalihubScreen() {
     return () => clearTimeout(id);
   }, [minPassed, loaderShown, loaderReturning]);
   const onLoaderShown = useCallback(() => setLoaderShown(true), []);
+  // The loader also waits for the wheel to be sized for this screen
+  // (after a turn on another page), but never longer than this.
+  const [loaderCapped, setLoaderCapped] = useState(false);
+  useEffect(() => {
+    if (!loaderShown) return;
+    const id = setTimeout(() => setLoaderCapped(true), 1600);
+    return () => clearTimeout(id);
+  }, [loaderShown]);
   const [loaderMounted, setLoaderMounted] = useState(true);
   const onLoaderGone = useCallback(() => {
     loaderSeenThisSession = true;
@@ -282,6 +325,7 @@ export default function SalihubScreen() {
       }
       setLoaderReturning(true);
       setLoaderShown(false);
+      setLoaderCapped(false);
       setMinPassed(false);
       setLoaderMounted(true);
       setLoaderRun((r) => r + 1);
@@ -734,7 +778,14 @@ export default function SalihubScreen() {
     <HubLoader
       key={`loader-${loaderRun}`}
       returning={loaderReturning}
-      visible={!(ready && wheelLock != null && minPassed)}
+      visible={
+        !(
+          ready &&
+          wheelLock != null &&
+          minPassed &&
+          (turnSettled || loaderCapped)
+        )
+      }
       fontsReady={fontsReady}
       onGone={onLoaderGone}
       onShown={onLoaderShown}
@@ -767,6 +818,7 @@ export default function SalihubScreen() {
           {/* ===== First screen ===== */}
           {side ? (
             <View
+              key="first-side"
               style={[
                 styles.first,
                 styles.firstSide,
@@ -789,6 +841,7 @@ export default function SalihubScreen() {
             </View>
           ) : (
             <View
+              key="first-portrait"
               style={[
                 styles.first,
                 viewportH > 0 &&
