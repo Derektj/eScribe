@@ -67,7 +67,7 @@ export default function InnardsCockpitView({
   const depthAngle = -135 + Math.max(0, Math.min(1, depth)) * 270;
 
   return (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFillObject}>
+    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
         <Defs>
           <LinearGradient id="cockpitShade" x1="0" y1="0" x2="0" y2="1">

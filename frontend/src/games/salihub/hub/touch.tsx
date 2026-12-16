@@ -1,7 +1,7 @@
 // SALIHUB hub — the cards you touch.
 // -----------------------------------------------------------------
 // Pick tiles, the hold-to-peek card, "Jump back in", the poster
-// carousel, the forgiveness switch and the tier path.
+// carousel, the forgiveness switch and the scrubbable tier path.
 //
 // House rules for everything in this file:
 //   • One curve. Springs share SPRING; timed moves use EASE.
@@ -15,17 +15,20 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { BlurView } from "expo-blur";
 import { LinearGradient } from "expo-linear-gradient";
-import { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
+  Dimensions,
   Easing,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
   Text,
   View,
   type GestureResponderEvent,
+  type PanResponderInstance,
   type LayoutChangeEvent,
 } from "react-native";
 import Svg, {
@@ -38,7 +41,7 @@ import Svg, {
 
 import type { SaliGame } from "@/src/games/registry";
 import { useT } from "@/src/i18n";
-import { ArtStage, HERO } from "../art";
+import { ArtStage, HERO, HeroArt } from "../art";
 import { feel } from "../feel";
 import { useReduceMotion } from "../heroes/motion";
 import type { GameStat } from "./stats";
@@ -46,7 +49,6 @@ import { font, hub } from "./theme";
 
 const SPRING = { damping: 18, stiffness: 220, mass: 0.8 } as const;
 const EASE = Easing.bezier(0.2, 0.8, 0.2, 1);
-const TILT_DEG = 7;
 
 const washOf = (slug: string) => HERO[slug]?.wash ?? hub.wash;
 const inkOf = (slug: string, fallback: string) => HERO[slug]?.ink ?? fallback;
@@ -227,13 +229,18 @@ export function PickTile({
     ]).start();
   };
 
-  const rotateX = v.rx.interpolate({
+  // The lean is drawn in 2D only: a 3D tilt (perspective + rotate)
+  // puts the tile in its own 3D space on iOS, and while the page
+  // scrolls that layer can slice across and hide the rest of the
+  // screen. A small nudge toward the finger, the art drifting the
+  // other way and the soft light give the same feel safely.
+  const nudgeX = v.ry.interpolate({
     inputRange: [-1, 1],
-    outputRange: [`-${TILT_DEG}deg`, `${TILT_DEG}deg`],
+    outputRange: [-1.5, 1.5],
   });
-  const rotateY = v.ry.interpolate({
+  const nudgeY = v.rx.interpolate({
     inputRange: [-1, 1],
-    outputRange: [`-${TILT_DEG}deg`, `${TILT_DEG}deg`],
+    outputRange: [1.5, -1.5],
   });
   const scale = v.press.interpolate({
     inputRange: [0, 1],
@@ -258,7 +265,7 @@ export function PickTile({
       }
       style={{
         height,
-        transform: [{ perspective: 500 }, { rotateX }, { rotateY }, { scale }],
+        transform: [{ translateX: nudgeX }, { translateY: nudgeY }, { scale }],
       }}
     >
       <Pressable
@@ -303,7 +310,10 @@ export function PickTile({
           },
         ]}
       >
-        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
+        {/* Its own clipping layer: on iOS a moving child can escape a
+            rounded parent's clip, so the art and its colour wash are
+            cut to exactly the same rounded shape here. */}
+        <View pointerEvents="none" style={styles.tileClip}>
           {w > 0 ? (
             <Animated.View
               style={{
@@ -447,6 +457,7 @@ export function PeekCard({
 
   return (
     <Modal
+      supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}
       visible={game != null}
       transparent
       animationType="fade"
@@ -553,12 +564,18 @@ export function JumpBackIn({
   const R = 20.5;
   const C = 2 * Math.PI * R;
   const done = Math.max(0.06, Math.min(1, level / 9));
+  const ink = inkOf(game.slug, game.accent);
+  const top = HERO[game.slug]?.iconTop ?? game.accent;
+  const scene = HERO[game.slug]?.kind === "scene";
+  const [w, setW] = useState(0);
+  const artW = Math.round(w * 0.62);
   return (
     <Pressable
       onPress={() => {
         feel("tap");
         onPress();
       }}
+      onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))}
       accessibilityRole="button"
       accessibilityLabel={t("salihub.hub.a11yJump", {
         title: game.title,
@@ -567,12 +584,56 @@ export function JumpBackIn({
       testID="salihub-jump-back"
       style={({ pressed }) => [
         styles.jump,
-        { transform: [{ scale: pressed ? 0.98 : 1 }] },
+        {
+          backgroundColor: ink,
+          boxShadow: `0px 10px 22px ${ink}40`,
+          transform: [{ scale: pressed ? 0.98 : 1 }],
+        },
       ]}
     >
-      <View style={styles.jumpThumb}>
-        <ArtStage game={game} width={64} height={64} fit={0.95} />
-      </View>
+      {/* The game's own colours, poured in: its picture on the right,
+          melting into its deep ink on the left, under a soft gloss. */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={[top, game.accent, ink]}
+        locations={[0, 0.45, 1]}
+        start={{ x: 1, y: 0 }}
+        end={{ x: 0, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      {w > 0 && scene ? (
+        <View
+          pointerEvents="none"
+          style={{ position: "absolute", right: -12, top: -6 }}
+        >
+          <ArtStage game={game} width={artW + 24} height={JUMP_H + 12} />
+        </View>
+      ) : null}
+      {w > 0 && !scene ? (
+        // Vehicles float straight on the colour, with no stage box.
+        <View
+          pointerEvents="none"
+          style={{ position: "absolute", right: 34, top: 10 }}
+        >
+          <HeroArt game={game} width={artW * 0.78} height={JUMP_H - 20} still />
+        </View>
+      ) : null}
+      <LinearGradient
+        pointerEvents="none"
+        colors={[`${ink}FF`, `${ink}F7`, scene ? `${ink}33` : `${ink}00`]}
+        locations={scene ? [0, 0.46, 1] : [0, 0.34, 0.72]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={["rgba(255,255,255,0.30)", "rgba(255,255,255,0.06)", "rgba(255,255,255,0)"]}
+        locations={[0, 0.48, 0.5]}
+        style={StyleSheet.absoluteFill}
+      />
+      <View pointerEvents="none" style={styles.jumpRim} />
+
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={styles.jumpEyebrow}>{t("salihub.hub.jumpBack")}</Text>
         <Text style={styles.jumpTitle} numberOfLines={1}>
@@ -596,7 +657,7 @@ export function JumpBackIn({
             cy={23}
             r={R}
             fill="none"
-            stroke={washOf(game.slug)}
+            stroke="rgba(255,255,255,0.28)"
             strokeWidth={3}
           />
           <Circle
@@ -604,27 +665,29 @@ export function JumpBackIn({
             cy={23}
             r={R}
             fill="none"
-            stroke={game.accent}
+            stroke="#FFFFFF"
             strokeWidth={3}
             strokeLinecap="round"
             strokeDasharray={`${C} ${C}`}
             strokeDashoffset={C * (1 - done)}
           />
         </Svg>
-        <View style={[styles.jumpBtnCore, { backgroundColor: game.accent }]}>
-          <PlayGlyph size={13} />
+        <View style={styles.jumpBtnCore}>
+          <PlayGlyph size={13} color={ink} />
         </View>
       </View>
     </Pressable>
   );
 }
 
+const JUMP_H = 116;
+
 // ---------------------------------------------------------------
 // Seven games: poster carousel
 // ---------------------------------------------------------------
 
 const POSTER_GAP = 12;
-const POSTER_ART_H = 168;
+const POSTER_H = 340;
 
 export function PosterCarousel({
   games,
@@ -797,7 +860,9 @@ export function PosterCarousel({
                   { transform: [{ scale: pressed ? 0.98 : 1 }] },
                 ]}
               >
-                <View style={styles.posterArt}>
+                <View
+                  style={[StyleSheet.absoluteFill, { backgroundColor: ink }]}
+                >
                   <Animated.View
                     style={{
                       position: "absolute",
@@ -809,10 +874,24 @@ export function PosterCarousel({
                     <ArtStage
                       game={g}
                       width={cardW + 60}
-                      height={POSTER_ART_H + 16}
+                      height={
+                        HERO[g.slug]?.kind === "scene"
+                          ? POSTER_H + 16
+                          : Math.round(POSTER_H * 0.74)
+                      }
                       fit={0.8}
                     />
                   </Animated.View>
+                  {/* The picture melts into the game's own deep colour,
+                      so the words sit on calm ground. */}
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={[`${ink}00`, `${ink}B8`, `${ink}F7`]}
+                    locations={[0, 0.42, 1]}
+                    style={styles.posterScrim}
+                  />
+                </View>
+                <View style={styles.posterTop}>
                   <View style={styles.posterPill}>
                     <Text
                       style={[
@@ -827,7 +906,7 @@ export function PosterCarousel({
                   </View>
                 </View>
                 <View style={styles.posterBody}>
-                  <Text style={[styles.posterEyebrow, { color: ink }]}>
+                  <Text style={styles.posterEyebrow}>
                     {t("salihub.hub.gameN", { n: i + 1, total: games.length })}
                   </Text>
                   <Text style={styles.posterTitle} numberOfLines={1}>
@@ -842,7 +921,7 @@ export function PosterCarousel({
                         ? t("salihub.hub.bestShort", { score: best })
                         : t("salihub.hub.noRuns")}
                     </Text>
-                    <Text style={[styles.posterCta, { color: ink }]}>
+                    <Text style={styles.posterCta}>
                       {picked
                         ? t("salihub.hub.playArrow")
                         : t("salihub.hub.detailsArrow")}
@@ -868,21 +947,164 @@ export function PosterCarousel({
   );
 }
 
+// Drag controllers. They hold the latest props (synced from an
+// effect) so the gesture handlers never read React state or refs
+// during render.
+
+class ThumbDrag {
+  target = 0;
+  half = 0;
+  mode: "high" | "low" | "mixed" = "high";
+  onSet: (m: "high" | "low") => void = () => {};
+  readonly pan: PanResponderInstance;
+
+  constructor(pos: Animated.Value) {
+    let start = 0;
+    let side = 0;
+    let at = 0;
+    const settle = () =>
+      Animated.spring(pos, {
+        toValue: this.target,
+        ...SPRING,
+        useNativeDriver: true,
+      }).start();
+    this.pan = PanResponder.create({
+      onMoveShouldSetPanResponder: (_e, g) =>
+        this.mode !== "mixed" &&
+        this.half > 0 &&
+        Math.abs(g.dx) > 8 &&
+        Math.abs(g.dx) > Math.abs(g.dy) * 1.5,
+      onPanResponderTerminationRequest: () => false,
+      onPanResponderGrant: () => {
+        start = this.target;
+        side = start;
+        at = start;
+        pos.stopAnimation();
+      },
+      onPanResponderMove: (_e, g) => {
+        at = Math.min(1, Math.max(0, start + g.dx / this.half));
+        pos.setValue(at);
+        const now = at > 0.5 ? 1 : 0;
+        if (now !== side) {
+          side = now;
+          feel("select");
+        }
+      },
+      onPanResponderRelease: () => {
+        const want = at > 0.5 ? "low" : "high";
+        if (want !== this.mode) this.onSet(want);
+        else settle();
+      },
+      onPanResponderTerminate: settle,
+    });
+  }
+
+  sync(v: Pick<ThumbDrag, "target" | "half" | "mode" | "onSet">) {
+    Object.assign(this, v);
+  }
+}
+
+class Scrubber {
+  n = 0;
+  stepW = 0;
+  sel = 0;
+  reduce = false;
+  setSel: (i: number) => void = () => {};
+  node: React.RefObject<React.ComponentRef<typeof View> | null> | null = null;
+  readonly pan: PanResponderInstance;
+
+  constructor(lens: Animated.Value, active: Animated.Value) {
+    let originX = 0;
+    const pick = (pageX: number) => {
+      const x = pageX - originX;
+      lens.setValue(x);
+      if (this.stepW <= 0) return;
+      const i = Math.min(
+        this.n - 1,
+        Math.max(0, Math.round((x - STOP_W / 2) / this.stepW)),
+      );
+      if (i !== this.sel) {
+        this.sel = i;
+        feel("select");
+        this.setSel(i);
+      }
+    };
+    const lift = () =>
+      Animated.spring(active, {
+        toValue: 0,
+        ...SPRING,
+        useNativeDriver: true,
+      }).start();
+    this.pan = PanResponder.create({
+      onStartShouldSetPanResponder: () => true,
+      onMoveShouldSetPanResponder: (_e, g) => Math.abs(g.dx) > Math.abs(g.dy),
+      // Hand a mostly vertical swipe back to the page scroll.
+      onPanResponderTerminationRequest: (_e, g) =>
+        Math.abs(g.dy) > Math.abs(g.dx) && Math.abs(g.dx) < 10,
+      onPanResponderGrant: (e) => {
+        const px = e.nativeEvent.pageX;
+        this.node?.current?.measure((_x, _y, _w, _h, pageX) => {
+          originX = pageX;
+          pick(px);
+          if (!this.reduce)
+            Animated.spring(active, {
+              toValue: 1,
+              ...SPRING,
+              useNativeDriver: true,
+            }).start();
+        });
+      },
+      onPanResponderMove: (e) => pick(e.nativeEvent.pageX),
+      onPanResponderRelease: lift,
+      onPanResponderTerminate: lift,
+    });
+  }
+
+  sync(
+    v: Pick<Scrubber, "n" | "stepW" | "sel" | "reduce" | "setSel" | "node">,
+  ) {
+    Object.assign(this, v);
+  }
+}
+
 // ---------------------------------------------------------------
-// Forgiveness: one sliding switch
+// Forgiveness: a sliding switch with a heartbeat
 // ---------------------------------------------------------------
+// Tap a side or drag the thumb across. Going to High fills the two
+// extra hearts one after another, each with a soft tick (the switch's
+// own tick makes three). Going to Low lets them fade out in turn. The
+// first time the card scrolls into view the hearts settle in quietly.
+
+const HEART_STEP = 130;
 
 export function ForgivenessSwitch({
   mode,
   onSet,
+  seen = true,
 }: {
   mode: "high" | "low" | "mixed";
   onSet: (m: "high" | "low") => void;
+  /** False until the card has scrolled into view. */
+  seen?: boolean;
 }) {
   const t = useT();
+  const reduce = useReduceMotion();
   const [w, setW] = useState(0);
   const target = mode === "low" ? 1 : 0;
   const [pos] = useState(() => new Animated.Value(target));
+  const [hearts] = useState(() => [
+    new Animated.Value(seen ? 1 : 0),
+    new Animated.Value(seen ? 1 - target : 0),
+    new Animated.Value(seen ? 1 - target : 0),
+  ]);
+  const half = Math.max(0, (w - 8) / 2);
+
+  // The drag reads the latest props through a small controller.
+  const [drag] = useState(() => new ThumbDrag(pos));
+  useEffect(() => {
+    drag.sync({ target, half, mode, onSet });
+  }, [drag, target, half, mode, onSet]);
+
   useEffect(() => {
     Animated.spring(pos, {
       toValue: target,
@@ -891,15 +1113,67 @@ export function ForgivenessSwitch({
     }).start();
   }, [target, pos]);
 
-  const half = Math.max(0, (w - 8) / 2);
+  // Hearts: settle in on first view, then beat on every change.
+  const shown = useRef<number | null>(null);
+  useEffect(() => {
+    if (!seen) return;
+    const want = 1 - target;
+    const first = shown.current === null;
+    if (!first && shown.current === want) return;
+    shown.current = want;
+    if (reduce) {
+      hearts[0].setValue(1);
+      hearts[1].setValue(want);
+      hearts[2].setValue(want);
+      return;
+    }
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    const order = first ? [0, 1, 2] : want ? [1, 2] : [2, 1];
+    const anims = order.map((i) => {
+      const to = i === 0 ? 1 : want;
+      return to
+        ? Animated.spring(hearts[i], {
+            toValue: 1,
+            damping: 9,
+            stiffness: 260,
+            mass: 0.7,
+            useNativeDriver: true,
+          })
+        : Animated.timing(hearts[i], {
+            toValue: 0,
+            duration: 240,
+            easing: EASE,
+            useNativeDriver: true,
+          });
+    });
+    if (!first && want) {
+      // The pick-up tick came from the switch; one more per heart.
+      order.forEach((_, k) =>
+        timers.push(setTimeout(() => feel("select"), 90 + k * HEART_STEP)),
+      );
+      // The first heart answers with a small beat.
+      hearts[0].setValue(1.6);
+      anims.unshift(
+        Animated.spring(hearts[0], {
+          toValue: 1,
+          damping: 10,
+          stiffness: 240,
+          useNativeDriver: true,
+        }),
+      );
+    }
+    const run = Animated.stagger(first ? 110 : HEART_STEP, anims);
+    const start = setTimeout(() => run.start(), !first && want ? 90 : 0);
+    timers.push(start);
+    return () => {
+      timers.forEach(clearTimeout);
+      run.stop();
+    };
+  }, [seen, target, reduce, hearts]);
+
   const thumbX = pos.interpolate({
     inputRange: [0, 1],
     outputRange: [0, half],
-  });
-  const extra = pos.interpolate({ inputRange: [0, 1], outputRange: [1, 0.22] });
-  const extraScale = pos.interpolate({
-    inputRange: [0, 1],
-    outputRange: [1, 0.8],
   });
   const shownMode = mode === "low" ? "low" : "high";
 
@@ -931,6 +1205,7 @@ export function ForgivenessSwitch({
         style={styles.seg}
         accessibilityRole="radiogroup"
         onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))}
+        {...drag.pan.panHandlers}
       >
         {w > 0 && mode !== "mixed" ? (
           <Animated.View
@@ -944,18 +1219,29 @@ export function ForgivenessSwitch({
         {option("low")}
       </View>
       <View style={styles.forgRow}>
-        <View style={styles.hearts}>
-          <Heart />
-          <Animated.View
-            style={{ opacity: extra, transform: [{ scale: extraScale }] }}
-          >
-            <Heart />
-          </Animated.View>
-          <Animated.View
-            style={{ opacity: extra, transform: [{ scale: extraScale }] }}
-          >
-            <Heart />
-          </Animated.View>
+        <View style={styles.hearts} testID="salihub-forgiveness-hearts">
+          {hearts.map((v, i) => (
+            <Animated.View
+              key={i}
+              style={{
+                opacity: v.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [0.22, 1],
+                  extrapolate: "clamp",
+                }),
+                transform: [
+                  {
+                    scale: v.interpolate({
+                      inputRange: [0, 1, 2],
+                      outputRange: [0.8, 1, 1.2],
+                    }),
+                  },
+                ],
+              }}
+            >
+              <Heart />
+            </Animated.View>
+          ))}
         </View>
         <Text style={styles.forgText}>
           {mode === "mixed"
@@ -970,24 +1256,87 @@ export function ForgivenessSwitch({
 }
 
 // ---------------------------------------------------------------
-// How picks work: a path you can tap
+// How picks work: a path you can scrub
 // ---------------------------------------------------------------
+// Slide a finger along the path: the stop under it swells like a
+// magnifier, the caption below follows, and each new stop ticks
+// once. A tap still works. The first time the path scrolls into view
+// its fill draws up to your tier and each owned stop lights in turn.
 
 export type PathStep = { count: string; name: string; have: boolean };
 
-export function TierPath({ steps }: { steps: readonly PathStep[] }) {
+const STOP_W = 64;
+const NODE = 40;
+
+export function TierPath({
+  steps,
+  seen = true,
+}: {
+  steps: readonly PathStep[];
+  /** False until the path has scrolled into view. */
+  seen?: boolean;
+}) {
   const t = useT();
+  const reduce = useReduceMotion();
+  const n = steps.length;
   const here = Math.max(
     0,
     steps.reduce((acc, s, i) => (s.have ? i : acc), 0),
   );
   const [sel, setSel] = useState(here);
-  const selIndex = Math.min(sel, steps.length - 1);
+  const selIndex = Math.min(sel, n - 1);
   const s = steps[selIndex];
-  const fill = steps.length > 1 ? here / (steps.length - 1) : 1;
+  const fill = n > 1 ? here / (n - 1) : 1;
   const [w, setW] = useState(0);
-  const NODE = 40;
-  const trackW = Math.max(0, w - 64);
+  const trackW = Math.max(0, w - STOP_W);
+  const stepW = n > 1 ? trackW / (n - 1) : 0;
+
+  // Draw-in: 0 = empty path, 1 = filled to your tier.
+  const [drawn] = useState(() => new Animated.Value(seen ? 1 : 0));
+  const drewRef = useRef(seen);
+  useEffect(() => {
+    if (!seen || drewRef.current) return;
+    drewRef.current = true;
+    if (reduce || here === 0) {
+      drawn.setValue(1);
+      return;
+    }
+    const run = Animated.timing(drawn, {
+      toValue: 1,
+      duration: 420 + here * 220,
+      delay: 120,
+      easing: Easing.bezier(0.4, 0, 0.2, 1),
+      useNativeDriver: true,
+    });
+    run.start();
+    return () => run.stop();
+  }, [seen, reduce, here, drawn]);
+
+  // Scrub: finger x along the path, and whether a finger is down.
+  const [lens] = useState(() => new Animated.Value(-999));
+  const [active] = useState(() => new Animated.Value(0));
+  const pathRef = useRef<React.ComponentRef<typeof View>>(null);
+  const [scrub] = useState(() => new Scrubber(lens, active));
+  useEffect(() => {
+    scrub.sync({ n, stepW, sel: selIndex, reduce, setSel, node: pathRef });
+  }, [scrub, n, stepW, selIndex, reduce]);
+
+  // Caption follows the selection with a short crossfade.
+  const [cap] = useState(() => new Animated.Value(1));
+  const capFirst = useRef(true);
+  useEffect(() => {
+    if (capFirst.current) {
+      capFirst.current = false;
+      return;
+    }
+    cap.setValue(0);
+    Animated.timing(cap, {
+      toValue: 1,
+      duration: 200,
+      easing: EASE,
+      useNativeDriver: true,
+    }).start();
+  }, [selIndex, cap]);
 
   const body = [
     selIndex === 0 ? t("salihub.hub.tierStart") : t("salihub.hub.tierAdds"),
@@ -995,66 +1344,145 @@ export function TierPath({ steps }: { steps: readonly PathStep[] }) {
       ? t("salihub.hub.tierOwned")
       : t("salihub.hub.tierLocked", { name: s.name }),
   ].join(" ");
+  const title =
+    selIndex === 0
+      ? t("salihub.hub.tierCaptionFirst", { name: s.name })
+      : t("salihub.hub.tierCaption", { name: s.name, n: selIndex + 2 });
+
+  const step = (d: 1 | -1) => {
+    const i = Math.min(n - 1, Math.max(0, selIndex + d));
+    if (i === selIndex) return;
+    feel("select");
+    setSel(i);
+  };
 
   return (
     <View testID="salihub-rules">
       <View
+        ref={pathRef}
         style={styles.path}
         onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))}
+        accessible
+        accessibilityRole="adjustable"
+        accessibilityLabel={t("salihub.rulesHeader")}
+        accessibilityValue={{ text: title }}
+        accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
+        onAccessibilityAction={(e) =>
+          step(e.nativeEvent.actionName === "increment" ? 1 : -1)
+        }
+        {...scrub.pan.panHandlers}
       >
-        <View style={[styles.pathLine, { width: trackW }]} />
         <View
-          style={[styles.pathLine, styles.pathFill, { width: trackW * fill }]}
+          style={[styles.pathLine, { width: trackW }]}
+          pointerEvents="none"
         />
+        {trackW > 0 && fill > 0 ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.pathLine,
+              styles.pathFill,
+              {
+                width: trackW * fill,
+                transformOrigin: "left",
+                transform: [
+                  {
+                    scaleX: drawn.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.001, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          />
+        ) : null}
         {steps.map((st, i) => {
           const on = i === selIndex;
+          const cx = STOP_W / 2 + i * stepW;
+          // Where along the draw this stop is reached (0..1).
+          const at = here > 0 ? i / here : 0;
+          const lit =
+            st.have && i > 0 && here > 0
+              ? drawn.interpolate({
+                  inputRange: [Math.max(0, at - 0.06), at],
+                  outputRange: [1, 0],
+                  extrapolate: "clamp",
+                })
+              : null;
+          const pop =
+            st.have && i > 0 && here > 0
+              ? drawn.interpolate({
+                  inputRange: [at - 0.08, at, Math.min(1.2, at + 0.14)],
+                  outputRange: [1, 1.14, 1],
+                  extrapolate: "clamp",
+                })
+              : 1;
+          const swell =
+            stepW > 0
+              ? Animated.add(
+                  1,
+                  Animated.multiply(
+                    active,
+                    lens.interpolate({
+                      inputRange: [cx - stepW, cx, cx + stepW],
+                      outputRange: [0, 0.2, 0],
+                      extrapolate: "clamp",
+                    }),
+                  ),
+                )
+              : 1;
           return (
-            <Pressable
+            <View
               key={st.name}
-              onPress={() => {
-                if (on) return;
-                feel("select");
-                setSel(i);
-              }}
-              accessibilityRole="button"
-              accessibilityState={{ selected: on }}
-              accessibilityLabel={st.name}
               style={styles.pathStop}
-              hitSlop={6}
+              pointerEvents="none"
+              testID={`salihub-tier-stop-${i}`}
             >
-              <View
-                style={[
-                  styles.pathNode,
-                  {
-                    width: NODE,
-                    height: NODE,
-                    borderRadius: NODE / 2,
-                    backgroundColor: on
-                      ? hub.brand
-                      : st.have
-                        ? hub.brandTint
-                        : hub.card,
-                    borderColor: st.have || on ? hub.brand : hub.line,
-                    transform: [{ scale: on ? 1.08 : 1 }],
-                  },
-                  i === here && styles.pathHere,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.pathCount,
-                    {
-                      color: on
-                        ? "#FFFFFF"
-                        : st.have
+              <Animated.View style={{ transform: [{ scale: pop }] }}>
+                <Animated.View style={{ transform: [{ scale: swell }] }}>
+                  <View
+                    style={[
+                      styles.pathNode,
+                      {
+                        width: NODE,
+                        height: NODE,
+                        borderRadius: NODE / 2,
+                        backgroundColor: on
                           ? hub.brand
-                          : hub.inkFaint,
-                    },
-                  ]}
-                >
-                  {st.count}
-                </Text>
-              </View>
+                          : st.have
+                            ? hub.brandTint
+                            : hub.card,
+                        borderColor: st.have || on ? hub.brand : hub.line,
+                        transform: [{ scale: on ? 1.08 : 1 }],
+                      },
+                      i === here && styles.pathHere,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.pathCount,
+                        {
+                          color: on
+                            ? "#FFFFFF"
+                            : st.have
+                              ? hub.brand
+                              : hub.inkFaint,
+                        },
+                      ]}
+                    >
+                      {st.count}
+                    </Text>
+                  </View>
+                  {lit ? (
+                    <Animated.View style={[styles.pathCover, { opacity: lit }]}>
+                      <Text style={[styles.pathCount, { color: hub.inkFaint }]}>
+                        {st.count}
+                      </Text>
+                    </Animated.View>
+                  ) : null}
+                </Animated.View>
+              </Animated.View>
               <Text
                 style={[
                   styles.pathName,
@@ -1069,20 +1497,55 @@ export function TierPath({ steps }: { steps: readonly PathStep[] }) {
                   {t("salihub.hub.tierHere")}
                 </Text>
               ) : null}
-            </Pressable>
+            </View>
           );
         })}
       </View>
-      <View style={styles.pathCaption}>
-        <Text style={styles.pathCaptionTitle}>
-          {selIndex === 0
-            ? t("salihub.hub.tierCaptionFirst", { name: s.name })
-            : t("salihub.hub.tierCaption", { name: s.name, n: selIndex + 2 })}
-        </Text>
+      <Animated.View
+        style={[
+          styles.pathCaption,
+          {
+            opacity: cap.interpolate({
+              inputRange: [0, 1],
+              outputRange: [0.35, 1],
+            }),
+            transform: [
+              {
+                translateY: cap.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [4, 0],
+                }),
+              },
+            ],
+          },
+        ]}
+      >
+        <Text style={styles.pathCaptionTitle}>{title}</Text>
         <Text style={styles.pathCaptionBody}>{body}</Text>
-      </View>
+      </Animated.View>
     </View>
   );
+}
+
+/**
+ * Tells whether a block has scrolled into view, once. Call `check`
+ * from the page's scroll handler; it stops measuring once seen.
+ */
+export function useSeenOnScroll(
+  ref: React.RefObject<React.ComponentRef<typeof View> | null>,
+) {
+  const [seen, setSeen] = useState(false);
+  const seenRef = useRef(false);
+  const check = useCallback(() => {
+    if (seenRef.current || !ref.current) return;
+    ref.current.measureInWindow((_x, y, _w, h) => {
+      if (h > 0 && y < Dimensions.get("window").height * 0.85) {
+        seenRef.current = true;
+        setSeen(true);
+      }
+    });
+  }, [ref]);
+  return [seen, check] as const;
 }
 
 const styles = StyleSheet.create({
@@ -1097,6 +1560,15 @@ const styles = StyleSheet.create({
   body: { ...font.body, fontSize: 15, lineHeight: 22, color: "#5A4034" },
 
   tile: { borderRadius: 18, borderWidth: 2, overflow: "hidden" },
+  tileClip: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 16,
+    overflow: "hidden",
+  },
   sheen: { position: "absolute", top: -10, bottom: -10 },
   tileText: {
     position: "absolute",
@@ -1170,34 +1642,41 @@ const styles = StyleSheet.create({
   peekRowText: { ...font.bodyHeavy, fontSize: 16, color: hub.ink },
 
   jump: {
+    height: JUMP_H,
     flexDirection: "row",
     alignItems: "center",
     gap: 14,
-    padding: 14,
-    borderRadius: 22,
-    backgroundColor: hub.card,
-    borderWidth: 1,
-    borderColor: hub.line,
-    boxShadow: "0px 6px 16px rgba(120,60,30,0.06)",
+    paddingHorizontal: 20,
+    borderRadius: 24,
+    overflow: "hidden",
   },
-  jumpThumb: { width: 64, height: 64, borderRadius: 16, overflow: "hidden" },
+  jumpRim: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.22)",
+  },
   jumpEyebrow: {
     ...font.bodyHeavy,
     fontSize: 11,
-    letterSpacing: 1.2,
-    color: hub.brand,
+    letterSpacing: 1.4,
+    color: "rgba(255,255,255,0.78)",
   },
   jumpTitle: {
-    ...font.displaySemi,
-    fontSize: 17,
-    color: hub.ink,
-    marginTop: 2,
+    ...font.display,
+    fontSize: 21,
+    color: "#FFFFFF",
+    marginTop: 3,
   },
   jumpMeta: {
     ...font.bodyBold,
     fontSize: 13,
-    color: hub.inkFaint,
-    marginTop: 1,
+    color: "rgba(255,255,255,0.82)",
+    marginTop: 2,
   },
   jumpBtn: {
     width: 46,
@@ -1209,42 +1688,51 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
+    backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
     paddingLeft: 2,
   },
 
   poster: {
+    height: POSTER_H,
     borderRadius: 24,
     overflow: "hidden",
-    backgroundColor: hub.card,
-    borderWidth: 1,
-    borderColor: hub.line,
-    boxShadow: "0px 10px 24px rgba(120,60,30,0.10)",
+    justifyContent: "flex-end",
+    boxShadow: "0px 12px 28px rgba(60,30,15,0.18)",
   },
-  posterArt: { height: POSTER_ART_H, overflow: "hidden" },
-  posterPill: {
+  posterScrim: {
     position: "absolute",
-    top: 12,
-    right: 12,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 210,
+  },
+  posterTop: { position: "absolute", top: 12, right: 12 },
+  posterPill: {
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
     backgroundColor: "rgba(255,255,255,0.94)",
   },
   posterPillText: { ...font.bodyHeavy, fontSize: 12 },
-  posterBody: { paddingHorizontal: 16, paddingTop: 14, paddingBottom: 16 },
-  posterEyebrow: { ...font.bodyHeavy, fontSize: 11, letterSpacing: 1.2 },
+  posterBody: { paddingHorizontal: 18, paddingBottom: 16 },
+  posterEyebrow: {
+    ...font.bodyHeavy,
+    fontSize: 11,
+    letterSpacing: 1.2,
+    color: "rgba(255,255,255,0.78)",
+  },
   posterTitle: {
     ...font.displaySemi,
-    fontSize: 20,
-    color: hub.ink,
+    fontSize: 24,
+    color: "#FFFFFF",
     marginTop: 3,
   },
   posterTag: {
     ...font.bodyBold,
     fontSize: 14,
-    color: hub.inkMuted,
+    color: "rgba(255,255,255,0.86)",
     marginTop: 1,
   },
   posterFoot: {
@@ -1254,10 +1742,18 @@ const styles = StyleSheet.create({
     marginTop: 12,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: "#F1E6D8",
+    borderTopColor: "rgba(255,255,255,0.22)",
   },
-  posterBest: { ...font.bodyBold, fontSize: 13, color: hub.inkFaint },
-  posterCta: { ...font.bodyHeavy, fontSize: 14 },
+  posterBest: {
+    ...font.bodyBold,
+    fontSize: 13,
+    color: "rgba(255,255,255,0.78)",
+  },
+  posterCta: {
+    ...font.bodyHeavy,
+    fontSize: 14,
+    color: "#FFFFFF",
+  },
   dots: { alignItems: "center", paddingTop: 6, paddingBottom: 14 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: "#E2D3C2" },
   dotPill: {
@@ -1285,7 +1781,7 @@ const styles = StyleSheet.create({
     boxShadow: "0px 3px 10px rgba(120,60,30,0.12)",
   },
   segOpt: { flex: 1, paddingVertical: 12, alignItems: "center" },
-  segText: { ...font.bodyHeavy, fontSize: 15 },
+  segText: { ...font.bodyHeavy, fontSize: 15, userSelect: "none" },
   forgRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -1323,11 +1819,30 @@ const styles = StyleSheet.create({
   pathFill: { backgroundColor: hub.brand },
   pathStop: { width: 64, alignItems: "center" },
   pathNode: { borderWidth: 2, alignItems: "center", justifyContent: "center" },
+  pathCover: {
+    position: "absolute",
+    left: 0,
+    top: 0,
+    width: NODE,
+    height: NODE,
+    borderRadius: NODE / 2,
+    borderWidth: 2,
+    borderColor: hub.line,
+    backgroundColor: hub.card,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   pathHere: { boxShadow: "0px 0px 0px 5px rgba(164,77,51,0.16)" },
-  pathCount: { ...font.bodyHeavy, fontSize: 14 },
-  pathName: { ...font.bodyHeavy, fontSize: 12, marginTop: 8 },
+  pathCount: { ...font.bodyHeavy, fontSize: 14, userSelect: "none" },
+  pathName: {
+    ...font.bodyHeavy,
+    fontSize: 12,
+    marginTop: 8,
+    userSelect: "none",
+  },
   pathHereText: {
     ...font.bodyBold,
+    userSelect: "none",
     fontSize: 11,
     color: hub.brand,
     marginTop: 1,

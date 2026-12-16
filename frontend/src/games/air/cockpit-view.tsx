@@ -369,7 +369,7 @@ function PanelLabel({ x, y, label }: { x: number; y: number; label: string }) {
 
 const styles = StyleSheet.create({
   wrap: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
   },
   canopyFrame: {
     position: "absolute",

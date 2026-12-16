@@ -51,8 +51,8 @@ import { SALIHUB_GAMES, type SaliGame } from "@/src/games/registry";
 import {
   EliteRow,
   GameSheet,
-  HeaderIconButton,
-  InfoIcon,
+  PlanGlowInfoButton,
+  usePlanGlow,
   InfoSheet,
   PicksBlock,
   RibbonIcon,
@@ -63,6 +63,11 @@ import {
   type LadderStep,
 } from "@/src/games/salihub/hub/sections";
 import { font, hub, useHubFonts } from "@/src/games/salihub/hub/theme";
+import HubLoader from "@/src/games/salihub/hub/loader";
+import HubTour, {
+  useTourState,
+  type TourStep,
+} from "@/src/games/salihub/hub/tour";
 import Wheel, { WHEEL_STAND } from "@/src/games/salihub/hub/wheel";
 import SaliWordmark from "@/src/games/salihub/hub/wordmark";
 import { useSalihubSounds } from "@/src/games/salihub/sounds";
@@ -79,6 +84,7 @@ import {
   SectionHead,
   TierPath,
   usePeekHint,
+  useSeenOnScroll,
 } from "@/src/games/salihub/hub/touch";
 import { useT } from "@/src/i18n";
 import { useElu } from "@/src/lib/elu";
@@ -86,7 +92,9 @@ import { useEntitlements } from "@/src/lib/entitlements";
 import { useGlobalForgiveness } from "@/src/lib/forgiveness";
 import { useSalihubPicks } from "@/src/lib/salihub-picks";
 import { TIER_ORDER, type Tier } from "@/src/lib/tier";
+import { TIER_PALETTES } from "@/src/theme";
 import { markEnteringGame, warmIntros } from "@/src/games/salihub/intro";
+import { playPickSound, warmPickSounds } from "@/src/games/salihub/pick-sound";
 
 const ALL_SLUGS: readonly string[] = SALIHUB_GAMES.map((g) => g.slug);
 const PER_SLICE = 360 / SALIHUB_GAMES.length;
@@ -103,6 +111,12 @@ const MAX_CONTENT_W = 520;
 // Below this first-screen height the Elite row moves into the header
 // (ribbon icon) so the wheel keeps its size on small phones.
 const COMPACT_BELOW = 640;
+// The loading card stays at least this long the first time the hub
+// opens in an app session, so it reads as a title card, not a flash.
+const LOADER_MIN_MS = 900;
+let loaderSeenThisSession = false;
+const SHORT_BELOW = 560;
+const SHORT_WHEEL = 280;
 
 const TIER_NAMES: Record<Tier, string> = {
   blueprint: "Blueprint",
@@ -118,7 +132,7 @@ type SpinPhase = "idle" | "spinning" | "landed";
 export default function SalihubScreen() {
   const t = useT();
   const fontsReady = useHubFonts();
-  const { width: winW } = useWindowDimensions();
+  const { width: winW, height: winH } = useWindowDimensions();
   const ent = useEntitlements();
   const picksApi = useSalihubPicks(ent.effectiveTier);
   const forgivenessApi = useGlobalForgiveness(ALL_SLUGS);
@@ -128,6 +142,7 @@ export default function SalihubScreen() {
   // start page can play its tune instantly and smoothly.
   useEffect(() => {
     warmIntros();
+    warmPickSounds();
   }, []);
 
   const stats = useHubStats();
@@ -138,51 +153,42 @@ export default function SalihubScreen() {
   // the defaults ("2/2", empty slots) and then redrew twice as each
   // value arrived. Once ready it stays ready, so a background
   // refresh of the tier never blanks the screen.
-  const [ready, setReady] = useState(false);
-  const dataReady =
-    fontsReady &&
-    picksApi.loaded &&
-    !ent.loading &&
-    forgivenessApi.loaded &&
-    stats.loaded;
-  if (dataReady && !ready) setReady(true);
-  // Safety net: never hold the hub back for more than 1.5 s, even if
-  // a store is slow to answer.
-  useEffect(() => {
-    if (ready) return;
-    const id = setTimeout(() => setReady(true), 1500);
-    return () => clearTimeout(id);
-  }, [ready]);
-  const [reveal] = useState(() => new Animated.Value(0));
-  useEffect(() => {
-    if (!ready) return;
-    Animated.timing(reveal, {
-      toValue: 1,
-      duration: 260,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start();
-  }, [ready, reveal]);
-
-  const picks = picksApi.picks;
-  const slotCount = picksApi.slotCount;
-  const slotsLeft = Math.max(0, slotCount - picks.length);
-
   // ---- Layout measurement -------------------------------------------------
   const [viewportH, setViewportH] = useState(0);
   const [stageH, setStageH] = useState(0);
   const contentW = Math.min(winW, MAX_CONTENT_W);
+  // Landscape: the wheel takes the left half of the first screen and
+  // the title chip, spin and picks sit beside it, so nothing has to
+  // squeeze under the header.
+  const side = winW > winH && winW >= 640;
+  const sideW = Math.min(winW - 32, 980);
   const compact = viewportH > 0 && viewportH < COMPACT_BELOW;
-  const wheelSize = Math.floor(
-    Math.max(
-      180,
-      Math.min(
-        contentW - 44,
-        ((stageH > 0 ? stageH : 320) - 24) / (1 + WHEEL_STAND),
-        460,
-      ),
-    ),
-  );
+  // Landscape phones are too short to fit wheel, spin and picks on one
+  // screen. There the first screen grows past the viewport (you scroll
+  // to your picks) and the wheel gets a fixed, comfortable stage.
+  const short = !side && viewportH > 0 && viewportH < SHORT_BELOW;
+  const shortStageH = Math.round(SHORT_WHEEL * (1 + WHEEL_STAND) + 24);
+  const fitWheel = side
+    ? Math.floor(
+        Math.max(
+          180,
+          Math.min(
+            ((viewportH > 0 ? viewportH : 360) - 36) / (1 + WHEEL_STAND),
+            sideW * 0.5 - 32,
+            460,
+          ),
+        ),
+      )
+    : Math.floor(
+        Math.max(
+          180,
+          Math.min(
+            contentW - 44,
+            ((stageH > 0 ? stageH : 320) - 24) / (1 + WHEEL_STAND),
+            460,
+          ),
+        ),
+      );
   const onViewport = useCallback((e: LayoutChangeEvent) => {
     const h = Math.round(e.nativeEvent.layout.height);
     setViewportH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
@@ -191,7 +197,125 @@ export default function SalihubScreen() {
     const h = Math.round(e.nativeEvent.layout.height);
     setStageH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
   }, []);
+  // Layout counts as settled once neither height has changed for a
+  // short beat (the header and safe area can nudge them once more).
+  const [layoutSettled, setLayoutSettled] = useState(false);
+  useEffect(() => {
+    if (layoutSettled || viewportH <= 0 || stageH <= 0) return;
+    const id = setTimeout(() => setLayoutSettled(true), 140);
+    return () => clearTimeout(id);
+  }, [layoutSettled, viewportH, stageH]);
+  const [ready, setReady] = useState(false);
+  const dataReady =
+    fontsReady &&
+    picksApi.loaded &&
+    !ent.loading &&
+    forgivenessApi.loaded &&
+    stats.loaded &&
+    // Wait for the first screen and the wheel's stage to be measured,
+    // or the wheel draws small and then grows into place.
+    layoutSettled;
+  if (dataReady && !ready) setReady(true);
+  // Safety net: never hold the hub back for more than 1.5 s, even if
+  // a store is slow to answer.
+  useEffect(() => {
+    if (ready) return;
+    const id = setTimeout(() => setReady(true), 1500);
+    return () => clearTimeout(id);
+  }, [ready]);
+  // The wheel's size is fixed the moment the hub is revealed. Small
+  // late layout nudges (header, safe area, a hint row) must never make
+  // it visibly grow or shrink; only a real change of screen (rotation,
+  // split view) sizes it again.
+  const [wheelLock, setWheelLock] = useState<{
+    size: number;
+    w: number;
+    h: number;
+  } | null>(null);
+  const screenChanged =
+    wheelLock != null &&
+    (wheelLock.w !== winW || Math.abs(wheelLock.h - viewportH) > 80);
+  if (ready && layoutSettled && (wheelLock == null || screenChanged)) {
+    setWheelLock({ size: fitWheel, w: winW, h: viewportH });
+  }
+  const wheelSize = wheelLock?.size ?? fitWheel;
+  const [reveal] = useState(() => new Animated.Value(0));
+  const [minPassed, setMinPassed] = useState(loaderSeenThisSession);
+  // The minimum is counted from when the card has actually appeared
+  // on screen, not from mount (the first render can take a while).
+  const [loaderShown, setLoaderShown] = useState(false);
+  useEffect(() => {
+    if (minPassed || !loaderShown) return;
+    const id = setTimeout(() => setMinPassed(true), LOADER_MIN_MS);
+    return () => clearTimeout(id);
+  }, [minPassed, loaderShown]);
+  const onLoaderShown = useCallback(() => setLoaderShown(true), []);
+  const [loaderMounted, setLoaderMounted] = useState(!loaderSeenThisSession);
+  const onLoaderGone = useCallback(() => {
+    loaderSeenThisSession = true;
+    setLoaderMounted(false);
+  }, []);
+  // ---- First-time tour ----------------------------------------------------
+  const stageRef = useRef<React.ComponentRef<typeof View>>(null);
+  const picksRef = useRef<React.ComponentRef<typeof View>>(null);
+  const infoRef = useRef<React.ComponentRef<typeof View>>(null);
+  const [tourDue, finishTour] = useTourState();
+  const tourTargets = useMemo(
+    () => ({ wheel: stageRef, picks: picksRef, info: infoRef }),
+    [],
+  );
+  const tourSteps = useMemo<TourStep[]>(
+    () => [
+      {
+        title: t("salihub.hub.tourWheelTitle"),
+        body: t("salihub.hub.tourWheelBody"),
+        target: "wheel",
+        square: true,
+      },
+      {
+        title: t("salihub.hub.tourPicksTitle"),
+        body: t("salihub.hub.tourPicksBody"),
+        target: "picks",
+      },
+      {
+        title: t("salihub.hub.tourInfoTitle"),
+        body: t("salihub.hub.tourInfoBody"),
+        target: "info",
+        round: true,
+      },
+      {
+        title: t("salihub.hub.tourMoreTitle"),
+        body: t("salihub.hub.tourMoreBody"),
+      },
+    ],
+    [t],
+  );
+
+  const locked = wheelLock != null;
+  useEffect(() => {
+    if (!ready || !locked || !minPassed) return;
+    Animated.timing(reveal, {
+      toValue: 1,
+      duration: 260,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
+  }, [ready, locked, minPassed, reveal]);
+
+  const picks = picksApi.picks;
+  const slotCount = picksApi.slotCount;
+  const slotsLeft = Math.max(0, slotCount - picks.length);
+
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  // The lower blocks animate in once, the first time they come into view.
+  const forgRef = useRef<React.ComponentRef<typeof View>>(null);
+  const rulesRef = useRef<React.ComponentRef<typeof View>>(null);
+  const [forgSeen, checkForg] = useSeenOnScroll(forgRef);
+  const [rulesSeen, checkRules] = useSeenOnScroll(rulesRef);
+  const onPageScroll = useCallback(() => {
+    checkForg();
+    checkRules();
+  }, [checkForg, checkRules]);
 
   // ---- UI state -----------------------------------------------------------
   const [sheetSlug, setSheetSlug] = useState<string | null>(null);
@@ -327,6 +451,7 @@ export default function SalihubScreen() {
   const celebrate = useCallback(
     (g: SaliGame) => {
       setConfettiAccent(g.accent);
+      playPickSound(g.slug);
       setFlashSlug(g.slug);
       later(() => setFlashSlug(null), 2200);
     },
@@ -459,29 +584,38 @@ export default function SalihubScreen() {
   const chipTier =
     effTier === "blueprint" ? "V.1 Blueprint" : tierName(effTier);
 
+  // Both header buttons share one glow, so the Elite ribbon and the
+  // info button warm into the plan colour together.
+  const glowTint = TIER_PALETTES[effTier].brandTertiary;
+  const glowGlyph = TIER_PALETTES[effTier].brand;
+  const planGlow = usePlanGlow(glowTint, glowGlyph);
   const headerRight = useCallback(
     () => (
       <View style={styles.headerRight}>
         {compact ? (
-          <HeaderIconButton
+          <PlanGlowInfoButton
             onPress={() => setDebriefOpen(true)}
             label={t("salihub.hub.a11yElite")}
             badge={unusedEluCount > 0}
             testID="salihub-debrief-open-compact"
-          >
-            <RibbonIcon color={hub.brand} />
-          </HeaderIconButton>
+            tint={glowTint}
+            glyph={glowGlyph}
+            glow={planGlow}
+            icon={(c) => <RibbonIcon color={c ?? hub.ink} />}
+          />
         ) : null}
-        <HeaderIconButton
+        <PlanGlowInfoButton
           onPress={() => setInfoOpen(true)}
           label={t("salihub.hub.a11yInfo")}
           testID="salihub-info-open"
-        >
-          <InfoIcon />
-        </HeaderIconButton>
+          buttonRef={infoRef}
+          tint={glowTint}
+          glyph={glowGlyph}
+          glow={planGlow}
+        />
       </View>
     ),
-    [compact, unusedEluCount, t],
+    [compact, unusedEluCount, t, glowTint, glowGlyph, planGlow],
   );
 
   const screenOptions = {
@@ -506,6 +640,55 @@ export default function SalihubScreen() {
     ? (SALIHUB_GAMES.find((g) => g.slug === stats.last?.slug) ?? null)
     : null;
 
+  // ---- First-screen pieces (shared by the portrait and side layouts) ----
+  const chipEl = (
+    <View style={styles.chipRow}>
+      <TierChip tierName={chipTier} slots={slotCount} />
+    </View>
+  );
+  const wheelEl = (
+    <Wheel
+      games={SALIHUB_GAMES}
+      size={wheelSize}
+      rotation={spinRot}
+      pointerTilt={pointerTilt}
+      pickedSlugs={picks}
+      highlightSlug={landedSlug}
+      interactive={spinPhase === "idle"}
+      hubBig={spinPhase === "spinning" ? "…" : `${picks.length}/${slotCount}`}
+      hubSmall={spinPhase === "spinning" ? "SPIN" : "PICKED"}
+      onSlicePress={openSheet}
+    />
+  );
+  const spinEl = (
+    <SpinBlock
+      label={spinLabel}
+      disabled={!canSpin || spinPhase !== "idle"}
+      done={!canSpin}
+      onPress={() => startSpin(null)}
+      hint={hint}
+      passed={showPassed ? passedGames : []}
+    />
+  );
+  const picksEl = (
+    <View ref={picksRef} collapsable={false}>
+      <PicksBlock
+        slotCount={slotCount}
+        picks={picks}
+        games={SALIHUB_GAMES}
+        flashSlug={flashSlug}
+        nextTiers={nextTiers}
+        showTopUp={slotCount < SALIHUB_GAMES.length}
+        showNextRow={!compact}
+        compact={compact}
+        stats={stats.bySlug}
+        showHint={showPeekHint}
+        onOpen={playGame}
+        onHold={openPeek}
+      />
+    </View>
+  );
+
   if (!ready) {
     return (
       <SafeAreaView style={styles.screen} edges={["bottom"]}>
@@ -524,75 +707,76 @@ export default function SalihubScreen() {
         ref={scrollRef}
         style={[styles.scroll, { opacity: reveal }]}
         onLayout={onViewport}
+        onScroll={onPageScroll}
+        scrollEventThrottle={100}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={styles.scrollContent}
         scrollEnabled={spinPhase === "idle"}
       >
-        <View style={[styles.column, { width: contentW }]}>
+        <View style={[styles.column, { width: side ? sideW : contentW }]}>
           {/* ===== First screen ===== */}
-          <View style={[styles.first, viewportH > 0 && { height: viewportH }]}>
-            <View style={styles.chipRow}>
-              <TierChip tierName={chipTier} slots={slotCount} />
-            </View>
-
-            <View style={styles.stage} onLayout={onStage}>
-              <View style={{ marginTop: 10 }}>
-                <Wheel
-                  games={SALIHUB_GAMES}
-                  size={wheelSize}
-                  rotation={spinRot}
-                  pointerTilt={pointerTilt}
-                  pickedSlugs={picks}
-                  highlightSlug={landedSlug}
-                  interactive={spinPhase === "idle"}
-                  hubBig={
-                    spinPhase === "spinning"
-                      ? "…"
-                      : `${picks.length}/${slotCount}`
-                  }
-                  hubSmall={spinPhase === "spinning" ? "SPIN" : "PICKED"}
-                  onSlicePress={openSheet}
-                />
+          {side ? (
+            <View
+              style={[
+                styles.first,
+                styles.firstSide,
+                viewportH > 0 && { minHeight: viewportH },
+              ]}
+            >
+              <View
+                ref={stageRef}
+                style={[styles.sideStage, { width: sideW * 0.5 }]}
+                onLayout={onStage}
+              >
+                {wheelEl}
+              </View>
+              <View style={styles.sideRail}>
+                {chipEl}
+                {spinEl}
+                {picksEl}
+                <ScrollCue onPress={scrollToMore} />
               </View>
             </View>
+          ) : (
+            <View
+              style={[
+                styles.first,
+                viewportH > 0 &&
+                  (short ? { minHeight: viewportH } : { height: viewportH }),
+              ]}
+            >
+              {chipEl}
 
-            <SpinBlock
-              label={spinLabel}
-              disabled={!canSpin || spinPhase !== "idle"}
-              done={!canSpin}
-              onPress={() => startSpin(null)}
-              hint={hint}
-              passed={showPassed ? passedGames : []}
-            />
+              <View
+                ref={stageRef}
+                style={[styles.stage, short && { flex: 0, height: shortStageH }]}
+                onLayout={onStage}
+              >
+                <View style={{ marginTop: 10 }}>{wheelEl}</View>
+              </View>
 
-            <PicksBlock
-              slotCount={slotCount}
-              picks={picks}
-              games={SALIHUB_GAMES}
-              flashSlug={flashSlug}
-              nextTiers={nextTiers}
-              showTopUp={slotCount < SALIHUB_GAMES.length}
-              showNextRow={!compact}
-              compact={compact}
-              stats={stats.bySlug}
-              showHint={showPeekHint}
-              onOpen={playGame}
-              onHold={openPeek}
-            />
+              {spinEl}
+              {picksEl}
 
-            {!compact ? (
-              <EliteRow
-                unlocked={elu.unlocks.length}
-                waiting={unusedEluCount}
-                onPress={() => setDebriefOpen(true)}
-              />
-            ) : null}
+              {!compact ? (
+                <EliteRow
+                  unlocked={elu.unlocks.length}
+                  waiting={unusedEluCount}
+                  onPress={() => setDebriefOpen(true)}
+                />
+              ) : null}
 
-            <ScrollCue onPress={scrollToMore} />
-          </View>
+              <ScrollCue onPress={scrollToMore} />
+            </View>
+          )}
 
           {/* ===== Below the fold ===== */}
-          <View style={styles.more}>
+          <View
+            style={[
+              styles.more,
+              side && { width: contentW, alignSelf: "center" },
+            ]}
+          >
             {lastGame && stats.last ? (
               <JumpBackIn
                 game={lastGame}
@@ -618,7 +802,7 @@ export default function SalihubScreen() {
               />
             </View>
 
-            <View style={styles.block}>
+            <View style={styles.block} ref={forgRef}>
               <SectionHead
                 eyebrow={t("salihub.hub.forgEyebrow")}
                 title={t("salihub.hub.forgTitle")}
@@ -627,15 +811,16 @@ export default function SalihubScreen() {
               <ForgivenessSwitch
                 mode={forgivenessApi.mode}
                 onSet={(m) => void forgivenessApi.setAll(m)}
+                seen={forgSeen}
               />
             </View>
 
-            <View style={styles.block}>
+            <View style={styles.block} ref={rulesRef}>
               <SectionHead
                 eyebrow={t("salihub.hub.rulesEyebrow")}
                 title={t("salihub.rulesHeader")}
               />
-              <TierPath steps={ladder} />
+              <TierPath steps={ladder} seen={rulesSeen} />
               <Text style={styles.rulesLine}>{t("salihub.hub.rulesLine")}</Text>
             </View>
           </View>
@@ -682,6 +867,22 @@ export default function SalihubScreen() {
         onClose={() => setInfoOpen(false)}
       />
 
+      <HubTour
+        steps={tourSteps}
+        targets={tourTargets}
+        visible={tourDue && !loaderMounted && ready && spinPhase === "idle"}
+        onDone={finishTour}
+      />
+
+      {loaderMounted ? (
+        <HubLoader
+          visible={!(ready && wheelLock != null && minPassed)}
+          fontsReady={fontsReady}
+          onGone={onLoaderGone}
+          onShown={onLoaderShown}
+        />
+      ) : null}
+
       {confettiAccent ? (
         <ConfettiBurst
           colors={[confettiAccent, "#ffffff", "#f8d35a", "#ff8fb0"]}
@@ -710,6 +911,13 @@ const styles = StyleSheet.create({
   column: { flexGrow: 1 },
   first: { backgroundColor: hub.ground, paddingBottom: 4 },
   chipRow: { paddingTop: 4, alignItems: "center" },
+  firstSide: { flexDirection: "row", alignItems: "center" },
+  sideStage: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+  },
+  sideRail: { flex: 1, justifyContent: "center", paddingVertical: 12 },
   stage: {
     flex: 1,
     minHeight: 200,

@@ -121,7 +121,7 @@ export default function CockpitView({
   const bottleCy = height * 0.58;
 
   return (
-    <View pointerEvents="box-none" style={StyleSheet.absoluteFillObject}>
+    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
       <Svg width={width} height={height} viewBox={`0 0 ${width} ${height}`}>
         <Defs>
           <LinearGradient id="hs-dash" x1="0" y1="0" x2="0" y2="1">

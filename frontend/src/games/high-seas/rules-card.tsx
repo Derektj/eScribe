@@ -7,14 +7,24 @@
 
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { feel } from "@/src/games/salihub/feel";
+import { useEntranceActive } from "@/src/games/salihub/transition/entrance";
 
 type Props = {
   onReady: () => void;
 };
 
 export default function RulesCard({ onReady }: Props) {
+  // Wait for the SaliHub Play scene and countdown to finish.
+  const entering = useEntranceActive();
+  if (entering) return null;
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onReady}>
+    <Modal
+      visible
+      transparent
+      animationType="fade"
+      onRequestClose={onReady}
+      supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}
+    >
       <View style={styles.backdrop} pointerEvents="auto" testID="hs-rules">
       <View style={styles.card}>
         <ScrollView

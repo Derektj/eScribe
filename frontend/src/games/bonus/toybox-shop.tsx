@@ -86,6 +86,7 @@ export default function ToyboxShop({
       transparent
       animationType="fade"
       onRequestClose={onContinue}
+      supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}
       testID="bbg-shop"
     >
       <View style={styles.backdrop}>

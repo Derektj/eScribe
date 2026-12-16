@@ -60,6 +60,7 @@ export default function HubSheet({
 
   return (
     <Modal
+      supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}
       visible={visible}
       transparent
       animationType="fade"

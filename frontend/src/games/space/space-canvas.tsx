@@ -64,6 +64,8 @@ import GameOverCard, {
   type LocalRank,
 } from "./game-over-card";
 import ThrottleFloorBrief from "@/src/games/common/throttle-floor-brief";
+import type { Mission } from "./missions";
+import { useEntranceActive } from "@/src/games/salihub/transition/entrance";
 import CreatureSprite from "./creature-sprite";
 import { clamp, clamp01, pseudo, nowSeconds } from "./space-math";
 import { styles } from "./space-canvas.styles";
@@ -144,25 +146,61 @@ export type SpaceCanvasProps = {
   // Called when the writer taps EXIT on the Mission Replay card.
   // Optional: when absent the EXIT button is hidden.
   onExit?: () => void;
+  // Mission mode (see ./missions.ts). The run starts at the
+  // mission's first level and stops after its last one. When set,
+  // the Mission Replay card is not drawn: the run's result goes to
+  // `onMissionEnd` and the play screen shows the mission result.
+  mission?: Mission;
+  // The Level 2 coordinate choice saved from an earlier Mission 01,
+  // so Mission 04's re-entry branches on what the writer really did.
+  coordsLocked?: boolean | null;
+  onMissionEnd?: (run: MissionRun) => void;
 };
 
-export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
+export type MissionRun = {
+  cleared: boolean;
+  reason: string;
+  score: number;
+  /** Highest level reached in this run. */
+  maxLevel: number;
+  ink: number;
+  /** Set only when the run went through Level 2. */
+  coordsLocked?: boolean | null;
+};
+
+// Reason text used when a mission's last level is survived.
+export const MISSION_CLEARED = "Mission cleared.";
+const TOUCHDOWN = "Touchdown. Home coordinates matched.";
+// Shield given when a mission starts past Level 1 (seconds).
+const START_SHIELD_SEC = 3;
+
+export default function SpaceCanvas({
+  state,
+  onExit,
+  mission,
+  coordsLocked,
+  onMissionEnd,
+}: SpaceCanvasProps) {
+  const firstLevel = mission?.first ?? 1;
   const mgc = useMGC();
   const beeps = useBeeps();
 
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
-  const [levelN, setLevelN] = useState(1);
+  const [levelN, setLevelN] = useState(firstLevel);
   // Mirror `levelN` in a ref so the long-lived `step()` closure
   // (which only re-binds on `phase` change) always reads the
   // current level. Without this the game loop stays stuck on L1
   // forever — asteroids never spawn past 1, scores freeze, L9
   // gravity never activates, so the recap card can only ever
   // come from the Level 8 "Navigation lost" ending.
-  const levelNRef = useRef(1);
+  const levelNRef = useRef(firstLevel);
   useEffect(() => {
     levelNRef.current = levelN;
   }, [levelN]);
-  const [phase, setPhase] = useState<"launch" | "play">("launch");
+  // A mission that starts past Level 1 skips the launch pad.
+  const [phase, setPhase] = useState<"launch" | "play">(
+    firstLevel > 1 ? "play" : "launch",
+  );
   const [countdown, setCountdown] = useState(5);
   const [, setFrame] = useState(0);
 
@@ -252,7 +290,7 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
   // the game loop's level-sync only fires on real player taps, not
   // every frame the console lags behind our launch-tick's
   // `mgc.setLevel(2)` round-trip.
-  const lastConsoleLevelRef = useRef<number>(state?.level ?? 1);
+  const lastConsoleLevelRef = useRef<number>(state?.level ?? firstLevel);
 
   // --- Core world refs ----------------------------------------------
   const shipYRef = useRef(0.5);
@@ -275,7 +313,9 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
   // --- Scripted mechanic refs ---------------------------------------
   // null = untouched, true = player locked it, false = ignored (arm
   // the fatal error for level 8).
-  const coordsLockedRef = useRef<boolean | null>(null);
+  const coordsLockedRef = useRef<boolean | null>(
+    firstLevel > 2 ? coordsLocked ?? null : null,
+  );
   const coordPromptStartRef = useRef(0);
   const coordPromptActiveRef = useRef(false);
   // Last integer-second value we pushed into `coordTimerLeft` state.
@@ -1008,7 +1048,7 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
       // cinematic star-trails window before the Mission Replay card
       // appears. Arm it here; the useEffect below will defer the
       // setGameOver call so the flourish gets stage time.
-      const isTouchdown = msg === "Touchdown. Home coordinates matched.";
+      const isTouchdown = msg === TOUCHDOWN;
       if (isTouchdown) {
         touchdownFlourishRef.current = TOUCHDOWN_FLOURISH_SEC;
         setTouchdownFlourish(TOUCHDOWN_FLOURISH_SEC);
@@ -1030,7 +1070,9 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
         mechanicBannerTimerRef.current = null;
       }
       setMechanicBanner(null);
-      if (!isTouchdown) {
+      if (msg === MISSION_CLEARED) {
+        beeps.play("chime");
+      } else if (!isTouchdown) {
         beeps.play("warn");
       }
       hapticSelection();
@@ -1193,6 +1235,42 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
     [beeps],
   );
 
+  // --- Entrance hold ------------------------------------------------
+  // The world stays frozen while the play screen's entrance (letter,
+  // 3-2-1) is on screen. A mission that starts mid-game also gets a
+  // short shield when control is handed over, so the first hazard
+  // can't land before the writer has their thumbs on the controls.
+  const entering = useEntranceActive();
+  const enteringRef = useRef(entering);
+  useEffect(() => {
+    enteringRef.current = entering;
+    if (!entering && firstLevel > 1) {
+      invulnRef.current = Math.max(invulnRef.current, START_SHIELD_SEC);
+    }
+  }, [entering, firstLevel]);
+
+  // --- Mission hand-off ---------------------------------------------
+  // In mission mode the run's result goes to the play screen once the
+  // recap is computed (and, for Mission 04, after the touchdown
+  // flourish). Fired once per run.
+  const missionReportedRef = useRef(false);
+  useEffect(() => {
+    if (!mission || !onMissionEnd || !gameOver || !recap) return;
+    if (missionReportedRef.current) return;
+    missionReportedRef.current = true;
+    const cleared = gameOver === MISSION_CLEARED || gameOver === TOUCHDOWN;
+    onMissionEnd({
+      cleared,
+      reason: gameOver,
+      score: recap.finalScore,
+      maxLevel: recap.maxLevel,
+      ink: recap.stats.reduce((n, s) => n + s.inkCollected, 0),
+      coordsLocked: recap.maxLevel >= 2 && mission.first <= 2
+        ? coordsLockedRef.current
+        : undefined,
+    });
+  }, [mission, onMissionEnd, gameOver, recap]);
+
   // --- Game loop ----------------------------------------------------
   useEffect(() => {
     let raf: number | null = null;
@@ -1214,6 +1292,7 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
         && !l12BranchModalOpenRef.current
         && !coordPromptOpenRef.current
         && !isPaused
+        && !enteringRef.current
       ) step(dt);
       // Advance the touchdown-flourish clock regardless of pause
       // gates so the star-trails overlay animates smoothly.
@@ -1366,10 +1445,10 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
     const burstHits = updateBurstsAndCull(dt);
 
     // --- Spawn regular sprites -----------------------------------
-    spawnRegularSprites();
+    spawnRegularSprites(worldDir, effectiveThrottle, spec);
 
     // --- Collide + cull sprites ----------------------------------
-    collideAndCullSprites(burstHits, levelN);
+    collideAndCullSprites(burstHits, levelN, dt);
 
     // --- Rolling per-level score ----------------------------------
     updateRollingLevelScore(levelN);
@@ -1540,7 +1619,13 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
     return burstHits;
   }
 
-  function spawnRegularSprites() {
+  // Step-local values are passed in: these helpers live outside
+  // step(), so they cannot see its locals.
+  function spawnRegularSprites(
+    worldDir: number,
+    effectiveThrottle: number,
+    spec: ReturnType<typeof levelSpec>,
+  ) {
   if (worldDir > 0 && effectiveThrottle > 0.05 && spec.sprites) {
     // GIANT sprites — these fill the viewport so the writer can
     // actually see what they're dodging: big rocks 130–180 px,
@@ -1560,7 +1645,10 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
   }
   }
 
-  function collideAndCullSprites(burstHits: number, levelN: number) {
+  function collideAndCullSprites(burstHits: number, levelN: number, dt: number) {
+  const safe = size ?? { w: 1, h: 1 };
+  const shipPxX = shipXRef.current * safe.w;
+  const shipPxY = shipYRef.current * safe.h;
   const nextSprites: Sprite[] = [];
   let hudScoreDelta = 0;
   let hudLivesDelta = -burstHits;
@@ -1673,6 +1761,19 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
   const stuckOnCreature =
     (levelN === 5 || levelN === 6 || levelN === 11 || levelN === 12)
       && creaturesRef.current.length > 0;
+  // Mission mode: surviving the mission's last level ends the run as
+  // a clear. Mission 04 ends on Level 12's own touchdown below.
+  if (
+    mission &&
+    mission.last < LEVELS.length &&
+    levelN >= mission.last &&
+    !stuckOnCreature &&
+    levelTimerRef.current >= LEVEL_DURATION &&
+    !fatalMsgRef.current
+  ) {
+    triggerGameOver(MISSION_CLEARED);
+    return;
+  }
   if (
     !stuckOnCreature &&
     levelTimerRef.current >= LEVEL_DURATION &&
@@ -1695,7 +1796,7 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
       && creaturesRef.current.length === 0
       && !fatalMsgRef.current) {
     applyEliteLevelEndBonus(12);
-    triggerGameOver("Touchdown. Home coordinates matched.");
+    triggerGameOver(TOUCHDOWN);
   }
   }
 
@@ -3524,7 +3625,7 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
           <View
             pointerEvents="none"
             style={[
-              StyleSheet.absoluteFillObject,
+              StyleSheet.absoluteFill,
               { backgroundColor: "#EF4444", opacity: impactFlash },
             ]}
           />
@@ -3573,7 +3674,7 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
       {coordLockFlash ? (
         <View
           style={[
-            StyleSheet.absoluteFillObject,
+            StyleSheet.absoluteFill,
             { zIndex: 88, elevation: 88, alignItems: "center", justifyContent: "center" },
           ]}
           pointerEvents="none"
@@ -3658,7 +3759,7 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
       {coordPromptOpen && phase === "play" ? (
         <View
           style={[
-            StyleSheet.absoluteFillObject,
+            StyleSheet.absoluteFill,
             { zIndex: 90, elevation: 90 },
           ]}
           pointerEvents="box-none"
@@ -4045,10 +4146,10 @@ export default function SpaceCanvas({ state, onExit }: SpaceCanvasProps) {
       {/* Mission Replay — native card. The in-SVG rect was removed
           and the cockpit is pointerEvents="none", so the REPLAY /
           EXIT buttons inside <GameOverCard> catch taps directly. */}
-      {gameOver ? (
+      {gameOver && !mission ? (
         <View
           style={[
-            StyleSheet.absoluteFillObject,
+            StyleSheet.absoluteFill,
             { zIndex: 95, elevation: 95 },
           ]}
           pointerEvents="box-none"

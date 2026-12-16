@@ -47,7 +47,10 @@ import { LIVING_HEROES } from "@/src/games/salihub/heroes";
 import { feel, withFeel } from "@/src/games/salihub/feel";
 import { markEnteringGame, useGameIntro } from "@/src/games/salihub/intro";
 import { HERO, HeroArt } from "@/src/games/salihub/art";
+import { StartDoors, usePlayDoors } from "@/src/games/salihub/transition/entrance";
 import { getRuns as getSpaceRuns } from "@/src/games/space/highscores";
+import { takeMissionListRequest } from "@/src/games/space/missions";
+import { MissionSheet } from "@/src/games/space/missions-ui";
 import { getRuns as getAirRuns } from "@/src/games/air/highscores";
 import { getRuns as getLandRuns } from "@/src/games/land/highscores";
 import { getRuns as getInnardsRuns } from "@/src/games/innards/highscores";
@@ -363,6 +366,15 @@ export default function SalihubGameScreen() {
   const fontsReady = useHubFonts();
   const float = useFloat();
 
+  // Space: Play opens the mission list first. The play screen's
+  // "Missions" buttons come back here and reopen it.
+  const [missions, setMissions] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      if (takeMissionListRequest()) setMissions(true);
+    }, []),
+  );
+
   // Per-game forgiveness. Safe to call before `game` resolves.
   const forgiveness = useForgiveness(String(slug ?? ""));
 
@@ -412,6 +424,7 @@ export default function SalihubGameScreen() {
 
   // Soft 7-second theme, once per entry from the hub.
   useGameIntro(game?.slug);
+  const doors = usePlayDoors(game?.slug ?? "", game?.accent ?? "#000000");
 
   const [barH, setBarH] = useState(0);
   const onBarLayout = useCallback((e: LayoutChangeEvent) => {
@@ -799,9 +812,15 @@ export default function SalihubGameScreen() {
           {state === "play" ? (
             <Pressable
               onPress={() => {
-                feel("commit");
+                if (game.slug === "space") {
+                  feel("select");
+                  setMissions(true);
+                  return;
+                }
                 markEnteringGame(game.slug);
-                router.push(`/salihub/${game.slug}/play` as never);
+                doors.close(() =>
+                  router.push(`/salihub/${game.slug}/play` as never),
+                );
               }}
               accessibilityRole="button"
               accessibilityLabel={t(`${P}.a11yPlay`, { title: game.title })}
@@ -831,9 +850,10 @@ export default function SalihubGameScreen() {
                 </View>
                 <Pressable
                   onPress={() => {
-                    feel("tap");
                     markEnteringGame(game.slug);
-                    router.push(`/salihub/${game.slug}/play` as never);
+                    doors.close(() =>
+                      router.push(`/salihub/${game.slug}/play` as never),
+                    );
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={t(`${P}.a11yPreview`)}
@@ -885,6 +905,29 @@ export default function SalihubGameScreen() {
           )}
         </View>
       </View>
+      {missions && game.slug === "space" ? (
+        <MissionSheet
+          onClose={() => setMissions(false)}
+          onStart={(m, coords) => {
+            markEnteringGame(game.slug);
+            doors.close(() => {
+              setMissions(false);
+              router.push(
+                `/salihub/${game.slug}/play?mission=${m.n}&coords=${
+                  coords === true ? "1" : coords === false ? "0" : ""
+                }` as never,
+              );
+            });
+          }}
+        />
+      ) : null}
+      <StartDoors
+        slug={game.slug}
+        accent={game.accent}
+        p={doors.p}
+        amb={doors.amb}
+        busy={doors.busy}
+      />
     </View>
   );
 }
