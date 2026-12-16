@@ -28,7 +28,9 @@ import {
   type ViewStyle,
 } from "react-native";
 import Animated, {
+  Extrapolation,
   FadeIn,
+  interpolate,
   FadeOut,
   LinearTransition,
   useAnimatedStyle,
@@ -134,6 +136,22 @@ export default function EnvironmentScreen() {
   const sideR = Math.max(insets.right, wide ? 20 : 16);
 
   const [previewBox, setPreviewBox] = useState({ w: 0, h: 0 });
+  // Phone (upright) sticky preview: shrinks from full to ~55% while the
+  // settings scroll underneath it.
+  const scrollY = useSharedValue(0);
+  const heroH = useSharedValue(0);
+  const fullH = Math.min(width >= 600 ? 340 : 230, Math.max(170, height * 0.26));
+  const endH = Math.round(fullH * 0.55);
+  const stageAnim = useAnimatedStyle(() => ({
+    height: interpolate(scrollY.value - heroH.value, [0, fullH - endH], [fullH, endH], Extrapolation.CLAMP),
+  }));
+  const pageAnim = useAnimatedStyle(() => ({
+    transform: [
+      {
+        scale: interpolate(scrollY.value - heroH.value, [0, fullH - endH], [1, endH / fullH], Extrapolation.CLAMP),
+      },
+    ],
+  }));
   const onPreviewLayout = (e: LayoutChangeEvent) => {
     const { width: w, height: h } = e.nativeEvent.layout;
     if (Math.abs(w - previewBox.w) > 1 || Math.abs(h - previewBox.h) > 1)
@@ -262,6 +280,8 @@ export default function EnvironmentScreen() {
     Math.max(170, height * 0.26),
   );
   const maxW = 720;
+  const colStyle = { width: "100%" as const, maxWidth: maxW, alignSelf: "center" as const };
+  const phoneBox = { w: Math.min(width - sideL - 28, maxW), h: phonePreviewH };
   return (
     <View
       style={[
@@ -272,22 +292,41 @@ export default function EnvironmentScreen() {
       <AppHeader />
       <ScrollView
         contentContainerStyle={{ paddingBottom: 120, paddingLeft: sideL }}
+        // The preview pins under the header and shrinks as you scroll down
+        // to the settings, so every change stays in view while you make it.
+        stickyHeaderIndices={[1]}
+        scrollEventThrottle={16}
+        onScroll={(e) => {
+          scrollY.value = e.nativeEvent.contentOffset.y;
+        }}
       >
-        <View style={{ width: "100%", maxWidth: maxW, alignSelf: "center" }}>
+        <View
+          style={colStyle}
+          onLayout={(e) => {
+            heroH.value = e.nativeEvent.layout.height;
+          }}
+        >
           {hero}
-          <View
+        </View>
+        <View style={[colStyle, { backgroundColor: background.bg, paddingBottom: 8 }]}>
+          <Animated.View
             style={[
               styles.previewStage,
               {
-                height: phonePreviewH,
                 backgroundColor: BACKGROUNDS[background.key].tabBar,
+                alignItems: "center",
+                justifyContent: "center",
               },
+              stageAnim,
             ]}
             testID="env-preview-stage"
-            onLayout={onPreviewLayout}
           >
-            <LivePreview box={previewBox} bg={background.bg} />
-          </View>
+            <Animated.View style={[{ width: phoneBox.w, height: phoneBox.h }, pageAnim]}>
+              <LivePreview box={phoneBox} bg={background.bg} />
+            </Animated.View>
+          </Animated.View>
+        </View>
+        <View style={colStyle}>
           {summary}
           <View style={{ height: 14 }} />
           {cards}
