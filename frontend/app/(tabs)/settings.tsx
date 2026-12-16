@@ -7,7 +7,17 @@ import Feather from "@react-native-vector-icons/feather";
 import { useRouter } from "expo-router";
 import * as Updates from "expo-updates";
 import { useState } from "react";
-import { ActivityIndicator, Alert, Linking, Modal, Text, TouchableOpacity, View } from "react-native";
+import {
+  ActivityIndicator,
+  Alert,
+  Linking,
+  Modal,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+  useWindowDimensions,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/src/components/app-header";
@@ -19,13 +29,30 @@ import { iap, TIER_INFO } from "@/src/lib/iap";
 import { tierVersion } from "@/src/lib/tier";
 import { useLicense } from "@/src/lib/license";
 import { UpdatesStore, useUpdateReady } from "@/src/lib/updates-store";
+import * as themeModule from "@/src/theme";
 import { makeStyles, spacing, useTheme } from "@/src/theme";
 import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
+
+// MEE tokens (src/theme.ts `mee` when present, else the same values).
+const T: Record<string, string> = ((themeModule as any).mee ?? {}) as Record<string, string>;
+const M = {
+  orange: T.orange ?? "#D2642D",
+  orangeTint: T.orangeTint ?? "#FBE6D8",
+  orangeInk: T.orangeInk ?? "#8A3C17",
+  line: "#E9E2D8",
+};
+
+// Settings reads as one centred column; wide screens (phone held
+// sideways, iPad, tablets) keep it to a comfortable reading width and
+// stay clear of the notch / camera cut-out.
+const MAX_W = 760;
 
 export default function SettingsScreen() {
   const styles = useStyles();
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
+  const { width: winW, height: winH } = useWindowDimensions();
+  const short = winH < 500 && winW > winH;
   const router = useRouter();
   const ent = useEntitlements();
   const { bg } = useBackground();
@@ -132,8 +159,9 @@ export default function SettingsScreen() {
   return (
     <View style={[styles.container, { backgroundColor: bg, paddingTop: insets.top }]}>
       <AppHeader />
-      <ScrollView contentContainerStyle={{ paddingBottom: 120 }}>
-        <View style={styles.header}>
+      <ScrollView contentContainerStyle={{ paddingBottom: short ? 90 : 120, paddingLeft: insets.left }}>
+        <View style={{ width: "100%", maxWidth: MAX_W, alignSelf: "center", paddingRight: insets.right }}>
+        <View style={[styles.header, short && { paddingTop: spacing.sm }]}>
           <Text style={styles.eyebrow}>{t("settings.eyebrow")}</Text>
           <Text style={styles.title}>{t("settings.title")}</Text>
           <Text style={styles.subtitle}>{t("settings.subtitle")}</Text>
@@ -517,6 +545,7 @@ export default function SettingsScreen() {
             </Text>
           </TouchableOpacity>
         </View>
+        </View>
       </ScrollView>
 
       <Modal
@@ -554,8 +583,8 @@ const useStyles = makeStyles((colors) => ({
     gap: spacing.md,
     marginHorizontal: spacing.xl,
     padding: spacing.lg,
-    borderRadius: 6,
-    backgroundColor: colors.brandPrimary,
+    borderRadius: 22,
+    backgroundColor: M.orange,
   },
   upgradeIcon: {
     width: 40,
@@ -602,9 +631,11 @@ const useStyles = makeStyles((colors) => ({
     marginBottom: spacing.sm,
   },
   card: {
-    backgroundColor: colors.surfaceSecondary,
+    backgroundColor: "rgba(255,255,255,0.78)",
     marginHorizontal: spacing.xl,
-    borderRadius: 4,
+    borderRadius: 20,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: M.line,
     overflow: "hidden",
   },
   row: {
@@ -614,7 +645,7 @@ const useStyles = makeStyles((colors) => ({
     paddingVertical: spacing.md + 2,
     gap: spacing.md,
   },
-  rowDivider: { height: 0.5, backgroundColor: colors.divider, marginLeft: spacing.lg },
+  rowDivider: { height: StyleSheet.hairlineWidth, backgroundColor: M.line, marginLeft: 48 },
   rowLabel: { color: colors.onSurface, fontSize: 15, fontWeight: "500" },
   rowSubtitle: {
     color: colors.muted,
@@ -641,12 +672,10 @@ const useStyles = makeStyles((colors) => ({
     marginHorizontal: spacing.xl,
     marginTop: spacing.xl,
     padding: spacing.lg,
-    borderRadius: 4,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.brandPrimary,
-    backgroundColor: colors.brandTertiary,
+    borderRadius: 18,
+    backgroundColor: M.orangeTint,
   },
-  aboutText: { flex: 1, color: colors.onBrandTertiary, fontSize: 13, lineHeight: 19 },
+  aboutText: { flex: 1, color: M.orangeInk, fontSize: 13, lineHeight: 19 },
   aboutBold: { fontWeight: "700" },
   copyrightBox: {
     alignItems: "center",

@@ -629,6 +629,8 @@ export default function CoverOptionsScreen() {
           />
           <EditorScrollRail
             scrollRef={listRef}
+            showTicks={false}
+            alwaysVisible
             scrollY={scrollY}
             viewportH={viewportH}
             contentH={contentH}
