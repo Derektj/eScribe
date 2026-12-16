@@ -125,25 +125,44 @@ function launchPlayer(): AudioPlayer | null {
 export function warmLaunchSound() {
   launchPlayer();
 }
+// A Restart unmounts the old launch (which fades its sound out) and
+// mounts a new one that starts the same player. The old fade must
+// never pause the new run, so each fade is cancelled by the next play.
+let fadeId: ReturnType<typeof setInterval> | null = null;
+function cancelFade() {
+  if (fadeId != null) clearInterval(fadeId);
+  fadeId = null;
+}
 function playLaunch(fromMs: number) {
+  cancelFade();
   if (!gamesOn()) return;
   const p = launchPlayer();
   if (!p) return;
   try {
+    p.pause();
     p.volume = 0.9;
-    p.seekTo(fromMs / 1000);
-    p.play();
+    const start = () => {
+      try {
+        p.play();
+      } catch {}
+    };
+    const seek = p.seekTo(fromMs / 1000) as unknown;
+    if (seek && typeof (seek as Promise<void>).then === "function") {
+      (seek as Promise<void>).then(start, start);
+    } else start();
   } catch {}
 }
 function fadeLaunch() {
   const p = player;
   if (!p) return;
+  cancelFade();
   let v = p.volume;
   const id = setInterval(() => {
     v -= 0.09;
     try {
       if (v <= 0) {
         clearInterval(id);
+        if (fadeId === id) fadeId = null;
         p.pause();
         p.volume = 0.9;
       } else p.volume = v;
@@ -151,6 +170,7 @@ function fadeLaunch() {
       clearInterval(id);
     }
   }, 30);
+  fadeId = id;
 }
 
 // ------------------------------------------------------------ art

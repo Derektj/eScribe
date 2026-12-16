@@ -20,6 +20,7 @@
 // recalibrate, haptics, level select, restart and exit. Portrait
 // pauses the game and asks to rotate.
 
+import Feather from "@react-native-vector-icons/feather";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFonts } from "expo-font";
 import { DeviceMotion } from "expo-sensors";
@@ -30,6 +31,7 @@ import React, {
   useEffect,
   useImperativeHandle,
   useMemo,
+  useRef,
   useState,
 } from "react";
 import {
@@ -59,6 +61,7 @@ import {
   setHapticsEnabled,
 } from "@/src/games/space/haptics";
 import { sendAction, setStick, useSpaceTelemetry } from "./bus";
+import { engineThrottle, startEngine, stopEngine } from "./engine-sound";
 
 type HudState = { score: number; lives: number };
 /** The game reports its score every frame: only re-render on a change. */
@@ -161,29 +164,23 @@ class PadCtl {
     this.onMove = onMove;
     this.onRelease = onRelease;
   }
-  private sx = 0;
-  private sy = 0;
   private moved = false;
+  // Relative drag (like a real thumbstick): the knob follows the
+  // finger's movement from where it touched down. Touch positions
+  // inside the pad are not used, because on a phone they are measured
+  // from whichever child view was touched (the knob), which made the
+  // rocket jump.
   pan: PanResponderInstance = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: (e) => {
-      this.sx = e.nativeEvent.locationX;
-      this.sy = e.nativeEvent.locationY;
+    onPanResponderGrant: () => {
       this.moved = false;
-      // Touching down off-centre steers at once.
-      const dx = this.sx - this.radius;
-      const dy = this.sy - this.radius;
-      if (Math.hypot(dx, dy) > this.radius * 0.38) {
-        this.moved = true;
-        this.onMove(dx, dy);
-      }
     },
     onPanResponderMove: (_e, g) => {
-      if (Math.abs(g.dx) + Math.abs(g.dy) > 6) this.moved = true;
-      if (!this.moved) return;
-      this.onMove(this.sx - this.radius + g.dx, this.sy - this.radius + g.dy);
+      if (!this.moved && Math.abs(g.dx) + Math.abs(g.dy) < 4) return;
+      this.moved = true;
+      this.onMove(g.dx * 1.15, g.dy * 1.15);
     },
     onPanResponderRelease: () => this.onRelease(this.moved),
     onPanResponderTerminate: () => this.onRelease(true),
@@ -192,43 +189,47 @@ class PadCtl {
 
 class SliderCtl {
   height = 160;
+  value = 0.55;
   onValue: (v: number) => void = () => {};
-  sync(height: number, onValue: (v: number) => void) {
+  sync(height: number, value: number, onValue: (v: number) => void) {
     this.height = height;
+    this.value = value;
     this.onValue = onValue;
   }
-  private sy = 0;
+  private start = 0;
+  // Relative drag from the current value, like a real throttle lever
+  // (touch positions are measured from the touched child view).
   pan: PanResponderInstance = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: (e) => {
-      this.sy = e.nativeEvent.locationY;
-      this.onValue(1 - this.sy / this.height);
+    onPanResponderGrant: () => {
+      this.start = this.value;
     },
     onPanResponderMove: (_e, g) => {
-      this.onValue(1 - (this.sy + g.dy) / this.height);
+      this.onValue(this.start - g.dy / this.height);
     },
   });
 }
 
 class SensCtl {
   width = 140;
+  value = 0.5;
   onValue: (v: number) => void = () => {};
-  sync(width: number, onValue: (v: number) => void) {
+  sync(width: number, value: number, onValue: (v: number) => void) {
     this.width = width;
+    this.value = value;
     this.onValue = onValue;
   }
-  private sx = 0;
+  private start = 0;
   pan: PanResponderInstance = PanResponder.create({
     onStartShouldSetPanResponder: () => true,
     onMoveShouldSetPanResponder: () => true,
     onPanResponderTerminationRequest: () => false,
-    onPanResponderGrant: (e) => {
-      this.sx = e.nativeEvent.locationX;
-      this.onValue(this.sx / this.width);
+    onPanResponderGrant: () => {
+      this.start = this.value;
     },
-    onPanResponderMove: (_e, g) => this.onValue((this.sx + g.dx) / this.width),
+    onPanResponderMove: (_e, g) => this.onValue(this.start + g.dx / this.width),
   });
 }
 
@@ -326,6 +327,26 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
     const choiceOpen = prefsLoaded && prefs.mode == null && !entering;
     const paused =
       userPaused || choiceOpen || calibrating || portrait || entering;
+
+    // ---- engine sound: runs while flying, follows the throttle.
+    const throttleNow = useRef(throttle);
+    useEffect(() => {
+      throttleNow.current = throttle;
+      engineThrottle(throttle);
+    }, [throttle]);
+    const flying = prefsLoaded && !paused && hud.lives > 0;
+    useEffect(() => {
+      if (!flying) {
+        stopEngine();
+        return;
+      }
+      // A beat after take-over so it never overlaps the launch.
+      const t = setTimeout(() => startEngine(throttleNow.current), 500);
+      return () => {
+        clearTimeout(t);
+        stopEngine();
+      };
+    }, [flying]);
 
     // Publish one snapshot per change, exactly like the MGC console.
     useEffect(() => {
@@ -494,7 +515,7 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
     const floor = throttleFloor ? throttleFloor(level) : 0;
     useEffect(() => {
       let last = -1;
-      thr.sync(TH_H, (v) => {
+      thr.sync(TH_H, throttle, (v) => {
         let n = Math.max(0, Math.min(1, v));
         // Detent onto the level's floor when close.
         if (floor > 0 && Math.abs(n - floor) < 0.05) n = floor;
@@ -503,12 +524,12 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
         last = pct;
         setThrottle(Math.round(n * 100) / 100);
       });
-    }, [thr, TH_H, floor]);
+    }, [thr, TH_H, floor, throttle]);
 
     // ---- sensitivity slider (pause)
     const [sensCtl] = useState(() => new SensCtl());
     useEffect(() => {
-      sensCtl.sync(140, (v) => {
+      sensCtl.sync(140, prefs.sens, (v) => {
         const n = Math.round(Math.max(0, Math.min(1, v)) * 20) / 20;
         if (n !== prefs.sens) savePrefs({ ...prefs, sens: n });
       });
@@ -1270,7 +1291,24 @@ function PausePanel({
   );
   return (
     <View style={[StyleSheet.absoluteFill, styles.dim]}>
+      {/* Tapping anywhere outside the panel resumes. */}
+      <Pressable
+        style={StyleSheet.absoluteFill}
+        onPress={onResume}
+        accessibilityLabel="Close pause menu"
+        testID="space-pause-scrim"
+      />
       <View style={styles.panel}>
+        <Pressable
+          onPress={onResume}
+          hitSlop={10}
+          style={styles.closeX}
+          accessibilityRole="button"
+          accessibilityLabel="Close"
+          testID="space-pause-close"
+        >
+          <Feather name="x" size={18} color="rgba(255,255,255,0.8)" />
+        </Pressable>
         <Text
           allowFontScaling={false}
           style={[styles.panelEyebrow, ff(F.semi)]}
@@ -1747,6 +1785,20 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     zIndex: 80,
     elevation: 80,
+  },
+  closeX: {
+    position: "absolute",
+    top: 10,
+    right: 10,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: "rgba(255,255,255,0.08)",
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(255,255,255,0.18)",
+    zIndex: 2,
   },
   panel: {
     width: 560,
