@@ -1232,6 +1232,8 @@ export default function DriveScreen() {
               ) : null}
               <EditorScrollRail
                 scrollRef={listRef}
+                showTicks={false}
+                alwaysVisible
                 scrollY={scrollY}
                 viewportH={viewportH}
                 contentH={contentH}

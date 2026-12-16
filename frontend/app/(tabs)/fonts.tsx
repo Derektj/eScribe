@@ -212,6 +212,9 @@ export default function FontsScreen() {
   // This page always wears the app's orange, whatever the version tint.
   const colors = useMemo<ThemeColors>(() => ({ ...themeColors, ...ORANGE }), [themeColors]);
   const styles = useMemo(() => stylesFor(colors), [colors]);
+  const { width: winW, height: winH } = useWindowDimensions();
+  // Short landscape phone: fold the header into fewer rows.
+  const compact = winW > winH && winH < 520;
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const tabBarHeight = useBottomTabBarHeight() ?? 0;
@@ -528,12 +531,13 @@ export default function FontsScreen() {
     <View style={[styles.container, { backgroundColor: bg, paddingTop: insets.top }]}>
       <AppHeader />
 
-      {/* ── Fixed top: title + switch ── */}
-      <View style={styles.top}>
+      {/* ── Fixed top: title + switch (one row on short landscape) ── */}
+      <View style={[styles.top, compact && styles.topCompact]}>
         <View>
-          <Text style={styles.eyebrow}>STEP 3</Text>
-          <Text style={styles.pageTitle}>Fonts & page</Text>
+          {compact ? null : <Text style={styles.eyebrow}>STEP 3</Text>}
+          <Text style={[styles.pageTitle, compact && styles.pageTitleCompact]}>Fonts & page</Text>
         </View>
+        <View style={compact ? { flex: 1, maxWidth: 420, marginLeft: "auto" } : undefined}>
         <Segmented
           value={tab}
           onChange={(t) => {
@@ -546,11 +550,13 @@ export default function FontsScreen() {
             { key: "page", label: "Page & size", icon: "file" },
           ]}
         />
+        </View>
       </View>
 
       {tab === "fonts" ? (
         <Animated.View key="fonts" entering={FadeIn.duration(180)} style={{ flex: 1 }}>
-          <View style={styles.tools}>
+          <View style={compact ? styles.toolsRowCompact : undefined}>
+          <View style={[styles.tools, compact && styles.toolsCompact]}>
             <SearchBar
               value={search}
               onChange={setSearch}
@@ -562,7 +568,7 @@ export default function FontsScreen() {
               }}
             />
           </View>
-          <View style={styles.catWrap}>
+          <View style={[styles.catWrap, compact && { flex: 1 }]}>
             <ScrollView
               horizontal
               showsHorizontalScrollIndicator={false}
@@ -613,6 +619,7 @@ export default function FontsScreen() {
               })}
             </ScrollView>
           </View>
+          </View>
 
           <View style={{ flex: 1 }}>
             <Animated.FlatList
@@ -639,6 +646,8 @@ export default function FontsScreen() {
             />
             <EditorScrollRail
               scrollRef={listRef}
+              showTicks={false}
+              alwaysVisible
               scrollY={scrollY}
               viewportH={viewportH}
               contentH={contentH}
@@ -1396,29 +1405,27 @@ function PagePanel({
   );
   const paper = papers.find((p) => p.id === prefs.monogramPaperId) ?? null;
 
-  const { width: screenW } = useWindowDimensions();
+  const { width: winW, height: winH } = useWindowDimensions();
+  // Side-by-side when the screen is wide and not tall (landscape phones,
+  // tablets turned sideways).
+  const side = winW > winH && winW >= 700;
+  const [stageH, setStageH] = useState(0);
+  const screenW = side ? Math.min(winW * 0.58, 700) : winW;
   const sampleW = Math.round(Math.min(700, screenW) - SIDE * 2 - 34);
   const densityScale = DENSITY_SCALE[prefs.density];
 
-  return (
-    <Animated.ScrollView
-      ref={scrollRef}
-      onScroll={onScroll}
-      scrollEventThrottle={16}
-      stickyHeaderIndices={[0]}
-      contentContainerStyle={[localStyles.pageScroll, { paddingBottom: bottomPad }]}
-      showsVerticalScrollIndicator={false}
-    >
-      <View style={{ backgroundColor: bg, paddingBottom: 6 }} testID="fonts-live-page">
-        <LivePage
-          page={prefs.pageSize}
-          size={prefs.fontSize}
-          density={densityScale}
-          paperId={paper?.id ?? null}
-          scrollY={scrollY}
-        />
-      </View>
-
+  const live = (
+    <LivePage
+      page={prefs.pageSize}
+      size={prefs.fontSize}
+      density={densityScale}
+      paperId={paper?.id ?? null}
+      scrollY={scrollY}
+      stageH={side ? stageH : undefined}
+    />
+  );
+  const controls = (
+    <>
       <View
         style={localStyles.panel}
         onLayout={(e) => {
@@ -1587,6 +1594,47 @@ function PagePanel({
           Saved automatically. Used for every new document.
         </Text>
       </View>
+    </>
+  );
+
+  if (side) {
+    // Landscape and tablets: the page sits on the left, the controls
+    // scroll on the right, so both are always in view.
+    return (
+      <View style={localStyles.sideWrap}>
+        <View
+          style={localStyles.sideStage}
+          onLayout={(e) => setStageH(Math.round(e.nativeEvent.layout.height))}
+          testID="fonts-live-page"
+        >
+          {stageH > 0 ? live : null}
+        </View>
+        <Animated.ScrollView
+          ref={scrollRef}
+          onScroll={onScroll}
+          scrollEventThrottle={16}
+          contentContainerStyle={[localStyles.pageScroll, localStyles.sideScroll, { paddingBottom: bottomPad }]}
+          showsVerticalScrollIndicator={false}
+        >
+          {controls}
+        </Animated.ScrollView>
+      </View>
+    );
+  }
+
+  return (
+    <Animated.ScrollView
+      ref={scrollRef}
+      onScroll={onScroll}
+      scrollEventThrottle={16}
+      stickyHeaderIndices={[0]}
+      contentContainerStyle={[localStyles.pageScroll, { paddingBottom: bottomPad }]}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={{ backgroundColor: bg, paddingBottom: 6 }} testID="fonts-live-page">
+        {live}
+      </View>
+      {controls}
     </Animated.ScrollView>
   );
 }
@@ -1616,12 +1664,15 @@ function LivePage({
   density,
   paperId,
   scrollY,
+  stageH,
 }: {
   page: PageSize;
   size: number;
   density: number;
   paperId: string | null;
   scrollY: SharedValue<number>;
+  /** Fixed stage height (side-by-side layout): no shrink on scroll. */
+  stageH?: number;
 }) {
   const { wMm, hMm, marginMm, pitchMm } = pageMath(page, size, density);
   const pxPerMm = LIVE_PAGE_H / hMm;
@@ -1630,12 +1681,22 @@ function LivePage({
   const bodyTop = marginMm * pxPerMm + pitch * 2.6; // after a heading
   const lines = Math.max(1, Math.floor((LIVE_PAGE_H - bodyTop - marginMm * pxPerMm) / pitch));
 
+  const fixedH = stageH ?? 0;
+  const fixedScale = fixedH > 0 ? Math.min(1.4, (fixedH - 28) / LIVE_PAGE_H) : 1;
   const stage = useAnimatedStyle(() => ({
-    height: interpolate(scrollY.value, [0, STAGE_H - STAGE_MIN], [STAGE_H, STAGE_MIN], "clamp"),
+    height:
+      fixedH > 0
+        ? fixedH
+        : interpolate(scrollY.value, [0, STAGE_H - STAGE_MIN], [STAGE_H, STAGE_MIN], "clamp"),
   }));
   const shrink = useAnimatedStyle(() => ({
     transform: [
-      { scale: interpolate(scrollY.value, [0, STAGE_H - STAGE_MIN], [1, (STAGE_MIN - 20) / LIVE_PAGE_H], "clamp") },
+      {
+        scale:
+          fixedH > 0
+            ? fixedScale
+            : interpolate(scrollY.value, [0, STAGE_H - STAGE_MIN], [1, (STAGE_MIN - 20) / LIVE_PAGE_H], "clamp"),
+      },
     ],
   }));
 
@@ -2131,11 +2192,15 @@ const stylesFor = (colors: ThemeColors) =>
   StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.surface },
     top: { paddingHorizontal: SIDE, paddingTop: 10, paddingBottom: 6, gap: 12 },
+    topCompact: { flexDirection: "row", alignItems: "center", gap: 16, paddingTop: 4, paddingBottom: 2 },
+    pageTitleCompact: { fontSize: 22 },
+    toolsRowCompact: { flexDirection: "row", alignItems: "center" },
+    toolsCompact: { width: "42%", maxWidth: 420, paddingTop: 0, paddingRight: 0 },
     eyebrow: { color: colors.brandPrimary, fontSize: 11, fontWeight: "800", letterSpacing: 2, marginBottom: 2 },
     pageTitle: { color: colors.onSurface, fontSize: 28, fontWeight: "800", letterSpacing: -0.8 },
 
     tools: { paddingHorizontal: SIDE, paddingTop: 6 },
-    catWrap: { height: 52, justifyContent: "center" },
+    catWrap: { height: 52, justifyContent: "center", flexShrink: 1 },
     catScroll: { flexGrow: 0 },
     catRow: { paddingHorizontal: SIDE, gap: 8, alignItems: "center" },
     cat: {
@@ -2413,6 +2478,9 @@ const localStyles = StyleSheet.create({
   eye: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center", borderWidth: 1, marginLeft: "auto" as any },
 
   // Page & size
+  sideWrap: { flex: 1, flexDirection: "row" },
+  sideStage: { width: "40%", maxWidth: 460, marginLeft: SIDE, marginVertical: 10, borderRadius: 24, overflow: "hidden" },
+  sideScroll: { paddingTop: 10, maxWidth: 640 },
   pageScroll: { paddingHorizontal: SIDE, paddingTop: 10, gap: 14, width: "100%", maxWidth: 760, alignSelf: "center" },
   panel: {
     padding: 16,

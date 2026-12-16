@@ -51,6 +51,11 @@ interface Props {
   accent?: string;
   /** Reading-theme text colour (keeps the track legible on dark). */
   ink?: string;
+  /** Draw heading tick marks beside the track (editor only; list pages
+   *  keep a clean rail and still name the section in the bubble). */
+  showTicks?: boolean;
+  /** Keep the rail faintly visible at rest instead of fading back. */
+  alwaysVisible?: boolean;
 }
 
 const PAD = 10;
@@ -65,12 +70,14 @@ function EditorScrollRailBase({
   pageBreaks,
   accent,
   ink = "#1C1C1A",
+  showTicks = true,
+  alwaysVisible = false,
 }: Props) {
   const { colors } = useTheme();
   const brand = accent ?? colors.brandPrimary;
   const trackH = Math.max(0, viewportH - PAD * 2);
   const scrollable = Math.max(1, contentH - viewportH);
-  const enabled = contentH > viewportH + 40 && trackH > 80;
+  const enabled = contentH > viewportH + 8 && trackH > 80;
   const thumbH = Math.max(44, Math.min(trackH, (viewportH / Math.max(1, contentH)) * trackH));
   const maxThumb = Math.max(1, trackH - thumbH);
 
@@ -155,7 +162,7 @@ function EditorScrollRailBase({
     });
 
   const railStyle = useAnimatedStyle(() => ({
-    opacity: 0.6 + 0.4 * Math.max(active.value, awake.value),
+    opacity: (alwaysVisible ? 0.75 : 0.6) + (alwaysVisible ? 0.25 : 0.4) * Math.max(active.value, awake.value),
   }));
   const trackStyle = useAnimatedStyle(() => ({
     width: 4 + active.value * 4,
@@ -175,11 +182,11 @@ function EditorScrollRailBase({
 
   const ticks = useMemo(
     () =>
-      headings.slice(0, 80).map((h) => ({
+      (showTicks ? headings : []).slice(0, 80).map((h) => ({
         top: PAD + Math.min(1, Math.max(0, h.y / Math.max(1, contentH))) * trackH,
         w: h.level === 1 ? 10 : h.level === 2 ? 7 : 5,
       })),
-    [headings, contentH, trackH],
+    [headings, contentH, trackH, showTicks],
   );
 
   if (!enabled) return null;
