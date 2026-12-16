@@ -39,6 +39,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
@@ -241,6 +242,9 @@ function rowHeight(r: Row) {
 
 export default function DocumentsScreen() {
   useRestorePortraitOnFocus();
+  const { width: winW, height: winH } = useWindowDimensions();
+  // Short landscape phone: header scrolls with the list.
+  const compact = winW > winH && winH < 520;
   const { colors: themeColors } = useTheme();
   // This page always wears the app's orange, whatever the version tint.
   const colors = useMemo<ThemeColors>(() => ({ ...themeColors, ...ORANGE }), [themeColors]);
@@ -790,11 +794,7 @@ export default function DocumentsScreen() {
     }
   };
 
-  return (
-    <View style={[styles.container, { backgroundColor: bg, paddingTop: insets.top }]}>
-      <AppHeader />
-
-      {/* ── Fixed top: title, search, switch ── */}
+  const topBlock = (
       <View style={styles.top}>
         {selectionMode ? (
           <Animated.View entering={FadeIn.duration(180)} style={styles.selectionBar} testID="documents-selection-bar">
@@ -883,6 +883,16 @@ export default function DocumentsScreen() {
           ]}
         />
       </View>
+  );
+
+  return (
+    <View style={[styles.container, { backgroundColor: bg, paddingTop: insets.top }]}>
+      <AppHeader />
+
+      {/* ── Top: title, search, switch. Fixed on tall screens; on short
+           landscape phones it scrolls away with the list so the documents
+           get the whole height. ── */}
+      {compact ? null : topBlock}
 
       {/* ── List + slim rail ── */}
       <View style={styles.listWrap}>
@@ -899,7 +909,16 @@ export default function DocumentsScreen() {
           keyboardDismissMode="on-drag"
           onLayout={(e: LayoutChangeEvent) => setViewportH(e.nativeEvent.layout.height)}
           onContentSizeChange={(_w: number, h: number) => setContentH(h)}
-          ListHeaderComponent={listHeader}
+          ListHeaderComponent={
+            compact ? (
+              <>
+                {topBlock}
+                {listHeader}
+              </>
+            ) : (
+              listHeader
+            )
+          }
           ListEmptyComponent={emptyState}
           contentContainerStyle={styles.listContent}
           style={styles.list}
@@ -912,6 +931,8 @@ export default function DocumentsScreen() {
         />
         <EditorScrollRail
           scrollRef={listRef}
+          showTicks={false}
+          alwaysVisible
           scrollY={scrollY}
           viewportH={viewportH}
           contentH={contentH}
