@@ -139,6 +139,10 @@ export function stationeryPaginateScript(opts: {
       host.appendChild(cur);
       pages.push(cur);
     }
+    // A cover page always gets a page of its own.
+    function isCover(el) {
+      return el.matches && el.matches('section.mee-cover:not(.mee-cover-frame)');
+    }
     function used() { return cur.getBoundingClientRect().height; }
     function forcesBreakBefore(el) {
       var s = (el.getAttribute && el.getAttribute('style')) || '';
@@ -263,6 +267,13 @@ export function stationeryPaginateScript(opts: {
       }
       if (node.nodeType !== 1) continue;
       if (node.classList && (node.classList.contains('mee-stationery') || node.classList.contains('mee-cover-tools'))) continue;
+      if (isCover(node)) {
+        if (cur.childNodes.length) newPage();
+        cur.appendChild(node);
+        cur.__meeCover = true;
+        if (queue.length) newPage();
+        continue;
+      }
       if (forcesBreakBefore(node) && cur.childNodes.length) newPage();
       cur.appendChild(node);
       if (used() > BUDGET) {
@@ -283,7 +294,9 @@ export function stationeryPaginateScript(opts: {
       }
       if (forcesBreakAfter(node) && queue.length) newPage();
     }
-    var out = pages.map(function (pg) { return pg.innerHTML; }).filter(function (h, i, a) { return h.trim() || a.length === 1; });
+    var out = pages
+      .map(function (pg) { return { html: pg.innerHTML, cover: !!pg.__meeCover }; })
+      .filter(function (pg, i, a) { return pg.html.trim() || a.length === 1; });
     document.body.removeChild(host);
     post({ req: req, pages: out });
   } catch (e) {
@@ -294,9 +307,14 @@ export function stationeryPaginateScript(opts: {
 }
 
 /** Printable HTML: one framed sheet per page, text inside the frame. */
+export type PrintPage = { html: string; cover?: boolean };
+
+const COVER_W = 940; // covers are designed 940px wide
+
 export function buildStationeryPrintHtml(opts: {
-  paperId: string;
-  pages: string[];
+  /** The paper for text pages, or null for plain white pages. */
+  paperId: string | null;
+  pages: (PrintPage | string)[];
   pageSize: string;
   title: string;
   fontFamily: string;
@@ -304,9 +322,14 @@ export function buildStationeryPrintHtml(opts: {
   pageNumbers?: boolean;
 }): string {
   const spec = sheetSpec(opts.pageSize);
-  const colors = stationeryColors(opts.paperId);
-  const frame = stationerySvg(opts.paperId, { width: spec.w, height: spec.h });
-  const frameUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(frame)}`;
+  const colors = opts.paperId
+    ? stationeryColors(opts.paperId)
+    : { paper: "#FFFFFF", ink: "#1C1C1A", accent: "#C9C7BE", deep: "#4D4B46" };
+  const frameUrl = opts.paperId
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stationerySvg(opts.paperId, { width: spec.w, height: spec.h }))}`
+    : "";
+  const coverK = spec.w / COVER_W;
+  const coverH = Math.round(spec.h / coverK);
   const css = stationeryContentCss({
     fontFamily: opts.fontFamily,
     fontSize: opts.fontSize,
@@ -319,13 +342,25 @@ export function buildStationeryPrintHtml(opts: {
   const google = fam.replace(/\s+/g, "+");
   const n = opts.pages.length;
   const sheets = opts.pages
-    .map(
-      (html, i) =>
-        `<div class="sheet${i === n - 1 ? " last" : ""}"><img class="frame" alt="" src="${frameUrl}"/>` +
+    .map((pg, i) => {
+      const { html, cover } = typeof pg === "string" ? { html: pg, cover: false } : pg;
+      const last = i === n - 1 ? " last" : "";
+      if (cover) {
+        // The cover fills the whole page with no paper: laid out at its
+        // 940px design width and zoomed to the page (zoom, not transform,
+        // so print never cuts it at the page edge).
+        return (
+          `<div class="sheet cover${last}"><div class="cover-fit" style="width:${COVER_W}px;height:${coverH - 1}px;zoom:${coverK.toFixed(5)};">${html}</div></div>`
+        );
+      }
+      return (
+        `<div class="sheet${last}">` +
+        (frameUrl ? `<img class="frame" alt="" src="${frameUrl}"/>` : "") +
         `<div class="mee-pc content">${html}</div>` +
         (opts.pageNumbers ? `<div class="num">${i + 1}</div>` : "") +
-        `</div>`,
-    )
+        `</div>`
+      );
+    })
     .join("\n");
   return `<!doctype html>
 <html><head><meta charset="utf-8"/>
@@ -338,6 +373,10 @@ html, body { margin: 0; padding: 0; background: ${colors.paper}; -webkit-print-c
 .sheet { position: relative; width: ${spec.w}px; height: ${spec.h - 1}px; overflow: hidden; background: ${colors.paper};
   page-break-after: always; break-after: page; page-break-inside: avoid; break-inside: avoid; }
 .sheet.last { page-break-after: auto; break-after: auto; }
+.sheet.cover { background: #FFFFFF; }
+.cover-fit { position: absolute; left: 0; top: 0; overflow: hidden; }
+.cover-fit > section, .cover-fit > .mee-cover { width: 100% !important; max-width: none !important; height: 100% !important;
+  min-height: 0 !important; margin: 0 !important; box-sizing: border-box; page-break-after: auto !important; aspect-ratio: auto !important; }
 .frame { position: absolute; left: 0; top: 0; width: ${spec.w}px; height: ${spec.h}px; }
 .content { position: absolute; left: ${spec.padX}px; top: ${spec.padY}px; width: ${spec.contentW}px; }
 .num { position: absolute; left: 0; right: 0; bottom: ${Math.round(spec.padY * 0.45)}px; text-align: center;

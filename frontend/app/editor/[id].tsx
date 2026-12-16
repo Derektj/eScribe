@@ -988,9 +988,14 @@ export default function EditorScreen() {
     docTitle: string,
   ): Promise<{ html: string; pointsW: number; pointsH: number } | null> => {
     const paperId = stationeryRef.current;
-    if (!paperId || isWeb) return null;
+    // Documents with a cover page use this path too, so the cover gets a
+    // whole page of its own in every export.
+    const hasCover = /<section[^>]*class="[^"]*\bmee-cover\b(?![^"]*mee-cover-frame)/i.test(bodyHtml);
+    if ((!paperId && !hasCover) || isWeb) return null;
     const spec = sheetSpec(prefs.pageSize);
-    const c = stationeryColors(paperId);
+    const c = paperId
+      ? stationeryColors(paperId)
+      : { paper: "#FFFFFF", ink: "#1C1C1A", accent: "#C9C7BE", deep: "#4D4B46" };
     const css = stationeryContentCss({
       fontFamily,
       fontSize,

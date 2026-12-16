@@ -97,7 +97,7 @@ export function stripDocLegend(html: string): string {
     .replace(/\s+data-mee-edit-request="[^"]*"/gi, "")
     // Editor-only marks from writing-surface.ts: the table cell holding
     // the caret, and tables that scroll sideways on a phone.
-    .replace(/\s+data-mee-(?:cell|wide|fit|flow)="[^"]*"/gi, "");
+    .replace(/\s+data-mee-(?:cell|wide|fit|flow|bleed|bleed-end)="[^"]*"/gi, "");
   // Also unwrap any density-tagged classes added as transient scopes
   // (they live on the writer's actual blocks, not injected siblings).
   out = out.replace(

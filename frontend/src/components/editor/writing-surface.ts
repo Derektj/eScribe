@@ -284,6 +284,24 @@ html.mee-st .pell-content .mee-page-break-marker {
   background: transparent !important;
   box-shadow: none !important;
 }
+/* A cover page is its own sheet: it fills the page edge to edge, page
+   shaped, and gets no paper (the sheets script leaves it plain). */
+html.mee-st .pell-content > section.mee-cover[data-mee-bleed] {
+  max-width: none !important;
+  width: auto !important;
+  margin-left: calc(-1 * var(--mee-pad-x)) !important;
+  margin-right: calc(-1 * var(--mee-pad-x)) !important;
+  aspect-ratio: 816 / 1056 !important;
+  box-sizing: border-box;
+}
+html.mee-st .pell-content > section.mee-cover[data-mee-bleed="top"] { margin-top: calc(-1 * (var(--mee-frame-y) + 4px)) !important; }
+html.mee-st .pell-content > section.mee-cover[data-mee-bleed="mid"] { margin-top: calc(-1 * (var(--mee-frame-y) + 6px)) !important; }
+html.mee-st .pell-content > section.mee-cover[data-mee-bleed-end] { margin-bottom: calc(-1 * (var(--mee-frame-y) + 8px)) !important; }
+html.mee-st .pell-content > .mee-cover-tools {
+  position: absolute; left: var(--mee-pad-x); right: var(--mee-pad-x); z-index: 3; margin: 10px auto 0 !important;
+}
+html.mee-st .pell-content > .mee-cover-tools .mee-ct-label { background: rgba(255,255,255,0.85); padding: 4px 8px; border-radius: 999px; }
+#mee-sheets .mee-sheet.mee-sheet-cover { background: transparent; background-image: none !important; box-shadow: 0 6px 18px rgba(0,0,0,0.10); }
 #mee-sheets { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 0; pointer-events: none; }
 #mee-sheets .mee-sheet {
   position: absolute;
@@ -770,6 +788,25 @@ export const STATIONERY_SCRIPT = `(() => {
       var r = el.getBoundingClientRect();
       var top = r.top + y0;
       var bottom = r.bottom + y0;
+      // Cover pages: mark how each one meets its sheet so CSS can let it
+      // fill the sheet edge to edge.
+      var covers = [];
+      Array.prototype.forEach.call(el.children, function (c) {
+        if (!c.matches || !c.matches('section.mee-cover:not(.mee-cover-frame)')) return;
+        var prev = c.previousElementSibling;
+        while (prev && (prev.classList.contains('mee-cover-tools') || prev.classList.contains('mee-stationery') || prev.classList.contains('mee-running-header'))) prev = prev.previousElementSibling;
+        var next = c.nextElementSibling;
+        var bleed = !prev ? 'top' : prev.classList.contains('mee-page-break-marker') ? 'mid' : '';
+        if (bleed) { if (c.getAttribute('data-mee-bleed') !== bleed) c.setAttribute('data-mee-bleed', bleed); }
+        else if (c.hasAttribute('data-mee-bleed')) c.removeAttribute('data-mee-bleed');
+        var end = next && next.classList.contains('mee-page-break-marker');
+        if (end && bleed) c.setAttribute('data-mee-bleed-end', '1'); else c.removeAttribute('data-mee-bleed-end');
+        if (bleed) covers.push(c);
+      });
+      r = el.getBoundingClientRect();
+      top = r.top + y0;
+      bottom = r.bottom + y0;
+      var coverTops = covers.map(function (c) { return c.getBoundingClientRect().top + y0; });
       var cuts = Array.prototype.slice.call(el.querySelectorAll('.mee-page-break-marker'))
         .map(function (m) { var b = m.getBoundingClientRect(); return [b.top + y0, b.bottom + y0]; })
         .filter(function (c) { return c[1] > c[0]; })
@@ -793,6 +830,9 @@ export const STATIONERY_SCRIPT = `(() => {
         d.style.top = sp[0] + 'px';
         d.style.width = r.width + 'px';
         d.style.height = h + 'px';
+        var isCover = coverTops.some(function (t) { return t >= sp[0] - 12 && t <= sp[0] + 12; });
+        d.classList.toggle('mee-sheet-cover', isCover);
+        if (isCover) return;
         // The paper is drawn by React Native for each sheet size
         // (rounded, so typing does not redraw it every line).
         var key = w + 'x' + (Math.round(h / 24) * 24);
