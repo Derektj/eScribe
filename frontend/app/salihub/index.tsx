@@ -120,6 +120,9 @@ const COMPACT_BELOW = 640;
 // card, not a flash. Return visits in a session build faster.
 const LOADER_HOLD_MS = { first: 450, again: 250 };
 let loaderSeenThisSession = false;
+// Settled wheel size per screen size ("390x844"), kept for the app
+// session so the wheel is always the same size in each orientation.
+const WHEEL_BY_SCREEN = new Map<string, number>();
 const SHORT_BELOW = 560;
 const SHORT_WHEEL = 280;
 
@@ -263,20 +266,42 @@ export default function SalihubScreen() {
   // settles, since the first pass after a turn mixes old and new sizes.
   // After that it is frozen again, so small nudges never resize it.
   const [settling, setSettling] = useState(false);
-  const fitOff = wheelLock != null && Math.abs(fitWheel - wheelLock.size) > 2;
+  const knownSize = WHEEL_BY_SCREEN.get(`${winW}x${winH}`);
+  const fitOff =
+    wheelLock != null &&
+    knownSize == null &&
+    Math.abs(fitWheel - wheelLock.size) > 2;
   if (
     ready &&
     layoutSettled &&
     (wheelLock == null || screenChanged || (settling && measured && fitOff))
   ) {
     if (wheelLock != null && !settling) setSettling(true);
-    setWheelLock({ size: fitWheel, w: winW, h: viewportH, fresh: measured });
+    // Once a screen size has a fresh, settled wheel size, that size is
+    // reused every time the phone comes back to it, so turning the
+    // phone can never make the wheel grow or shrink.
+    const key = `${winW}x${winH}`;
+    const known = WHEEL_BY_SCREEN.get(key);
+    setWheelLock({
+      size: known ?? fitWheel,
+      w: winW,
+      h: viewportH,
+      fresh: measured,
+    });
   }
   useEffect(() => {
     if (!settling) return;
     const id = setTimeout(() => setSettling(false), 900);
     return () => clearTimeout(id);
   }, [settling, wheelLock]);
+  // Remember the settled size for this screen.
+  const lockSize = wheelLock?.size;
+  const lockFresh = wheelLock?.fresh;
+  useEffect(() => {
+    if (lockSize == null || !lockFresh || settling) return;
+    const key = `${winW}x${winH}`;
+    if (!WHEEL_BY_SCREEN.has(key)) WHEEL_BY_SCREEN.set(key, lockSize);
+  }, [lockSize, lockFresh, settling, winW, winH]);
   const wheelSize = wheelLock?.size ?? fitWheel;
   // After a turn, the page counts as settled once the viewport has
   // been measured at the new width and the wheel is sized for it.

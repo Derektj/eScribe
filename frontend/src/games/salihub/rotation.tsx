@@ -30,7 +30,7 @@ import {
 const RISE_MS = 140;
 const SETTLE_MS = 260;
 const FADE_MS = 300;
-const NO_TURN_MS = 1400;
+const NO_TURN_MS = 700;
 const MAX_HOLD_MS = 1200;
 
 function isLand(d: { width: number; height: number }) {
@@ -60,6 +60,9 @@ export function RotationVeil({
     let noTurn: ReturnType<typeof setTimeout> | null = null;
     let poll: ReturnType<typeof setInterval> | null = null;
     let streak = 0;
+    // Set when a tip did not turn the screen (rotation lock): no more
+    // predictions until the phone is held upright for the page again.
+    let muted = false;
 
     const rise = (ms: number) => {
       if (up) return;
@@ -131,12 +134,16 @@ export function RotationVeil({
           const wantsPort = ay > 0.62 && ay > ax + 0.3;
           const tipping = (wantsLand && !land) || (wantsPort && land);
           streak = tipping ? streak + 1 : 0;
-          if (streak >= 2 && !up && !turning) {
+          if (!tipping) muted = false;
+          if (streak >= 2 && !up && !turning && !muted) {
             rise(RISE_MS);
             clearNoTurn();
             // The screen did not follow (rotation lock): show the page again.
             noTurn = setTimeout(() => {
-              if (!turning) sink();
+              if (!turning) {
+                muted = true;
+                sink();
+              }
             }, NO_TURN_MS);
           }
         });
