@@ -103,6 +103,12 @@ function EditorFormatDockBase({
 
   const groups: Btn[][] = [
     [
+      { action: "__caret:left", label: "Move cursor left (hold for a word)", render: ico("chevron-left") },
+      { action: "__caret:right", label: "Move cursor right (hold for a word)", render: ico("chevron-right") },
+      { action: "__caret:selectWord", label: "Select word (tap again for the next word)", render: txt("Word", { fontSize: 12, fontWeight: "800" }) },
+      { action: "__caret:deleteWord", label: "Delete the word before the cursor", render: ico("delete") },
+    ],
+    [
       { action: actions.undo, label: "Undo", render: ico("corner-up-left") },
       { action: actions.redo, label: "Redo", render: ico("corner-up-right") },
     ],
@@ -148,8 +154,17 @@ function EditorFormatDockBase({
     ],
   ];
 
+  const caret = (op: string) => {
+    const ed: any = editorRef.current;
+    ed?.injectJavascript?.(`window.__meeCaret && window.__meeCaret(${JSON.stringify(op)}); true;`);
+  };
+
   const press = (action: string) => {
     tap();
+    if (action.startsWith("__caret:")) {
+      caret(action.slice(8));
+      return;
+    }
     if (action === "__table") {
       onInsertTable();
       return;
@@ -250,8 +265,8 @@ function EditorFormatDockBase({
             keyboardShouldPersistTaps="always"
             contentContainerStyle={styles.scroll}
           >
-            {groups.map((g, gi) => (
-              <View key={gi} style={styles.group}>
+            {(keyboardVisible ? groups : groups.slice(1)).map((g) => (
+              <View key={g[0].action} style={styles.group}>
                 {g.map((b) => {
                   const on = isOn(b.action);
                   const color = on ? colors.onBrandPrimary : colors.onSurfaceSecondary;
@@ -259,6 +274,16 @@ function EditorFormatDockBase({
                     <Pressable
                       key={b.action}
                       onPress={() => press(b.action)}
+                      // Hold an arrow to jump a whole word at a time.
+                      onLongPress={
+                        b.action === "__caret:left" || b.action === "__caret:right"
+                          ? () => {
+                              tap();
+                              caret(b.action === "__caret:left" ? "wordLeft" : "wordRight");
+                            }
+                          : undefined
+                      }
+                      delayLongPress={320}
                       accessibilityLabel={b.label}
                       testID={`dock-${b.action}`}
                       style={({ pressed }) => [

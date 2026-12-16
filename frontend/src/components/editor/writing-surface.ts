@@ -69,6 +69,12 @@ body {
   min-height: 420px;
 }
 .pell-content ::selection { background: var(--mee-accent-soft); }
+/* pell turns off iOS's long-press behaviour on every element; give the
+   writing back the native loupe and Select / Copy / Paste menu. */
+.pell-content, .pell-content * { -webkit-touch-callout: default; }
+/* Empty decorative layers in covers never swallow a tap meant for text. */
+.pell-content section.mee-cover [style*="position:absolute"]:empty,
+.pell-content section.mee-cover [aria-hidden="true"] { pointer-events: none; }
 .pell-content[placeholder]:empty:before {
   color: var(--mee-muted) !important;
   font-style: italic;
@@ -222,6 +228,23 @@ body {
 .pell-content section.mee-cover-frame,
 .pell-content section.mee-cover-option { min-height: 0 !important; }
 
+/* Cover pages: text sits above the ornaments, and big words wrap
+   between words instead of splitting into single letters. */
+.pell-content section.mee-cover { max-width: 100%; }
+/* A cover keeps a page shape (so ornaments pinned to its corners and
+   bottom don't pile onto the title) and grows if the text needs it. */
+.pell-content section.mee-cover:not(.mee-cover-frame) { aspect-ratio: 1 / 1.36; height: auto; }
+.pell-content section.mee-cover > :not([aria-hidden="true"]):not(svg):not([style*="position:absolute"]):not([style*="position: absolute"]) { position: relative; z-index: 1; }
+.pell-content section.mee-cover [data-mee-flow] {
+  position: relative !important;
+  top: auto !important; right: auto !important; bottom: auto !important; left: auto !important;
+  display: block !important;
+  margin-top: 18px !important;
+  transform: none !important;
+}
+.pell-content section.mee-cover h1,
+.pell-content section.mee-cover h2 { overflow-wrap: normal; word-break: normal; hyphens: manual; text-wrap: balance; }
+
 @media print {
   .pell-content [data-mee-cell] { box-shadow: none; background-color: transparent; }
 }
@@ -270,6 +293,115 @@ export const SURFACE_SCRIPT = `(() => {
     var fire = function () {
       var el = root();
       if (el) el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+
+    // ---- Templates fit the phone ----
+    // Templates and covers are designed on a ~940px page with 56px
+    // margins, 60–140px titles and absolutely placed ornaments. On a
+    // phone those titles split letter by letter and ornaments land on
+    // top of the text. We re-proportion them for the screen without
+    // touching the saved HTML: each styled element gets a data-mee-fit
+    // id, and one generated stylesheet overrides its px sizes.
+    //   • spacing, widths and positions shrink with the screen;
+    //   • big type shrinks smoothly, text up to 30px is left alone, so
+    //     body text stays readable and easy to tap into.
+    var FIT_DESIGN = 600;   // width at which nothing needs to change
+    var fitStyle = null;
+    function fit() {
+      var el = root();
+      if (!el) return;
+      var cs = getComputedStyle(el);
+      var avail = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+      var f = Math.max(0.35, Math.min(1, avail / FIT_DESIGN));
+      var g = f * 0.85;
+      if (!fitStyle) {
+        fitStyle = document.createElement('style');
+        fitStyle.id = 'mee-fit';
+        document.head.appendChild(fitStyle);
+      }
+      var rules = [];
+      var nodes = el.querySelectorAll('[style]');
+      var id = 0;
+      el.querySelectorAll('[data-mee-fit]').forEach(function (n) { n.removeAttribute('data-mee-fit'); });
+      if (f < 1) {
+        for (var i = 0; i < nodes.length; i++) {
+          var n = nodes[i], st = n.style, out = [];
+          var fsRatio = 0;
+          var fsRaw = st.getPropertyValue('font-size');
+          var fsm = /^(-?[0-9.]+)px$/.exec(fsRaw.trim());
+          if (fsm) {
+            var fs = parseFloat(fsm[1]);
+            if (fs > 30) {
+              var nfs = 30 + (fs - 30) * g;
+              fsRatio = nfs / fs;
+              out.push('font-size:' + nfs.toFixed(1) + 'px!important');
+            }
+          }
+          for (var k = 0; k < st.length; k++) {
+            var prop = st.item(k);
+            if (prop === 'font-size' || prop.indexOf('--') === 0) continue;
+            var val = st.getPropertyValue(prop);
+            if (!val || val.indexOf('px') < 0) continue;
+            var isType = prop === 'line-height' || prop === 'letter-spacing' || prop === 'word-spacing';
+            if (isType && !fsRatio) continue;
+            if (/border.*width|^border$|^border-(top|right|bottom|left)$|outline|box-shadow|text-shadow/.test(prop)) continue;
+            var changed = false;
+            var nv = val.replace(/(-?[0-9.]+)px/g, function (m, num) {
+              var x = parseFloat(num);
+              if (isType) { changed = true; return (x * fsRatio).toFixed(1) + 'px'; }
+              if (Math.abs(x) <= 8) return m;
+              changed = true;
+              return (x * f).toFixed(1) + 'px';
+            });
+            if (changed) out.push(prop + ':' + nv + '!important');
+          }
+          if (out.length) {
+            id += 1;
+            n.setAttribute('data-mee-fit', String(id));
+            rules.push('.pell-content [data-mee-fit="' + id + '"]{' + out.join(';') + '}');
+          }
+        }
+      }
+      fitStyle.textContent = rules.join(' ');
+      unstack(el, f < 1);
+    }
+    // A label pinned with position:absolute (an author line in a cover
+    // corner, a footer tag) can land on top of the title once the page
+    // is narrow. If it overlaps other text, drop it back into the flow.
+    function textBoxes(scope, skip) {
+      var out = [];
+      var walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
+      var t;
+      while ((t = walker.nextNode())) {
+        if (!t.nodeValue || !t.nodeValue.trim()) continue;
+        if (skip.contains(t)) continue;
+        var r = document.createRange();
+        r.selectNodeContents(t);
+        var rects = r.getClientRects();
+        for (var i = 0; i < rects.length; i++) out.push(rects[i]);
+      }
+      return out;
+    }
+    function hit(a, b) {
+      return a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+    }
+    function unstack(el, narrow) {
+      el.querySelectorAll('[data-mee-flow]').forEach(function (n) { n.removeAttribute('data-mee-flow'); });
+      if (!narrow) return;
+      el.querySelectorAll('section.mee-cover [style*="position:absolute"], section.mee-cover [style*="position: absolute"]').forEach(function (n) {
+        if (n.getAttribute('aria-hidden') === 'true' || !(n.textContent || '').trim()) return;
+        var section = n.closest('section.mee-cover');
+        var mine = textBoxes(n, document.createElement('i'));
+        var others = textBoxes(section, n);
+        var clash = mine.some(function (a) { return others.some(function (b) { return hit(a, b); }); });
+        if (clash) n.setAttribute('data-mee-flow', '1');
+      });
+    }
+    window.__meeFit = fit;
+    var fitTimer = null;
+    var scheduleFit = function () {
+      if (fitTimer) clearTimeout(fitTimer);
+      fitTimer = setTimeout(function () { fit(); markWide(); }, 300);
     };
 
     // ---- Wide tables scroll sideways ----
@@ -352,13 +484,43 @@ export const SURFACE_SCRIPT = `(() => {
       }, 60);
     });
     window.__meeCaretNudge = function () { lastKey = ''; queue(); };
-    window.addEventListener('resize', scheduleWide);
+    // Precise caret moves for the dock's arrow keys (fingers are too
+    // wide to hit the gap between two letters).
+    window.__meeCaret = function (op) {
+      try {
+        var el = root();
+        var sel = window.getSelection();
+        if (!el || !sel || !sel.rangeCount || !el.contains(sel.anchorNode)) return;
+        if (op === 'left' || op === 'right' || op === 'wordLeft' || op === 'wordRight') {
+          var dir = op === 'left' || op === 'wordLeft' ? 'backward' : 'forward';
+          if (!sel.isCollapsed) {
+            if (dir === 'backward') sel.collapseToStart(); else sel.collapseToEnd();
+          } else {
+            sel.modify('move', dir, op.indexOf('word') === 0 ? 'word' : 'character');
+          }
+        } else if (op === 'selectWord') {
+          if (sel.isCollapsed) {
+            sel.modify('move', 'forward', 'character');
+            sel.modify('move', 'backward', 'word');
+            sel.modify('extend', 'forward', 'word');
+          } else {
+            sel.modify('extend', 'forward', 'word');
+          }
+        } else if (op === 'deleteWord') {
+          if (sel.isCollapsed) sel.modify('extend', 'backward', 'word');
+          document.execCommand('delete', false);
+        }
+        lastKey = '';
+        queue();
+      } catch (e) {}
+    };
+    window.addEventListener('resize', scheduleFit);
     // Whole-document swaps (load, import, find & replace) don't fire
     // input events, so watch the top level for new blocks too.
     if (window.MutationObserver && root()) {
-      new MutationObserver(scheduleWide).observe(root(), { childList: true });
+      new MutationObserver(scheduleFit).observe(root(), { childList: true });
     }
-    setTimeout(markWide, 300);
+    setTimeout(function () { fit(); markWide(); }, 250);
     setTimeout(markWide, 1500);
 
     // ---- Table bar actions ----
