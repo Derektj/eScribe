@@ -190,7 +190,7 @@ export default function HubTour({
       transparent
       animationType="none"
       statusBarTranslucent
-      supportedOrientations={["portrait", "landscape"]}
+      supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}
       onRequestClose={skip}
     >
       <Animated.View

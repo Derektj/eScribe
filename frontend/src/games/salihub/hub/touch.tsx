@@ -41,7 +41,7 @@ import Svg, {
 
 import type { SaliGame } from "@/src/games/registry";
 import { useT } from "@/src/i18n";
-import { ArtStage, HERO } from "../art";
+import { ArtStage, HERO, HeroArt } from "../art";
 import { feel } from "../feel";
 import { useReduceMotion } from "../heroes/motion";
 import type { GameStat } from "./stats";
@@ -457,6 +457,7 @@ export function PeekCard({
 
   return (
     <Modal
+      supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}
       visible={game != null}
       transparent
       animationType="fade"
@@ -563,12 +564,18 @@ export function JumpBackIn({
   const R = 20.5;
   const C = 2 * Math.PI * R;
   const done = Math.max(0.06, Math.min(1, level / 9));
+  const ink = inkOf(game.slug, game.accent);
+  const top = HERO[game.slug]?.iconTop ?? game.accent;
+  const scene = HERO[game.slug]?.kind === "scene";
+  const [w, setW] = useState(0);
+  const artW = Math.round(w * 0.62);
   return (
     <Pressable
       onPress={() => {
         feel("tap");
         onPress();
       }}
+      onLayout={(e) => setW(Math.round(e.nativeEvent.layout.width))}
       accessibilityRole="button"
       accessibilityLabel={t("salihub.hub.a11yJump", {
         title: game.title,
@@ -577,12 +584,56 @@ export function JumpBackIn({
       testID="salihub-jump-back"
       style={({ pressed }) => [
         styles.jump,
-        { transform: [{ scale: pressed ? 0.98 : 1 }] },
+        {
+          backgroundColor: ink,
+          boxShadow: `0px 10px 22px ${ink}40`,
+          transform: [{ scale: pressed ? 0.98 : 1 }],
+        },
       ]}
     >
-      <View style={styles.jumpThumb}>
-        <ArtStage game={game} width={64} height={64} fit={0.95} />
-      </View>
+      {/* The game's own colours, poured in: its picture on the right,
+          melting into its deep ink on the left, under a soft gloss. */}
+      <LinearGradient
+        pointerEvents="none"
+        colors={[top, game.accent, ink]}
+        locations={[0, 0.45, 1]}
+        start={{ x: 1, y: 0 }}
+        end={{ x: 0, y: 1 }}
+        style={StyleSheet.absoluteFill}
+      />
+      {w > 0 && scene ? (
+        <View
+          pointerEvents="none"
+          style={{ position: "absolute", right: -12, top: -6 }}
+        >
+          <ArtStage game={game} width={artW + 24} height={JUMP_H + 12} />
+        </View>
+      ) : null}
+      {w > 0 && !scene ? (
+        // Vehicles float straight on the colour, with no stage box.
+        <View
+          pointerEvents="none"
+          style={{ position: "absolute", right: 34, top: 10 }}
+        >
+          <HeroArt game={game} width={artW * 0.78} height={JUMP_H - 20} still />
+        </View>
+      ) : null}
+      <LinearGradient
+        pointerEvents="none"
+        colors={[`${ink}FF`, `${ink}F7`, scene ? `${ink}33` : `${ink}00`]}
+        locations={scene ? [0, 0.46, 1] : [0, 0.34, 0.72]}
+        start={{ x: 0, y: 0.5 }}
+        end={{ x: 1, y: 0.5 }}
+        style={StyleSheet.absoluteFill}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={["rgba(255,255,255,0.30)", "rgba(255,255,255,0.06)", "rgba(255,255,255,0)"]}
+        locations={[0, 0.48, 0.5]}
+        style={StyleSheet.absoluteFill}
+      />
+      <View pointerEvents="none" style={styles.jumpRim} />
+
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={styles.jumpEyebrow}>{t("salihub.hub.jumpBack")}</Text>
         <Text style={styles.jumpTitle} numberOfLines={1}>
@@ -606,7 +657,7 @@ export function JumpBackIn({
             cy={23}
             r={R}
             fill="none"
-            stroke={washOf(game.slug)}
+            stroke="rgba(255,255,255,0.28)"
             strokeWidth={3}
           />
           <Circle
@@ -614,20 +665,22 @@ export function JumpBackIn({
             cy={23}
             r={R}
             fill="none"
-            stroke={game.accent}
+            stroke="#FFFFFF"
             strokeWidth={3}
             strokeLinecap="round"
             strokeDasharray={`${C} ${C}`}
             strokeDashoffset={C * (1 - done)}
           />
         </Svg>
-        <View style={[styles.jumpBtnCore, { backgroundColor: game.accent }]}>
-          <PlayGlyph size={13} />
+        <View style={styles.jumpBtnCore}>
+          <PlayGlyph size={13} color={ink} />
         </View>
       </View>
     </Pressable>
   );
 }
+
+const JUMP_H = 116;
 
 // ---------------------------------------------------------------
 // Seven games: poster carousel
@@ -1589,34 +1642,41 @@ const styles = StyleSheet.create({
   peekRowText: { ...font.bodyHeavy, fontSize: 16, color: hub.ink },
 
   jump: {
+    height: JUMP_H,
     flexDirection: "row",
     alignItems: "center",
     gap: 14,
-    padding: 14,
-    borderRadius: 22,
-    backgroundColor: hub.card,
-    borderWidth: 1,
-    borderColor: hub.line,
-    boxShadow: "0px 6px 16px rgba(120,60,30,0.06)",
+    paddingHorizontal: 20,
+    borderRadius: 24,
+    overflow: "hidden",
   },
-  jumpThumb: { width: 64, height: 64, borderRadius: 16, overflow: "hidden" },
+  jumpRim: {
+    position: "absolute",
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.22)",
+  },
   jumpEyebrow: {
     ...font.bodyHeavy,
     fontSize: 11,
-    letterSpacing: 1.2,
-    color: hub.brand,
+    letterSpacing: 1.4,
+    color: "rgba(255,255,255,0.78)",
   },
   jumpTitle: {
-    ...font.displaySemi,
-    fontSize: 17,
-    color: hub.ink,
-    marginTop: 2,
+    ...font.display,
+    fontSize: 21,
+    color: "#FFFFFF",
+    marginTop: 3,
   },
   jumpMeta: {
     ...font.bodyBold,
     fontSize: 13,
-    color: hub.inkFaint,
-    marginTop: 1,
+    color: "rgba(255,255,255,0.82)",
+    marginTop: 2,
   },
   jumpBtn: {
     width: 46,
@@ -1628,6 +1688,7 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17,
+    backgroundColor: "#FFFFFF",
     alignItems: "center",
     justifyContent: "center",
     paddingLeft: 2,

@@ -177,23 +177,9 @@ export function HeaderIconButton({
  * faint halo of the same colour gathers behind it. One slow ease, no
  * loop, so it reads as the page settling rather than a notification.
  */
-export function PlanGlowInfoButton({
-  onPress,
-  label,
-  testID,
-  tint,
-  glyph,
-  buttonRef,
-}: {
-  buttonRef?: React.Ref<React.ComponentRef<typeof View>>;
-  onPress: () => void;
-  label: string;
-  testID?: string;
-  /** Soft plan tint for the face. */
-  tint: string;
-  /** Plan colour for the glyph and halo. */
-  glyph: string;
-}) {
+/** The 0 → 1 glow shared by the header buttons, so every button
+ *  that uses it warms into the plan colour together, in step. */
+export function usePlanGlow(tint: string, glyph: string): Animated.Value {
   const reduce = useReduceMotion();
   const [v] = useState(() => new Animated.Value(0));
   useEffect(() => {
@@ -212,6 +198,37 @@ export function PlanGlowInfoButton({
     run.start();
     return () => run.stop();
   }, [v, reduce, tint, glyph]);
+  return v;
+}
+
+export function PlanGlowInfoButton({
+  onPress,
+  label,
+  testID,
+  tint,
+  glyph,
+  buttonRef,
+  glow,
+  icon,
+  badge,
+}: {
+  /** Shared glow from usePlanGlow; without it the button runs its own. */
+  glow?: Animated.Value;
+  /** Draws the glyph in a colour; defaults to the info glyph. */
+  icon?: (color?: string) => React.ReactNode;
+  badge?: boolean;
+  buttonRef?: React.Ref<React.ComponentRef<typeof View>>;
+  onPress: () => void;
+  label: string;
+  testID?: string;
+  /** Soft plan tint for the face. */
+  tint: string;
+  /** Plan colour for the glyph and halo. */
+  glyph: string;
+}) {
+  const own = usePlanGlow(tint, glyph);
+  const v = glow ?? own;
+  const draw = icon ?? ((c?: string) => <InfoIcon color={c} />);
 
   const halo = v.interpolate({
     inputRange: [0, 0.4, 1],
@@ -243,14 +260,15 @@ export function PlanGlowInfoButton({
           pointerEvents="none"
           style={[styles.glowFace, { backgroundColor: tint, opacity: v }]}
         />
-        <InfoIcon />
+        {draw()}
         <Animated.View
           pointerEvents="none"
           style={[styles.glowGlyph, { opacity: v }]}
         >
-          <InfoIcon color={glyph} />
+          {draw(glyph)}
         </Animated.View>
       </View>
+      {badge ? <PulseDot style={styles.headerBadge} /> : null}
     </Pressable>
   );
 }
@@ -966,6 +984,7 @@ export function SpinResult({
   const scale = pop.interpolate({ inputRange: [0, 1], outputRange: [0.86, 1] });
   return (
     <Modal
+      supportedOrientations={["portrait", "landscape", "landscape-left", "landscape-right"]}
       visible
       transparent
       animationType="fade"

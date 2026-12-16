@@ -75,7 +75,6 @@ export default function SaliPlayScreen() {
 
   const [ctrl, setCtrl] = useState<MGCControlState | null>(null);
   const [leaving, setLeaving] = useState(false);
-  const [leaveTo, setLeaveTo] = useState<"hub" | "missions">("hub");
   const gameRef = useRef<MGCGameRef>(null);
 
   // Space runs one mission at a time. `key` remounts the console and
@@ -129,7 +128,6 @@ export default function SaliPlayScreen() {
 
   const toMissions = useCallback(() => {
     requestMissionList();
-    setLeaveTo("missions");
     setLeaving(true);
   }, []);
 
@@ -165,7 +163,6 @@ export default function SaliPlayScreen() {
         options={{
           headerShown: false,
           title: game.title,
-          orientation: "landscape",
           // The start page's scene covers the hand-off, so no slide,
           // and the screen behind it is the scene's own solid colour.
           animation: "none",
@@ -216,7 +213,6 @@ export default function SaliPlayScreen() {
         }
         onControlChange={setCtrl}
         onBack={() => {
-          setLeaveTo("hub");
           setLeaving(true);
         }}
         throttleFloor={
@@ -287,11 +283,7 @@ export default function SaliPlayScreen() {
         <PlayExit
           slug={game.slug}
           accent={game.accent}
-          onDone={() =>
-            router.dismissTo(
-              (leaveTo === "missions" ? `/salihub/${game.slug}` : "/salihub") as never,
-            )
-          }
+          onDone={() => router.dismissTo(`/salihub/${game.slug}` as never)}
         />
       ) : null}
     </>

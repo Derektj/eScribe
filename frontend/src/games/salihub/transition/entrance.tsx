@@ -16,6 +16,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect } from "expo-router";
 import * as ScreenOrientation from "expo-screen-orientation";
+import { Accelerometer } from "expo-sensors";
 import * as SystemUI from "expo-system-ui";
 import {
   useCallback,
@@ -369,6 +370,33 @@ export function PlayEntrance({
  * Back to SaliHub from a game: the scene fills in, the phone turns
  * back to portrait behind the flat colour, then `onDone` navigates.
  */
+/** How the phone is physically held, read from one accelerometer
+ *  sample (the screen itself is locked, so it can't tell us). Falls
+ *  back to portrait if the sensor is missing or slow. */
+function heldInLandscape(): Promise<boolean> {
+  return new Promise((resolve) => {
+    let done = false;
+    let sub: { remove: () => void } | null = null;
+    const finish = (v: boolean) => {
+      if (done) return;
+      done = true;
+      sub?.remove();
+      resolve(v);
+    };
+    const timer = setTimeout(() => finish(false), 350);
+    try {
+      Accelerometer.setUpdateInterval(50);
+      sub = Accelerometer.addListener(({ x, y }) => {
+        clearTimeout(timer);
+        finish(Math.abs(x) > Math.abs(y) + 0.15);
+      });
+    } catch {
+      clearTimeout(timer);
+      finish(false);
+    }
+  });
+}
+
 export function PlayExit({
   slug,
   accent,
@@ -401,11 +429,25 @@ export function PlayExit({
         doneRef.current();
         return;
       }
-      ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP)
-        .catch(() => {})
-        .finally(() => {
-          t = setTimeout(() => doneRef.current(), 450);
-        });
+      // Turn the screen to match how the phone is really held, behind
+      // the flat colour, then leave. Rotation is handed back to the
+      // device once the next page is up, so nothing stays stuck.
+      heldInLandscape().then((land) => {
+        ScreenOrientation.lockAsync(
+          land
+            ? ScreenOrientation.OrientationLock.LANDSCAPE
+            : ScreenOrientation.OrientationLock.PORTRAIT_UP,
+        )
+          .catch(() => {})
+          .finally(() => {
+            t = setTimeout(() => {
+              doneRef.current();
+              setTimeout(() => {
+                ScreenOrientation.unlockAsync().catch(() => {});
+              }, 900);
+            }, land ? 120 : 450);
+          });
+      });
     });
     return () => {
       if (t) clearTimeout(t);

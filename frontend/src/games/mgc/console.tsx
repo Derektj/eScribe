@@ -102,7 +102,7 @@ export type MGCConsoleProps = {
     hud: { score: number; lives: number };
     level: number;
   }) => React.ReactNode;
-  /** Back to SaliHub. When set, a back button sits beside pause. */
+  /** Back to the game's page. When set, a back button sits beside pause. */
   onBack?: () => void;
   /** Starting handedness (default "right"). */
   initialHandedness?: Handedness;
@@ -1000,7 +1000,7 @@ export const MGCConsole = forwardRef<MGCGameRef, MGCConsoleProps>(function MGCCo
       style={styles.hudPause}
       testID="mgc-back"
       accessibilityRole="button"
-      accessibilityLabel="Back to SaliHub"
+      accessibilityLabel="Back to the game page"
       hitSlop={8}
     >
       <Feather name="chevron-left" size={18} color={colors.onSurface} />

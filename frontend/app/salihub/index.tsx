@@ -51,8 +51,8 @@ import { SALIHUB_GAMES, type SaliGame } from "@/src/games/registry";
 import {
   EliteRow,
   GameSheet,
-  HeaderIconButton,
   PlanGlowInfoButton,
+  usePlanGlow,
   InfoSheet,
   PicksBlock,
   RibbonIcon,
@@ -132,7 +132,7 @@ type SpinPhase = "idle" | "spinning" | "landed";
 export default function SalihubScreen() {
   const t = useT();
   const fontsReady = useHubFonts();
-  const { width: winW } = useWindowDimensions();
+  const { width: winW, height: winH } = useWindowDimensions();
   const ent = useEntitlements();
   const picksApi = useSalihubPicks(ent.effectiveTier);
   const forgivenessApi = useGlobalForgiveness(ALL_SLUGS);
@@ -157,22 +157,38 @@ export default function SalihubScreen() {
   const [viewportH, setViewportH] = useState(0);
   const [stageH, setStageH] = useState(0);
   const contentW = Math.min(winW, MAX_CONTENT_W);
+  // Landscape: the wheel takes the left half of the first screen and
+  // the title chip, spin and picks sit beside it, so nothing has to
+  // squeeze under the header.
+  const side = winW > winH && winW >= 640;
+  const sideW = Math.min(winW - 32, 980);
   const compact = viewportH > 0 && viewportH < COMPACT_BELOW;
   // Landscape phones are too short to fit wheel, spin and picks on one
   // screen. There the first screen grows past the viewport (you scroll
   // to your picks) and the wheel gets a fixed, comfortable stage.
-  const short = viewportH > 0 && viewportH < SHORT_BELOW;
+  const short = !side && viewportH > 0 && viewportH < SHORT_BELOW;
   const shortStageH = Math.round(SHORT_WHEEL * (1 + WHEEL_STAND) + 24);
-  const fitWheel = Math.floor(
-    Math.max(
-      180,
-      Math.min(
-        contentW - 44,
-        ((stageH > 0 ? stageH : 320) - 24) / (1 + WHEEL_STAND),
-        460,
-      ),
-    ),
-  );
+  const fitWheel = side
+    ? Math.floor(
+        Math.max(
+          180,
+          Math.min(
+            ((viewportH > 0 ? viewportH : 360) - 36) / (1 + WHEEL_STAND),
+            sideW * 0.5 - 32,
+            460,
+          ),
+        ),
+      )
+    : Math.floor(
+        Math.max(
+          180,
+          Math.min(
+            contentW - 44,
+            ((stageH > 0 ? stageH : 320) - 24) / (1 + WHEEL_STAND),
+            460,
+          ),
+        ),
+      );
   const onViewport = useCallback((e: LayoutChangeEvent) => {
     const h = Math.round(e.nativeEvent.layout.height);
     setViewportH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
@@ -568,30 +584,38 @@ export default function SalihubScreen() {
   const chipTier =
     effTier === "blueprint" ? "V.1 Blueprint" : tierName(effTier);
 
+  // Both header buttons share one glow, so the Elite ribbon and the
+  // info button warm into the plan colour together.
+  const glowTint = TIER_PALETTES[effTier].brandTertiary;
+  const glowGlyph = TIER_PALETTES[effTier].brand;
+  const planGlow = usePlanGlow(glowTint, glowGlyph);
   const headerRight = useCallback(
     () => (
       <View style={styles.headerRight}>
         {compact ? (
-          <HeaderIconButton
+          <PlanGlowInfoButton
             onPress={() => setDebriefOpen(true)}
             label={t("salihub.hub.a11yElite")}
             badge={unusedEluCount > 0}
             testID="salihub-debrief-open-compact"
-          >
-            <RibbonIcon color={hub.brand} />
-          </HeaderIconButton>
+            tint={glowTint}
+            glyph={glowGlyph}
+            glow={planGlow}
+            icon={(c) => <RibbonIcon color={c ?? hub.ink} />}
+          />
         ) : null}
         <PlanGlowInfoButton
           onPress={() => setInfoOpen(true)}
           label={t("salihub.hub.a11yInfo")}
           testID="salihub-info-open"
           buttonRef={infoRef}
-          tint={TIER_PALETTES[effTier].brandTertiary}
-          glyph={TIER_PALETTES[effTier].brand}
+          tint={glowTint}
+          glyph={glowGlyph}
+          glow={planGlow}
         />
       </View>
     ),
-    [compact, unusedEluCount, t, effTier],
+    [compact, unusedEluCount, t, glowTint, glowGlyph, planGlow],
   );
 
   const screenOptions = {
@@ -615,6 +639,55 @@ export default function SalihubScreen() {
   const lastGame = stats.last
     ? (SALIHUB_GAMES.find((g) => g.slug === stats.last?.slug) ?? null)
     : null;
+
+  // ---- First-screen pieces (shared by the portrait and side layouts) ----
+  const chipEl = (
+    <View style={styles.chipRow}>
+      <TierChip tierName={chipTier} slots={slotCount} />
+    </View>
+  );
+  const wheelEl = (
+    <Wheel
+      games={SALIHUB_GAMES}
+      size={wheelSize}
+      rotation={spinRot}
+      pointerTilt={pointerTilt}
+      pickedSlugs={picks}
+      highlightSlug={landedSlug}
+      interactive={spinPhase === "idle"}
+      hubBig={spinPhase === "spinning" ? "…" : `${picks.length}/${slotCount}`}
+      hubSmall={spinPhase === "spinning" ? "SPIN" : "PICKED"}
+      onSlicePress={openSheet}
+    />
+  );
+  const spinEl = (
+    <SpinBlock
+      label={spinLabel}
+      disabled={!canSpin || spinPhase !== "idle"}
+      done={!canSpin}
+      onPress={() => startSpin(null)}
+      hint={hint}
+      passed={showPassed ? passedGames : []}
+    />
+  );
+  const picksEl = (
+    <View ref={picksRef} collapsable={false}>
+      <PicksBlock
+        slotCount={slotCount}
+        picks={picks}
+        games={SALIHUB_GAMES}
+        flashSlug={flashSlug}
+        nextTiers={nextTiers}
+        showTopUp={slotCount < SALIHUB_GAMES.length}
+        showNextRow={!compact}
+        compact={compact}
+        stats={stats.bySlug}
+        showHint={showPeekHint}
+        onOpen={playGame}
+        onHold={openPeek}
+      />
+    </View>
+  );
 
   if (!ready) {
     return (
@@ -640,83 +713,70 @@ export default function SalihubScreen() {
         contentContainerStyle={styles.scrollContent}
         scrollEnabled={spinPhase === "idle"}
       >
-        <View style={[styles.column, { width: contentW }]}>
+        <View style={[styles.column, { width: side ? sideW : contentW }]}>
           {/* ===== First screen ===== */}
-          <View
-            style={[
-              styles.first,
-              viewportH > 0 &&
-                (short ? { minHeight: viewportH } : { height: viewportH }),
-            ]}
-          >
-            <View style={styles.chipRow}>
-              <TierChip tierName={chipTier} slots={slotCount} />
-            </View>
-
+          {side ? (
             <View
-              ref={stageRef}
-              style={[styles.stage, short && { flex: 0, height: shortStageH }]}
-              onLayout={onStage}
+              style={[
+                styles.first,
+                styles.firstSide,
+                viewportH > 0 && { minHeight: viewportH },
+              ]}
             >
-              <View style={{ marginTop: 10 }}>
-                <Wheel
-                  games={SALIHUB_GAMES}
-                  size={wheelSize}
-                  rotation={spinRot}
-                  pointerTilt={pointerTilt}
-                  pickedSlugs={picks}
-                  highlightSlug={landedSlug}
-                  interactive={spinPhase === "idle"}
-                  hubBig={
-                    spinPhase === "spinning"
-                      ? "…"
-                      : `${picks.length}/${slotCount}`
-                  }
-                  hubSmall={spinPhase === "spinning" ? "SPIN" : "PICKED"}
-                  onSlicePress={openSheet}
-                />
+              <View
+                ref={stageRef}
+                style={[styles.sideStage, { width: sideW * 0.5 }]}
+                onLayout={onStage}
+              >
+                {wheelEl}
+              </View>
+              <View style={styles.sideRail}>
+                {chipEl}
+                {spinEl}
+                {picksEl}
+                <ScrollCue onPress={scrollToMore} />
               </View>
             </View>
+          ) : (
+            <View
+              style={[
+                styles.first,
+                viewportH > 0 &&
+                  (short ? { minHeight: viewportH } : { height: viewportH }),
+              ]}
+            >
+              {chipEl}
 
-            <SpinBlock
-              label={spinLabel}
-              disabled={!canSpin || spinPhase !== "idle"}
-              done={!canSpin}
-              onPress={() => startSpin(null)}
-              hint={hint}
-              passed={showPassed ? passedGames : []}
-            />
+              <View
+                ref={stageRef}
+                style={[styles.stage, short && { flex: 0, height: shortStageH }]}
+                onLayout={onStage}
+              >
+                <View style={{ marginTop: 10 }}>{wheelEl}</View>
+              </View>
 
-            <View ref={picksRef} collapsable={false}>
-              <PicksBlock
-                slotCount={slotCount}
-                picks={picks}
-                games={SALIHUB_GAMES}
-                flashSlug={flashSlug}
-                nextTiers={nextTiers}
-                showTopUp={slotCount < SALIHUB_GAMES.length}
-                showNextRow={!compact}
-                compact={compact}
-                stats={stats.bySlug}
-                showHint={showPeekHint}
-                onOpen={playGame}
-                onHold={openPeek}
-              />
+              {spinEl}
+              {picksEl}
+
+              {!compact ? (
+                <EliteRow
+                  unlocked={elu.unlocks.length}
+                  waiting={unusedEluCount}
+                  onPress={() => setDebriefOpen(true)}
+                />
+              ) : null}
+
+              <ScrollCue onPress={scrollToMore} />
             </View>
-
-            {!compact ? (
-              <EliteRow
-                unlocked={elu.unlocks.length}
-                waiting={unusedEluCount}
-                onPress={() => setDebriefOpen(true)}
-              />
-            ) : null}
-
-            <ScrollCue onPress={scrollToMore} />
-          </View>
+          )}
 
           {/* ===== Below the fold ===== */}
-          <View style={styles.more}>
+          <View
+            style={[
+              styles.more,
+              side && { width: contentW, alignSelf: "center" },
+            ]}
+          >
             {lastGame && stats.last ? (
               <JumpBackIn
                 game={lastGame}
@@ -851,6 +911,13 @@ const styles = StyleSheet.create({
   column: { flexGrow: 1 },
   first: { backgroundColor: hub.ground, paddingBottom: 4 },
   chipRow: { paddingTop: 4, alignItems: "center" },
+  firstSide: { flexDirection: "row", alignItems: "center" },
+  sideStage: {
+    alignItems: "center",
+    justifyContent: "center",
+    paddingVertical: 12,
+  },
+  sideRail: { flex: 1, justifyContent: "center", paddingVertical: 12 },
   stage: {
     flex: 1,
     minHeight: 200,
