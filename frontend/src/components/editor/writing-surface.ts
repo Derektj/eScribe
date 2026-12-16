@@ -262,26 +262,25 @@ body {
 
 /* ---------- Stationery ----------
    When a document is written on a paper (html.mee-st), every page is a
-   framed sheet drawn by STATIONERY_SCRIPT behind the text: the design
-   runs round all four edges, text sits inside it, and the gaps between
-   pages show the desk. Colours come from the paper, not the reading
-   theme, so the writing always reads like ink on that stationery. */
+   sheet of that paper drawn by STATIONERY_SCRIPT behind the text. Text
+   keeps its own colours and sits inside the paper's margins; the gaps
+   between pages show the desk. */
 html.mee-st {
-  --mee-frame: clamp(30px, 10vw, 88px);
-  --mee-pad-x: max(calc(var(--mee-frame) + 12px), calc((100vw - 720px) / 2));
+  /* The paper art keeps to ~96 x 134 of an 816-wide page. */
+  --mee-frame: 11.8vw;
+  --mee-frame-y: 16.4vw;
+  --mee-pad-x: max(calc(var(--mee-frame) + 4px), calc((100vw - 720px) / 2));
 }
 html.mee-st, html.mee-st body { background: var(--mee-st-desk) !important; }
 html.mee-st .pell-content {
   position: relative;
   z-index: 1;
   background: transparent !important;
-  color: var(--mee-st-ink) !important;
-  padding: calc(var(--mee-frame) + 16px) var(--mee-pad-x) calc(var(--mee-frame) + 22px) !important;
+  padding: calc(var(--mee-frame-y) + 4px) var(--mee-pad-x) calc(var(--mee-frame-y) + 8px) !important;
 }
-html.mee-st .pell-content h1, html.mee-st .pell-content h2, html.mee-st .pell-content h3 { color: var(--mee-st-deep); }
-html.mee-st .pell-content li::marker { color: var(--mee-st-accent); }
+html.mee-st.mee-st-ink .pell-content { color: var(--mee-st-ink) !important; }
 html.mee-st .pell-content .mee-page-break-marker {
-  margin: calc(var(--mee-frame) + 18px) calc(-1 * var(--mee-pad-x)) calc(var(--mee-frame) + 16px) !important;
+  margin: calc(var(--mee-frame-y) + 8px) calc(-1 * var(--mee-pad-x)) calc(var(--mee-frame-y) + 6px) !important;
   background: transparent !important;
   box-shadow: none !important;
 }
@@ -290,13 +289,9 @@ html.mee-st .pell-content .mee-page-break-marker {
   position: absolute;
   box-sizing: border-box;
   background-color: var(--mee-st-paper);
-  border: var(--mee-frame) solid transparent;
-  border-image-source: var(--mee-st-url);
-  border-image-slice: 104;
-  border-image-width: var(--mee-frame);
-  border-image-repeat: round;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
   box-shadow: 0 1px 2px rgba(0,0,0,0.06), 0 6px 18px rgba(0,0,0,0.10);
-  transition: opacity 220ms ease;
 }
 @media print { #mee-sheets { display: none; } }
 
@@ -740,15 +735,18 @@ export const SURFACE_SCRIPT = `(() => {
 })();`;
 
 
-// Frames every page of a document written on stationery. RN calls
-// window.__meeStationery({ url, paper, ink, accent, deep, desk }) to turn
-// it on (or with null to turn it off); the sheets then follow the page
-// breaks, typing and rotation by themselves.
+// Puts every page of a document on its paper. RN calls
+// window.__meeStationery({ id, paper, desk, ink? }) to turn it on (null
+// turns it off). The sheets follow page breaks, typing and rotation by
+// themselves; for each new sheet size the page asks RN for the art
+// (MEE_SHEET_SIZES) and RN answers with window.__meeSheetArt(id, map).
 export const STATIONERY_SCRIPT = `(() => {
   try {
     if (window.__meeStationery) return;
     var cfg = null;
     var layer = null;
+    var arts = {};   // "WxH" -> data: URL of the paper at that size
+    var asked = {};
     var queued = false;
     var root = function () { return document.querySelector('.pell-content'); };
     function ensureLayer() {
@@ -786,6 +784,8 @@ export const STATIONERY_SCRIPT = `(() => {
         d.className = 'mee-sheet';
         L.appendChild(d);
       }
+      var w = Math.round(r.width);
+      var missing = [];
       spans.forEach(function (sp, i) {
         var d = L.children[i];
         var h = Math.max(0, sp[1] - sp[0]);
@@ -793,7 +793,20 @@ export const STATIONERY_SCRIPT = `(() => {
         d.style.top = sp[0] + 'px';
         d.style.width = r.width + 'px';
         d.style.height = h + 'px';
+        // The paper is drawn by React Native for each sheet size
+        // (rounded, so typing does not redraw it every line).
+        var key = w + 'x' + (Math.round(h / 24) * 24);
+        var url = arts[key];
+        if (url) {
+          if (d.__meeKey !== key) { d.style.backgroundImage = 'url("' + url + '")'; d.__meeKey = key; }
+        } else if (!asked[key]) {
+          asked[key] = 1;
+          missing.push(key);
+        }
       });
+      if (missing.length && window.ReactNativeWebView) {
+        window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MEE_SHEET_SIZES', data: { id: cfg.id, keys: missing } }));
+      }
     }
     function queue() {
       if (queued) return;
@@ -801,18 +814,22 @@ export const STATIONERY_SCRIPT = `(() => {
       (window.requestAnimationFrame || setTimeout)(layout);
     }
     window.__meeStationery = function (next) {
+      if (!next || !cfg || next.id !== cfg.id) {
+        arts = {};
+        asked = {};
+        if (layer) Array.prototype.forEach.call(layer.children, function (d) { d.__meeKey = ''; d.style.backgroundImage = ''; });
+      }
       cfg = next || null;
       var html = document.documentElement;
       if (cfg) {
         html.classList.add('mee-st');
-        html.style.setProperty('--mee-st-url', cfg.url);
         html.style.setProperty('--mee-st-paper', cfg.paper);
-        html.style.setProperty('--mee-st-ink', cfg.ink);
-        html.style.setProperty('--mee-st-accent', cfg.accent);
-        html.style.setProperty('--mee-st-deep', cfg.deep);
         html.style.setProperty('--mee-st-desk', cfg.desk);
+        if (cfg.ink) { html.classList.add('mee-st-ink'); html.style.setProperty('--mee-st-ink', cfg.ink); }
+        else html.classList.remove('mee-st-ink');
       } else {
         html.classList.remove('mee-st');
+        html.classList.remove('mee-st-ink');
       }
       layout();
       // Fonts and the paginator settle a moment later.
@@ -833,6 +850,11 @@ export const STATIONERY_SCRIPT = `(() => {
       el.dispatchEvent(new Event('input', { bubbles: true }));
     };
     window.__meeSheetsLayout = queue;
+    window.__meeSheetArt = function (id, map) {
+      if (!cfg || cfg.id !== id) return;
+      for (var k in map) arts[k] = map[k];
+      queue();
+    };
     var el0 = root();
     if (window.ResizeObserver && el0) new ResizeObserver(queue).observe(el0);
     if (window.MutationObserver && el0) new MutationObserver(queue).observe(el0, { childList: true, subtree: true });

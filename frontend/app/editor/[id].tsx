@@ -126,7 +126,7 @@ import {
   readStationery,
   stationeryColors,
   stripStationery,
-  stationeryCssUrl,
+  stationeryDataUrl,
   stationeryMarker,
   withStationery,
 } from "@/src/lib/stationery";
@@ -712,12 +712,12 @@ export default function EditorScreen() {
     if (id) {
       const c = stationeryColors(id);
       cfg = JSON.stringify({
-        url: stationeryCssUrl(id),
+        id,
         paper: c.paper,
-        ink: c.ink,
-        accent: c.accent,
-        deep: c.deep,
         desk: readingTheme === "dark" ? "#2B2825" : "#E4DFD6",
+        // Text keeps its own colours; only the light-on-dark reading
+        // theme is switched to dark ink so it can be read on paper.
+        ink: readingTheme === "dark" ? "#1F1B18" : null,
       });
     }
     try {
@@ -994,7 +994,7 @@ export default function EditorScreen() {
     const css = stationeryContentCss({
       fontFamily,
       fontSize,
-      ink: c.ink,
+      ink: "#1C1C1A",
       deep: c.deep,
       accent: c.accent,
       contentH: spec.contentH,
@@ -1029,7 +1029,6 @@ export default function EditorScreen() {
         title: docTitle,
         fontFamily,
         fontSize,
-        zoom: Platform.OS === "ios" ? 0.75 : 1,
         pageNumbers: prefs.pageNumbers,
       }),
       pointsW: spec.pointsW,
@@ -1653,6 +1652,25 @@ export default function EditorScreen() {
   const onEditorMessage = useCallback(
     (msg: { type?: string; data?: any }) => {
       if (!msg?.type) return;
+      if (msg.type === "MEE_SHEET_SIZES") {
+        const id = String(msg.data?.id ?? "");
+        const keys: string[] = Array.isArray(msg.data?.keys) ? msg.data.keys : [];
+        if (!id || id !== stationeryRef.current || keys.length === 0) return;
+        const map: Record<string, string> = {};
+        for (const k of keys.slice(0, 40)) {
+          const m = /^(\d+)x(\d+)$/.exec(k);
+          if (!m) continue;
+          const w = Math.max(40, Number(m[1]));
+          const h = Math.max(40, Number(m[2]));
+          map[k] = stationeryDataUrl(id, w, h);
+        }
+        try {
+          editorRef.current?.injectJavascript?.(
+            `window.__meeSheetArt && window.__meeSheetArt(${JSON.stringify(id)}, ${JSON.stringify(map)}); true;`,
+          );
+        } catch {}
+        return;
+      }
       if (msg.type === "MEE_ST_PAGES") {
         const req = String(msg.data?.req ?? "");
         const done = pageWaiters.current.get(req);
