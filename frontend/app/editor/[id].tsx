@@ -26,7 +26,13 @@ import { useT } from "@/src/i18n";
 import { api } from "@/src/lib/api";
 import { useBackground } from "@/src/lib/background";
 import { exportDocument, htmlToText, ExportFormat } from "@/src/lib/exporters";
-import { renderPrintableHtml } from "@/src/lib/print-renderer";
+import { composePubBody, renderPrintableHtml } from "@/src/lib/print-renderer";
+import {
+  buildStationeryPrintHtml,
+  sheetSpec,
+  stationeryContentCss,
+  stationeryPaginateScript,
+} from "@/src/lib/stationery-print";
 import { markdownToHtml, looksLikeMarkdown, plainTextToHtml } from "@/src/lib/markdown";
 import { SnippetComposer } from "@/src/components/snippet-composer";
 import { DistractionTimer } from "@/src/components/distraction-timer";
@@ -41,6 +47,7 @@ import {
 } from "@/src/components/editor/editor-constants";
 import { useEditorStyles } from "@/src/components/editor/editor-styles";
 import {
+  STATIONERY_SCRIPT,
   SURFACE_SCRIPT,
   surfaceVarsScript,
   WRITING_SURFACE_CSS,
@@ -115,6 +122,14 @@ import {
   useSaveStatusLabel,
 } from "@/src/components/editor/hooks/use-save-status-label";
 import { stripDocLegend } from "@/src/lib/editor-save-sanitizer";
+import {
+  readStationery,
+  stationeryColors,
+  stripStationery,
+  stationeryCssUrl,
+  stationeryMarker,
+  withStationery,
+} from "@/src/lib/stationery";
 import { useCustomFonts } from "@/src/lib/custom-fonts";
 import { storage } from "@/src/utils/storage";
 import { useTheme } from "@/src/theme";
@@ -326,6 +341,10 @@ export default function EditorScreen() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [showFontPicker, setShowFontPicker] = useState(false);
   const [readingTheme, setReadingTheme] = useState<ReadingTheme>("paper");
+  // The paper this document is written on (a monogram paper id), or
+  // null for plain paper. Kept in a ref too so every save carries it.
+  const [stationeryId, setStationeryId] = useState<string | null>(null);
+  const stationeryRef = useRef<string | null>(null);
   const [showThemePicker, setShowThemePicker] = useState(false);
   const [showRotationMenu, setShowRotationMenu] = useState(false);
   const [showNumberingMenu, setShowNumberingMenu] = useState(false);
@@ -422,6 +441,9 @@ export default function EditorScreen() {
     setFontFamily(doc.font_family);
     setFontSize(doc.font_size);
     latestHtml.current = doc.content_html || "";
+    const paper = readStationery(doc.content_html);
+    stationeryRef.current = paper;
+    setStationeryId(paper);
     // Seed the section-jump snapshot so chips appear immediately for
     // docs that already contain eScribe section pills.
     setHtmlSnapshot(doc.content_html || "");
@@ -474,7 +496,12 @@ export default function EditorScreen() {
       if (partial.content_html !== undefined) {
         partial = {
           ...partial,
-          content_html: stripDocLegend(partial.content_html),
+          // The paper marker rides along with every save, even if the
+          // writer selected everything and deleted it with the text.
+          content_html: withStationery(
+            stripDocLegend(partial.content_html),
+            stationeryRef.current,
+          ),
         };
       }
       if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -675,6 +702,55 @@ export default function EditorScreen() {
   // brand colour, or clears any existing tint if `color` is null.
   // `strength` is a 0–1 opacity for the overlay (defaults to 0.45).
   // Backed by `setPaperTintScript`.
+  // Draw the document's paper behind every page of the editor (or take
+  // it away). Paper colours win over the reading theme so the text
+  // always reads like ink on that stationery.
+  const pushStationery = useCallback(() => {
+    if (isWeb) return;
+    const id = stationeryRef.current;
+    let cfg = "null";
+    if (id) {
+      const c = stationeryColors(id);
+      cfg = JSON.stringify({
+        url: stationeryCssUrl(id),
+        paper: c.paper,
+        ink: c.ink,
+        accent: c.accent,
+        deep: c.deep,
+        desk: readingTheme === "dark" ? "#2B2825" : "#E4DFD6",
+      });
+    }
+    try {
+      editorRef.current?.injectJavascript?.(
+        `window.__meeStationery && window.__meeStationery(${cfg}); true;`,
+      );
+    } catch {}
+  }, [isWeb, readingTheme]);
+
+  useEffect(() => {
+    if (!doc) return;
+    const h = setTimeout(pushStationery, 300);
+    return () => clearTimeout(h);
+  }, [doc, stationeryId, pushStationery]);
+
+  // Put the whole document on a paper (or back on plain paper).
+  const applyStationery = useCallback(
+    (id: string | null) => {
+      stationeryRef.current = id;
+      setStationeryId(id);
+      latestHtml.current = withStationery(latestHtml.current, id);
+      runEditorScript(
+        `window.__meeSetPaperMarker && window.__meeSetPaperMarker(${JSON.stringify(
+          id ? stationeryMarker(id) : "",
+        )}); true;`,
+      );
+      pushStationery();
+      setTimeout(() => repaginateRef.current?.(), 200);
+      scheduleSave({ content_html: latestHtml.current });
+    },
+    [runEditorScript, pushStationery, scheduleSave],
+  );
+
   const applyPaperTint = useCallback(
     (color: string | null, strength?: number) => {
       runEditorScript(setPaperTintScript(color, strength ?? 0.45));
@@ -903,6 +979,64 @@ export default function EditorScreen() {
     return false;
   };
 
+  // Documents on stationery print as framed sheets laid out in the
+  // editor (see stationery-print.ts). Returns null for plain paper,
+  // on web, or if the page could not be laid out in time.
+  const pageWaiters = useRef(new Map<string, (d: any) => void>());
+  const buildStationeryPrint = async (
+    bodyHtml: string,
+    docTitle: string,
+  ): Promise<{ html: string; pointsW: number; pointsH: number } | null> => {
+    const paperId = stationeryRef.current;
+    if (!paperId || isWeb) return null;
+    const spec = sheetSpec(prefs.pageSize);
+    const c = stationeryColors(paperId);
+    const css = stationeryContentCss({
+      fontFamily,
+      fontSize,
+      ink: c.ink,
+      deep: c.deep,
+      accent: c.accent,
+      contentH: spec.contentH,
+    });
+    const req = `st${Date.now()}`;
+    const body = composePubBody(stripStationery(bodyHtml));
+    const result = await new Promise<any>((resolve) => {
+      const timer = setTimeout(() => {
+        pageWaiters.current.delete(req);
+        resolve(null);
+      }, 12000);
+      pageWaiters.current.set(req, (d) => {
+        clearTimeout(timer);
+        resolve(d);
+      });
+      runEditorScript(
+        stationeryPaginateScript({
+          req,
+          html: body,
+          css,
+          contentW: spec.contentW,
+          contentH: spec.contentH,
+        }),
+      );
+    });
+    if (!result || !Array.isArray(result.pages) || result.pages.length === 0) return null;
+    return {
+      html: buildStationeryPrintHtml({
+        paperId,
+        pages: result.pages,
+        pageSize: prefs.pageSize,
+        title: docTitle,
+        fontFamily,
+        fontSize,
+        zoom: Platform.OS === "ios" ? 0.75 : 1,
+        pageNumbers: prefs.pageNumbers,
+      }),
+      pointsW: spec.pointsW,
+      pointsH: spec.pointsH,
+    };
+  };
+
   const runExport = async (
     format: ExportFormat,
     mode: "save" | "export",
@@ -921,8 +1055,13 @@ export default function EditorScreen() {
     try {
       // Flush pending save before export.
       if (saveTimer.current) clearTimeout(saveTimer.current);
+      const prebuilt =
+        format === "pdf" || format === "html"
+          ? await buildStationeryPrint(stripDocLegend(latestHtml.current), title)
+          : null;
       const uri = await exportDocument({
         title,
+        prebuilt: prebuilt ?? undefined,
         html: stripDocLegend(latestHtml.current),
         fontFamily,
         fontSize,
@@ -1013,6 +1152,11 @@ export default function EditorScreen() {
       const bodyHtml = repeatTitle
         ? `<div class="mee-title-header">${safeTitle}</div>${cleanHtml}`
         : cleanHtml;
+      const framed = await buildStationeryPrint(bodyHtml, safeTitle);
+      if (framed) {
+        await Print.printAsync({ html: framed.html, width: framed.pointsW, height: framed.pointsH });
+        return;
+      }
       const html = renderPrintableHtml({
         html: bodyHtml,
         title: safeTitle,
@@ -1509,6 +1653,15 @@ export default function EditorScreen() {
   const onEditorMessage = useCallback(
     (msg: { type?: string; data?: any }) => {
       if (!msg?.type) return;
+      if (msg.type === "MEE_ST_PAGES") {
+        const req = String(msg.data?.req ?? "");
+        const done = pageWaiters.current.get(req);
+        if (done) {
+          pageWaiters.current.delete(req);
+          done(msg.data);
+        }
+        return;
+      }
       if (msg.type === "MEE_CARET") {
         const top = Number(msg.data?.top ?? -1);
         const bottom = Number(msg.data?.bottom ?? -1);
@@ -1775,7 +1928,14 @@ export default function EditorScreen() {
               <Animated.View
                 style={[
                   styles.editorPaper,
-                  !isWeb && [styles.paperCard, { backgroundColor: themeSpec.bg }],
+                  !isWeb && [
+                    styles.paperCard,
+                    {
+                      backgroundColor: stationeryId
+                        ? readingTheme === "dark" ? "#2B2825" : "#E4DFD6"
+                        : themeSpec.bg,
+                    },
+                  ],
                   paperAnimatedStyle,
                 ]}
                 onLayout={(e) => {
@@ -1844,7 +2004,11 @@ export default function EditorScreen() {
                       try {
                         editorRef.current?.injectJavascript?.(SURFACE_SCRIPT);
                       } catch {}
+                      try {
+                        editorRef.current?.injectJavascript?.(STATIONERY_SCRIPT);
+                      } catch {}
                       applyReadingTheme(readingTheme);
+                      pushStationery();
                     }}
                     editorStyle={{
                       backgroundColor: themeSpec.bg,
@@ -2121,6 +2285,8 @@ export default function EditorScreen() {
             onImportTemplate={importTemplateAt}
             onImportHtml={importRawHtmlAt}
             onApplyPaperTint={applyPaperTint}
+            stationeryId={stationeryId}
+            onApplyStationery={applyStationery}
           />
 
           {/* Zoom indicator — only visible once the paper has been scaled */}

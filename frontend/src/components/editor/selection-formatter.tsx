@@ -44,6 +44,7 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { CoverThumb } from "@/src/components/editor/cover-thumb";
+import { PaperArt } from "@/src/components/paper-art";
 import { LogoPickerModal } from "@/src/components/editor/logo-picker-modal";
 import { FONT_CATALOG } from "@/src/components/editor/editor-constants";
 import { AppFlatList } from "@/src/components/app-flat-list";
@@ -68,6 +69,9 @@ const AA_POS_KEY = "editor.aa_position";
 // Width kept clear on the right of each Aa menu list for the scroll
 // bar: 20px track + 4px edge offset + 6px breathing room.
 const SCROLL_LANE = 30;
+// Paper tiles in the "Write on paper" picker (page proportions).
+const PAPER_TILE_W = 128;
+const PAPER_TILE_H = 166;
 
 type ImportPosition = "above" | "below" | "same";
 
@@ -78,6 +82,10 @@ type Props = {
   onImportTemplate: (templateId: string, position: ImportPosition) => void;
   onImportHtml?: (html: string, position: ImportPosition) => void;
   onApplyPaperTint?: (color: string | null, strength?: number) => void;
+  /** The paper the whole document is written on (null = plain). */
+  stationeryId?: string | null;
+  /** Writes the whole document on a paper, every page (null = plain). */
+  onApplyStationery?: (id: string | null) => void;
   currentFamily?: string;  // highlights the currently applied family
   currentSize?: number;    // highlights the currently applied size
   extraFonts?: string[];   // writer-uploaded fonts (Carpet)
@@ -104,6 +112,8 @@ export function SelectionFormatter({
   onImportTemplate,
   onImportHtml,
   onApplyPaperTint,
+  stationeryId = null,
+  onApplyStationery,
   currentFamily,
   currentSize,
   extraFonts = [],
@@ -589,10 +599,13 @@ export function SelectionFormatter({
                 testID="selection-formatter-monogram-open"
               >
                 <View style={styles.dropdownLabelWrap}>
-                  <Text style={styles.dropdownLabel}>Monogram Paper</Text>
+                  <Text style={styles.dropdownLabel}>Paper</Text>
                   <Text style={styles.dropdownValue} numberOfLines={1}>
-                    {monogramPapers.length} motif
-                    {monogramPapers.length === 1 ? "" : "s"} · before · after · under
+                    {onApplyStationery
+                      ? stationeryId
+                        ? `${monogramPapers.find((m) => m.id === stationeryId)?.name ?? "Designed paper"} · every page`
+                        : "Plain · pick a designed paper"
+                      : `${monogramPapers.length} motif${monogramPapers.length === 1 ? "" : "s"} · before · after · under`}
                   </Text>
                 </View>
                 <Feather name="droplet" size={14} color={colors.muted} />
@@ -1044,12 +1057,35 @@ export function SelectionFormatter({
             onPress={() => {}}
           >
             <View style={styles.menuHeader}>
-              <Text style={styles.menuTitle}>Monogram Paper</Text>
+              <Text style={styles.menuTitle}>
+                {onApplyStationery ? "Write on paper" : "Monogram Paper"}
+              </Text>
               <TouchableOpacity onPress={closeMenu} hitSlop={10}>
                 <Feather name="x" size={18} color={colors.onSurface} />
               </TouchableOpacity>
             </View>
 
+            {onApplyStationery ? (
+              <View style={styles.stHead}>
+                <Text style={styles.stHint}>
+                  The design frames every page, new pages too, and stays in
+                  the saved and exported document.
+                </Text>
+                {stationeryId ? (
+                  <TouchableOpacity
+                    style={styles.stPlain}
+                    onPress={() => {
+                      onApplyStationery(null);
+                      closeMenu();
+                    }}
+                    testID="selection-formatter-paper-plain"
+                  >
+                    <Feather name="file" size={13} color={colors.brandPrimary} />
+                    <Text style={styles.stPlainText}>Back to plain paper</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            ) : (
             <View style={styles.posRow}>
               {(
                 [
@@ -1089,6 +1125,7 @@ export function SelectionFormatter({
                 );
               })}
             </View>
+            )}
 
             <AppFlatList
               data={monogramPapers}
@@ -1109,7 +1146,9 @@ export function SelectionFormatter({
                         openUpsell(tpl);
                         return;
                       }
-                      if (item.html && onImportHtml) {
+                      if (onApplyStationery) {
+                        onApplyStationery(item.id);
+                      } else if (item.html && onImportHtml) {
                         onImportHtml(item.html, monogramPos);
                       } else {
                         onImportTemplate(item.id, monogramPos);
@@ -1118,8 +1157,17 @@ export function SelectionFormatter({
                     }}
                     testID={`selection-formatter-monogram-${item.id}`}
                   >
-                    <View style={styles.importThumb}>
-                      <CoverThumb html={item.html ?? ""} />
+                    <View
+                      style={[
+                        styles.importThumb,
+                        stationeryId === item.id && styles.stOn,
+                      ]}
+                    >
+                      {onApplyStationery ? (
+                        <PaperArt id={item.id} width={PAPER_TILE_W} height={PAPER_TILE_H} />
+                      ) : (
+                        <CoverThumb html={item.html ?? ""} />
+                      )}
                     </View>
                     <Text style={styles.importTileName} numberOfLines={1}>
                       {item.name}
@@ -1594,6 +1642,34 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
       fontWeight: "800",
       letterSpacing: 0.5,
     },
+    importTile: { flex: 1, maxWidth: "50%" },
+    importThumb: {
+      borderRadius: 10,
+      overflow: "hidden",
+      borderWidth: 2,
+      borderColor: "transparent",
+      alignItems: "center",
+    },
+    importTileName: {
+      marginTop: 6,
+      fontSize: 12,
+      fontWeight: "700",
+      color: colors.onSurface,
+    },
+    stOn: { borderColor: colors.brandPrimary },
+    stHead: { paddingHorizontal: 14, paddingTop: 2, gap: 10 },
+    stHint: { fontSize: 12.5, lineHeight: 18, color: colors.muted },
+    stPlain: {
+      flexDirection: "row",
+      alignItems: "center",
+      alignSelf: "flex-start",
+      gap: 6,
+      paddingHorizontal: 12,
+      minHeight: 36,
+      borderRadius: 999,
+      backgroundColor: colors.brandPrimary + "1F",
+    },
+    stPlainText: { fontSize: 12.5, fontWeight: "700", color: colors.brandPrimary },
     gridLockBadge: {
       flexDirection: "row",
       alignItems: "center",

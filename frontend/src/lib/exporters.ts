@@ -11,6 +11,7 @@ import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 
 import { renderPrintableHtml, stripCommandPills } from "./print-renderer";
+import { stripStationery } from "./stationery";
 
 export type ExportFormat = "html" | "txt" | "rtf" | "pdf";
 
@@ -218,8 +219,16 @@ export async function exportDocument(params: {
   fontSize: number;
   format: ExportFormat;
   print?: PrintSettings;
+  /**
+   * A finished printable page to use for PDF / HTML instead of laying
+   * the document out here (documents on stationery: every page framed).
+   * Page size in points for expo-print.
+   */
+  prebuilt?: { html: string; pointsW: number; pointsH: number };
 }): Promise<string> {
-  const { title, html, fontFamily, fontSize, format, print } = params;
+  const { title, fontFamily, fontSize, format, print, prebuilt } = params;
+  // Plain-text style formats cannot carry the paper; drop its marker.
+  const html = stripStationery(params.html);
   const base = sanitize(title);
 
   let uri = "";
@@ -227,7 +236,11 @@ export async function exportDocument(params: {
 
   switch (format) {
     case "html": {
-      uri = await writeFile(`${base}.html`, buildPrintableHtml(title, html, fontFamily, fontSize), mime);
+      uri = await writeFile(
+        `${base}.html`,
+        prebuilt ? prebuilt.html : buildPrintableHtml(title, html, fontFamily, fontSize),
+        mime,
+      );
       break;
     }
     case "txt": {
@@ -241,7 +254,7 @@ export async function exportDocument(params: {
     }
     case "pdf": {
       // Honour rotation + numbering pill markers when producing the PDF.
-      const printable = renderPrintableHtml({
+      const printable = prebuilt ? prebuilt.html : renderPrintableHtml({
         html,
         title,
         fontFamily,
@@ -283,6 +296,7 @@ export async function exportDocument(params: {
         const result = await Print.printToFileAsync({
           html: printable,
           base64: true,
+          ...(prebuilt ? { width: prebuilt.pointsW, height: prebuilt.pointsH } : {}),
         });
         if (!result?.base64) throw new Error("PDF generation returned no base64");
         uri = await writeBinary(`${base}.pdf`, result.base64);

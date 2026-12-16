@@ -1,35 +1,19 @@
 // Draws a monogram paper (Botanical, Deco, Quill, Ribbon, Swoosh) on the
-// phone from the same SVG the server puts into new documents
-// (backend/paper_art.py, GET /api/papers/<id>.svg). Native SVG means it
-// stays sharp at any size and one fetch per paper serves every preview.
+// phone. The art comes from src/lib/stationery.ts, the same generator
+// the editor and PDF export use, so a tile shows exactly the sheet the
+// writer will type on: the design round all four edges at this size.
+// Drawn locally, so it works offline and never waits on the server.
 
-import { useQuery } from "@tanstack/react-query";
-import { memo } from "react";
+import { memo, useMemo } from "react";
 import { View, type StyleProp, type ViewStyle } from "react-native";
 import { SvgXml } from "react-native-svg";
 
-export const PAPER_W = 816;
-export const PAPER_H = 1056;
+import { STATIONERY_H, STATIONERY_W, isStationeryId, stationerySvg } from "@/src/lib/stationery";
 
-async function fetchPaperSvg(id: string): Promise<string> {
-  const base = process.env.EXPO_PUBLIC_BACKEND_URL ?? "";
-  const res = await fetch(`${base}/api/papers/${encodeURIComponent(id)}.svg`);
-  if (!res.ok) throw new Error(`paper ${res.status}`);
-  return res.text();
-}
+export const PAPER_W = STATIONERY_W;
+export const PAPER_H = STATIONERY_H;
 
-export function usePaperSvg(id: string | null | undefined) {
-  return useQuery({
-    queryKey: ["paper-svg", id],
-    queryFn: () => fetchPaperSvg(id as string),
-    enabled: !!id,
-    staleTime: Infinity,
-    gcTime: 24 * 60 * 60 * 1000,
-    retry: 1,
-  });
-}
-
-/** A paper drawn to `width` x `height` (cropped to fill, like a page). */
+/** A paper drawn to `width` x `height`, framed like a full page. */
 export const PaperArt = memo(function PaperArt({
   id,
   width,
@@ -43,10 +27,13 @@ export const PaperArt = memo(function PaperArt({
   style?: StyleProp<ViewStyle>;
   fallback?: string;
 }) {
-  const { data } = usePaperSvg(id);
+  const xml = useMemo(
+    () => (isStationeryId(id) ? stationerySvg(id, { width, height }) : null),
+    [id, width, height],
+  );
   return (
     <View style={[{ width, height, backgroundColor: fallback, overflow: "hidden" }, style]} pointerEvents="none">
-      {id && data ? <SvgXml xml={data} width={width} height={height} /> : null}
+      {xml ? <SvgXml xml={xml} width={width} height={height} /> : null}
     </View>
   );
 });

@@ -98,6 +98,7 @@ import { storage } from "@/src/utils/storage";
 import * as themeModule from "@/src/theme";
 import { useTheme, type ThemeColors } from "@/src/theme";
 import { PAPER_H, PAPER_W, PaperArt } from "@/src/components/paper-art";
+import { isStationeryId, withStationery } from "@/src/lib/stationery";
 
 // ─── Constants ───────────────────────────────────────────────────────────
 
@@ -656,32 +657,15 @@ export default function DriveScreen() {
           // Cover failed: keep the body.
         }
       }
-      // Monogram paper sits between the cover and the body.
+      // The picked paper becomes the document's own stationery: it
+      // frames every page in the editor and in exports (a hidden
+      // marker at the top of the HTML remembers it).
       if (
-        prefs.monogramPaperId &&
+        isStationeryId(prefs.monogramPaperId) &&
         prefs.monogramPaperId !== prefs.coverOptionId &&
         prefs.monogramPaperId !== tplIdUsed
       ) {
-        try {
-          const mono = await qc.fetchQuery(
-            templateQuery(prefs.monogramPaperId),
-          );
-          if (mono.html && mono.html.trim() !== "") {
-            const tamed = mono.html.replace(
-              /min-height\s*:\s*100vh/gi,
-              "min-height:820px",
-            );
-            const lastDivider = html.lastIndexOf("</section>");
-            if (lastDivider >= 0 && prefs.coverOptionId) {
-              const after = lastDivider + "</section>".length;
-              html = html.slice(0, after) + tamed + html.slice(after);
-            } else {
-              html = tamed + html;
-            }
-          }
-        } catch {
-          // Paper failed: proceed without it.
-        }
+        html = withStationery(html, prefs.monogramPaperId);
       }
       const contentText = html
         ? html

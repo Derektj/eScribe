@@ -260,6 +260,46 @@ body {
 .pell-content section.mee-cover h1,
 .pell-content section.mee-cover h2 { overflow-wrap: normal; word-break: normal; hyphens: manual; text-wrap: balance; }
 
+/* ---------- Stationery ----------
+   When a document is written on a paper (html.mee-st), every page is a
+   framed sheet drawn by STATIONERY_SCRIPT behind the text: the design
+   runs round all four edges, text sits inside it, and the gaps between
+   pages show the desk. Colours come from the paper, not the reading
+   theme, so the writing always reads like ink on that stationery. */
+html.mee-st {
+  --mee-frame: clamp(30px, 10vw, 88px);
+  --mee-pad-x: max(calc(var(--mee-frame) + 12px), calc((100vw - 720px) / 2));
+}
+html.mee-st, html.mee-st body { background: var(--mee-st-desk) !important; }
+html.mee-st .pell-content {
+  position: relative;
+  z-index: 1;
+  background: transparent !important;
+  color: var(--mee-st-ink) !important;
+  padding: calc(var(--mee-frame) + 16px) var(--mee-pad-x) calc(var(--mee-frame) + 22px) !important;
+}
+html.mee-st .pell-content h1, html.mee-st .pell-content h2, html.mee-st .pell-content h3 { color: var(--mee-st-deep); }
+html.mee-st .pell-content li::marker { color: var(--mee-st-accent); }
+html.mee-st .pell-content .mee-page-break-marker {
+  margin: calc(var(--mee-frame) + 18px) calc(-1 * var(--mee-pad-x)) calc(var(--mee-frame) + 16px) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+}
+#mee-sheets { position: absolute; left: 0; top: 0; width: 0; height: 0; z-index: 0; pointer-events: none; }
+#mee-sheets .mee-sheet {
+  position: absolute;
+  box-sizing: border-box;
+  background-color: var(--mee-st-paper);
+  border: var(--mee-frame) solid transparent;
+  border-image-source: var(--mee-st-url);
+  border-image-slice: 104;
+  border-image-width: var(--mee-frame);
+  border-image-repeat: round;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.06), 0 6px 18px rgba(0,0,0,0.10);
+  transition: opacity 220ms ease;
+}
+@media print { #mee-sheets { display: none; } }
+
 @media print {
   .pell-content [data-mee-cell] { box-shadow: none; background-color: transparent; }
 }
@@ -695,6 +735,109 @@ export const SURFACE_SCRIPT = `(() => {
         queue();
       } catch (e) {}
     };
+  } catch (e) {}
+  true;
+})();`;
+
+
+// Frames every page of a document written on stationery. RN calls
+// window.__meeStationery({ url, paper, ink, accent, deep, desk }) to turn
+// it on (or with null to turn it off); the sheets then follow the page
+// breaks, typing and rotation by themselves.
+export const STATIONERY_SCRIPT = `(() => {
+  try {
+    if (window.__meeStationery) return;
+    var cfg = null;
+    var layer = null;
+    var queued = false;
+    var root = function () { return document.querySelector('.pell-content'); };
+    function ensureLayer() {
+      if (layer && layer.parentNode) return layer;
+      layer = document.getElementById('mee-sheets');
+      if (!layer) {
+        layer = document.createElement('div');
+        layer.id = 'mee-sheets';
+        layer.setAttribute('aria-hidden', 'true');
+        document.body.insertBefore(layer, document.body.firstChild);
+      }
+      return layer;
+    }
+    function layout() {
+      queued = false;
+      var el = root();
+      var L = ensureLayer();
+      if (!cfg || !el) { L.innerHTML = ''; return; }
+      var y0 = window.scrollY || 0;
+      var x0 = window.scrollX || 0;
+      var r = el.getBoundingClientRect();
+      var top = r.top + y0;
+      var bottom = r.bottom + y0;
+      var cuts = Array.prototype.slice.call(el.querySelectorAll('.mee-page-break-marker'))
+        .map(function (m) { var b = m.getBoundingClientRect(); return [b.top + y0, b.bottom + y0]; })
+        .filter(function (c) { return c[1] > c[0]; })
+        .sort(function (a, b) { return a[0] - b[0]; });
+      var spans = [];
+      var start = top;
+      cuts.forEach(function (c) { spans.push([start, c[0]]); start = c[1]; });
+      spans.push([start, bottom]);
+      while (L.children.length > spans.length) L.removeChild(L.lastChild);
+      while (L.children.length < spans.length) {
+        var d = document.createElement('div');
+        d.className = 'mee-sheet';
+        L.appendChild(d);
+      }
+      spans.forEach(function (sp, i) {
+        var d = L.children[i];
+        var h = Math.max(0, sp[1] - sp[0]);
+        d.style.left = (r.left + x0) + 'px';
+        d.style.top = sp[0] + 'px';
+        d.style.width = r.width + 'px';
+        d.style.height = h + 'px';
+      });
+    }
+    function queue() {
+      if (queued) return;
+      queued = true;
+      (window.requestAnimationFrame || setTimeout)(layout);
+    }
+    window.__meeStationery = function (next) {
+      cfg = next || null;
+      var html = document.documentElement;
+      if (cfg) {
+        html.classList.add('mee-st');
+        html.style.setProperty('--mee-st-url', cfg.url);
+        html.style.setProperty('--mee-st-paper', cfg.paper);
+        html.style.setProperty('--mee-st-ink', cfg.ink);
+        html.style.setProperty('--mee-st-accent', cfg.accent);
+        html.style.setProperty('--mee-st-deep', cfg.deep);
+        html.style.setProperty('--mee-st-desk', cfg.desk);
+      } else {
+        html.classList.remove('mee-st');
+      }
+      layout();
+      // Fonts and the paginator settle a moment later.
+      setTimeout(queue, 120);
+      setTimeout(queue, 600);
+    };
+    // Keep the hidden marker in the document in step with the paper
+    // (so saving straight from the page keeps it) and tell pell.
+    window.__meeSetPaperMarker = function (markerHtml) {
+      var el = root();
+      if (!el) return;
+      el.querySelectorAll('.mee-stationery').forEach(function (n) { n.parentNode && n.parentNode.removeChild(n); });
+      if (markerHtml) {
+        var t = document.createElement('div');
+        t.innerHTML = markerHtml;
+        if (t.firstChild) el.insertBefore(t.firstChild, el.firstChild);
+      }
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    window.__meeSheetsLayout = queue;
+    var el0 = root();
+    if (window.ResizeObserver && el0) new ResizeObserver(queue).observe(el0);
+    if (window.MutationObserver && el0) new MutationObserver(queue).observe(el0, { childList: true, subtree: true });
+    window.addEventListener('resize', queue);
+    if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', queue);
   } catch (e) {}
   true;
 })();`;
