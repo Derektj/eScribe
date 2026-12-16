@@ -27,7 +27,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -46,6 +46,8 @@ import {
 import Animated, {
   FadeIn,
   FadeInDown,
+  runOnJS,
+  useAnimatedReaction,
   useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
@@ -55,6 +57,11 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/src/components/app-header";
+import {
+  CATEGORY_BAR_H,
+  CategoryBar,
+  categoryIcon,
+} from "@/src/components/drive/category-bar";
 import { GoDock, GO_BUBBLE, useGoDockState } from "@/src/components/drive/go-dock";
 import {
   NextDocSheet,
@@ -326,14 +333,14 @@ export default function DriveScreen() {
     }
     return order.map((name) => ({ name, count: counts[name] }));
   }, [available]);
-  const activeCat = categories.some((c) => c.name === cat) ? cat : "all";
 
   const { rows, railHeadings } = useMemo(() => {
     const out: Row[] = [];
     const heads: { offset: number; text: string }[] = [];
     let y = 0;
-    const groups =
-      activeCat === "all" ? categories.map((c) => c.name) : [activeCat];
+    // The list always holds every group; chips scroll to a group
+    // instead of filtering (filtering threw the writer back to the top).
+    const groups = categories.map((c) => c.name);
     for (const g of groups) {
       const list = available.filter((tp) => (tp.category || "Other") === g);
       if (!list.length) continue;
@@ -356,7 +363,7 @@ export default function DriveScreen() {
       }
     }
     return { rows: out, railHeadings: heads };
-  }, [available, categories, activeCat, letterFor]);
+  }, [available, categories, letterFor]);
 
   const rail = useMemo<RailHeading[]>(
     () =>
@@ -367,6 +374,81 @@ export default function DriveScreen() {
       })),
     [railHeadings, headerH],
   );
+
+  // ── Category bar: scroll to a group, stick on top, follow the reader ──
+  const [chipsY, setChipsY] = useState(0);
+  const [stuck, setStuck] = useState(false);
+  const catItems = useMemo(
+    () => [
+      { key: "all", label: "All", count: available.length },
+      ...categories.map((c) => ({ key: c.name, label: c.name, count: c.count })),
+    ],
+    [available.length, categories],
+  );
+  const groupKeys = useMemo(() => railHeadings.map((h) => h.text), [railHeadings]);
+  // Where each group heading sits in the list (from its top).
+  const groupTops = useMemo(
+    () => railHeadings.map((h) => headerH + h.offset),
+    [railHeadings, headerH],
+  );
+  const spyLock = useRef(0);
+  const onSpy = useCallback((idx: number) => {
+    if (Date.now() < spyLock.current) return;
+    setCat(idx < 0 ? "all" : (groupKeys[idx] ?? "all"));
+  }, [groupKeys]);
+  useAnimatedReaction(
+    () => {
+      const y = scrollY.value + CATEGORY_BAR_H + 6;
+      let idx = -1;
+      for (let i = 0; i < groupTops.length; i++) {
+        if (groupTops[i] <= y) idx = i;
+      }
+      return idx;
+    },
+    (idx, prev) => {
+      if (idx !== prev) runOnJS(onSpy)(idx);
+    },
+    [groupTops, onSpy],
+  );
+  useAnimatedReaction(
+    () => chipsY > 0 && scrollY.value >= chipsY,
+    (now, prev) => {
+      if (now !== prev) runOnJS(setStuck)(now);
+    },
+    [chipsY],
+  );
+  const pickCat = useCallback(
+    (key: string) => {
+      tap();
+      setCat(key);
+      // Hold the highlight on the picked chip while the list glides.
+      spyLock.current = Date.now() + 650;
+      const i = groupKeys.indexOf(key);
+      const target =
+        key === "all" || i < 0
+          ? chipsY
+          : (groupTops[i] ?? 0) - CATEGORY_BAR_H;
+      listRef.current?.scrollToOffset({
+        offset: Math.max(0, target),
+        animated: true,
+      });
+    },
+    [groupKeys, groupTops, chipsY, listRef],
+  );
+  const catBar = (testID: string) => (
+    <CategoryBar
+      items={catItems}
+      active={cat}
+      onPick={pickCat}
+      colors={colors}
+      testID={testID}
+    />
+  );
+  // Room at the end so the last group can still scroll up to the bar.
+  const lastGroupH = useMemo(() => {
+    const last = categories[categories.length - 1];
+    return last ? SECTION_H + last.count * TPL_H : 0;
+  }, [categories]);
 
   // One-time migration: a cover saved as the template moves to the
   // cover slot.
@@ -818,12 +900,21 @@ export default function DriveScreen() {
     ({ item }: { item: Row }) => {
       if (item.kind === "section") {
         return (
-          <View style={styles.section}>
+          <View style={styles.section} accessibilityRole="header">
+            <View style={styles.sectionIcon}>
+              <Feather
+                name={categoryIcon(item.label) as any}
+                size={13}
+                color={colors.brandPrimary}
+              />
+            </View>
             <Text style={styles.sectionText} numberOfLines={1}>
-              {item.label.toUpperCase()}
+              {item.label}
             </Text>
+            <View style={styles.sectionCountPill}>
+              <Text style={styles.sectionCount}>{item.count}</Text>
+            </View>
             <View style={styles.sectionLine} />
-            <Text style={styles.sectionCount}>{item.count}</Text>
           </View>
         );
       }
@@ -914,48 +1005,13 @@ export default function DriveScreen() {
       </ScrollView>
 
       {categories.length > 1 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.catRow}
-          style={{ flexGrow: 0 }}
-          testID="home-category-chips"
+        <View
+          onLayout={(e: LayoutChangeEvent) =>
+            setChipsY(e.nativeEvent.layout.y)
+          }
         >
-          {[{ name: "all", count: available.length }, ...categories].map(
-            (c) => {
-              const on = activeCat === c.name;
-              return (
-                <Pressable
-                  key={c.name}
-                  onPress={() => {
-                    tap();
-                    setCat(c.name);
-                    listRef.current?.scrollToOffset({
-                      offset: 0,
-                      animated: false,
-                    });
-                  }}
-                  style={({ pressed }) => [
-                    styles.cat,
-                    on && styles.catOn,
-                    pressed &&
-                      !on && { backgroundColor: colors.surfaceTertiary },
-                  ]}
-                  testID={`home-category-${c.name}`}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: on }}
-                >
-                  <Text style={[styles.catText, on && styles.catTextOn]}>
-                    {c.name === "all" ? "All" : c.name}
-                  </Text>
-                  <Text style={[styles.catCount, on && styles.catCountOn]}>
-                    {c.count}
-                  </Text>
-                </Pressable>
-              );
-            },
-          )}
-        </ScrollView>
+          {catBar("home-category-chips")}
+        </View>
       ) : null}
     </View>
   );
@@ -1157,9 +1213,22 @@ export default function DriveScreen() {
                 }
                 ListEmptyComponent={emptyState}
                 ListFooterComponent={listFooter}
-                contentContainerStyle={{ paddingBottom: bottomPad }}
+                contentContainerStyle={{
+                  paddingBottom: Math.max(
+                    bottomPad,
+                    viewportH - lastGroupH - CATEGORY_BAR_H,
+                  ),
+                }}
                 testID="home-templates-list"
               />
+              {stuck && categories.length > 1 && !isLoading && !failed ? (
+                <Animated.View
+                  entering={FadeIn.duration(140)}
+                  style={[styles.stickyBar, { backgroundColor: bg }]}
+                >
+                  {catBar("home-category-chips-sticky")}
+                </Animated.View>
+              ) : null}
               <EditorScrollRail
                 scrollRef={listRef}
                 scrollY={scrollY}
@@ -2502,34 +2571,19 @@ function stylesFor(colors: ThemeColors) {
       paddingBottom: 6,
     },
 
-    catRow: {
-      paddingHorizontal: SIDE,
-      gap: 8,
-      alignItems: "center",
-      paddingTop: 10,
-      paddingBottom: 2,
-    },
-    cat: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 6,
-      height: 34,
-      paddingHorizontal: 13,
-      borderRadius: 17,
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    catOn: { backgroundColor: INK, borderColor: INK },
-    catText: {
-      color: colors.onSurfaceSecondary,
-      fontSize: 13,
-      fontWeight: "700",
-    },
-    catTextOn: { color: "#fff" },
-    catCount: { color: colors.muted, fontSize: 12, fontWeight: "800" },
-    catCountOn: { color: "#FDBA74" },
 
+    stickyBar: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      shadowColor: "#2B1B14",
+      shadowOpacity: 0.08,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 4 },
+      elevation: 3,
+      zIndex: 2,
+    },
     section: {
       height: SECTION_H,
       flexDirection: "row",
@@ -2539,19 +2593,36 @@ function stylesFor(colors: ThemeColors) {
       paddingRight: SIDE + 14,
       paddingTop: 8,
     },
+    sectionIcon: {
+      width: 26,
+      height: 26,
+      borderRadius: 9,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.brandTertiary,
+    },
     sectionText: {
-      color: colors.onSurfaceSecondary,
-      fontSize: 11,
+      color: colors.onSurface,
+      fontSize: 16,
       fontWeight: "800",
-      letterSpacing: 1.4,
+      letterSpacing: -0.2,
       flexShrink: 1,
+    },
+    sectionCountPill: {
+      minWidth: 22,
+      height: 20,
+      borderRadius: 10,
+      paddingHorizontal: 6,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.surfaceTertiary,
     },
     sectionLine: {
       flex: 1,
       height: StyleSheet.hairlineWidth,
       backgroundColor: colors.borderStrong,
     },
-    sectionCount: { color: colors.muted, fontSize: 11, fontWeight: "800" },
+    sectionCount: { color: colors.onSurfaceSecondary, fontSize: 11, fontWeight: "800" },
 
     upsell: {
       flexDirection: "row",
