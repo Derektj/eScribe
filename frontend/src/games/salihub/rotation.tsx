@@ -5,32 +5,22 @@
 // page out at the new size for a frame or two, so people see the
 // wheel and cards rearrange. So the veil does not wait to be told:
 //
-// 1. It watches the accelerometer (native only, ten times a second).
-//    When the phone is clearly being tipped into the other
-//    orientation, the veil rises in the page's own ground colour
-//    BEFORE the system turns the screen. If the system never turns
-//    (rotation lock, a half tip), the veil sinks again.
-// 2. When the size really changes it stays up (and rises at once if
-//    the tip was missed) until the page says its layout is settled
+// 1. The moment the size really changes it covers the page and stays up until the page says its layout is settled
 //    (`settled`), plus a short beat for the last nudges.
-// 3. Only then does it dissolve, so the page appears already in its
+// 2. Only then does it dissolve, so the page appears already in its
 //    final shape.
 
-import { Accelerometer } from "expo-sensors";
 import { useEffect, useRef, useState } from "react";
 import {
   Animated,
   Dimensions,
   Easing,
-  Platform,
   type ScaledSize,
   StyleSheet,
 } from "react-native";
 
-const RISE_MS = 140;
 const SETTLE_MS = 260;
 const FADE_MS = 300;
-const NO_TURN_MS = 700;
 const MAX_HOLD_MS = 1200;
 
 function isLand(d: { width: number; height: number }) {
@@ -59,10 +49,6 @@ export function RotationVeil({
     let changedAt = 0;
     let noTurn: ReturnType<typeof setTimeout> | null = null;
     let poll: ReturnType<typeof setInterval> | null = null;
-    let streak = 0;
-    // Set when a tip did not turn the screen (rotation lock): no more
-    // predictions until the phone is held upright for the page again.
-    let muted = false;
 
     const rise = (ms: number) => {
       if (up) return;
@@ -122,39 +108,8 @@ export function RotationVeil({
       },
     );
 
-    // Predict the turn from gravity, before the system rotates.
-    let accSub: { remove: () => void } | null = null;
-    if (Platform.OS !== "web") {
-      try {
-        Accelerometer.setUpdateInterval(100);
-        accSub = Accelerometer.addListener(({ x, y }) => {
-          const ax = Math.abs(x);
-          const ay = Math.abs(y);
-          const wantsLand = ax > 0.62 && ax > ay + 0.3;
-          const wantsPort = ay > 0.62 && ay > ax + 0.3;
-          const tipping = (wantsLand && !land) || (wantsPort && land);
-          streak = tipping ? streak + 1 : 0;
-          if (!tipping) muted = false;
-          if (streak >= 2 && !up && !turning && !muted) {
-            rise(RISE_MS);
-            clearNoTurn();
-            // The screen did not follow (rotation lock): show the page again.
-            noTurn = setTimeout(() => {
-              if (!turning) {
-                muted = true;
-                sink();
-              }
-            }, NO_TURN_MS);
-          }
-        });
-      } catch {
-        accSub = null;
-      }
-    }
-
     return () => {
       dimSub.remove();
-      accSub?.remove();
       clearNoTurn();
       if (poll) clearInterval(poll);
     };
