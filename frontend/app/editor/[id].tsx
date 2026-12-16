@@ -175,6 +175,9 @@ const HEIGHT_WATCH_SCRIPT = `(() => {
 // rendering as raw run-together text.
 const LEGEND_CSS = `.mee-doc-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:4px 10px 14px;padding:6px 10px;border-radius:12px;background:rgba(185,175,151,0.12);color:#7A6E55;font-family:-apple-system,system-ui,sans-serif;font-size:10px;letter-spacing:1px;font-weight:700;text-transform:uppercase;user-select:none;-webkit-user-select:none;pointer-events:none;line-height:1.5}.mee-doc-legend .mee-legend-label{color:#9B8E7A}.mee-doc-legend .mee-legend-pill{display:inline-block;padding:2px 8px;margin-right:6px;background:rgba(255,255,255,0.7);border-radius:999px;color:#5B4F38}@media print{.mee-doc-legend{display:none!important}}`;
 
+const NO_RAIL_MARKS: RailHeading[] = [];
+const NO_RAIL_PAGES: number[] = [];
+
 // Companion colour for table headers and code tints inside the page.
 const SURFACE_SECOND = "#1F5E5B";
 
@@ -201,6 +204,9 @@ export default function EditorScreen() {
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
   const { width, height: windowH } = useWindowDimensions();
+  // A phone on its side: only ~390pt of height. While writing there,
+  // the header folds away so the page isn't squeezed into a slot.
+  const compactLandscape = width > windowH && windowH < 520;
   const prefs = useWriterPrefs();
   const { fonts: customFonts } = useCustomFonts();
 
@@ -242,6 +248,8 @@ export default function EditorScreen() {
   // sits in a table, as reported by SURFACE_SCRIPT.
   const caretRef = useRef<{ top: number; bottom: number } | null>(null);
   const [caretInTable, setCaretInTable] = useState(false);
+  // True while the caret is in the page (not the title field).
+  const [pageFocused, setPageFocused] = useState(false);
   const keepCaretVisibleRef = useRef<((force?: boolean) => void) | null>(null);
   // The editor is a WebView: RN's Keyboard.dismiss() alone does not
   // blur it, so we blur the contenteditable too.
@@ -272,8 +280,8 @@ export default function EditorScreen() {
   const viewportHRef = useRef(0);
   const [contentH, setContentH] = useState(0);
   const paperYRef = useRef(0);
-  const [railHeadings, setRailHeadings] = useState<RailHeading[]>([]);
-  const [railPages, setRailPages] = useState<number[]>([]);
+  const [, setRailHeadings] = useState<RailHeading[]>([]);
+  const [, setRailPages] = useState<number[]>([]);
 
   // Internal sentinel — kept untranslated so the "untitled" check in
   // canExportOrPrint() keeps working across languages. The visible
@@ -1505,6 +1513,7 @@ export default function EditorScreen() {
         const top = Number(msg.data?.top ?? -1);
         const bottom = Number(msg.data?.bottom ?? -1);
         caretRef.current = top >= 0 ? { top, bottom } : null;
+        setPageFocused(top >= 0);
         setCaretInTable(!!msg.data?.inTable);
         keepCaretVisibleRef.current?.();
         return;
@@ -1858,14 +1867,28 @@ export default function EditorScreen() {
   );
 
   return (
-    <View style={[styles.container, { backgroundColor: appBg, paddingTop: insets.top }]}>
+    <View
+      style={[
+        styles.container,
+        {
+          backgroundColor: appBg,
+          paddingTop: insets.top,
+          // Landscape notch / rounded corners.
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
+      ]}
+    >
       {/* Transient toast — surfaces the file path after Save-as / Export. */}
       <Toast
         message={toastMsg}
         onDismiss={() => setToastMsg(null)}
         topInset={insets.top}
       />
-      {/* Header: tapping any empty part of it also closes the keyboard. */}
+      {/* Header: tapping any empty part of it also closes the keyboard.
+          Folds away while writing on a phone held sideways. */}
+      {compactLandscape && keyboardVisible && pageFocused ? null : (
+      <Animated.View entering={FadeIn.duration(180)}>
       <Pressable onPress={dismissKeyboard} accessible={false}>
         <EditorTopBar
           title={title}
@@ -1904,6 +1927,8 @@ export default function EditorScreen() {
           />
         ) : null}
       </Pressable>
+      </Animated.View>
+      )}
 
       {showFindReplace && !READING_THEMES[readingTheme].hideChrome ? (
         <View style={styles.findBar} testID="editor-find-bar">
@@ -1955,7 +1980,9 @@ export default function EditorScreen() {
       ) : null}
 
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        // Android draws edge to edge (SDK 58), so the window no longer
+        // shrinks for the keyboard: pad on both platforms.
+        behavior="padding"
         style={{ flex: 1 }}
         keyboardVerticalOffset={0}
       >
@@ -2074,8 +2101,9 @@ export default function EditorScreen() {
               scrollY={scrollY}
               viewportH={viewportH}
               contentH={contentH}
-              headings={railHeadings}
-              pageBreaks={railPages}
+              // A clean rail: no tick lines across it (derek, 16 Dec).
+              headings={NO_RAIL_MARKS}
+              pageBreaks={NO_RAIL_PAGES}
               ink={READING_THEMES[readingTheme].text}
               accent="#EA580C"
             />
