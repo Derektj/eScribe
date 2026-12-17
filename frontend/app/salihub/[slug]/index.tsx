@@ -16,6 +16,7 @@
 // (src/games/salihub/hub/theme.ts), so it looks the same on every
 // phone and does not depend on the app-wide theme.
 
+import { warmAirSound } from "@/src/games/air/hud/air-sound";
 import { go } from "@/src/games/salihub/nav";
 import { RotationVeil } from "@/src/games/salihub/rotation";
 import { LinearGradient } from "expo-linear-gradient";
@@ -928,7 +929,9 @@ export default function SalihubGameScreen() {
           slug={game.slug}
           lives={lives}
           onClose={() => setMissions(false)}
-          onStart={(m, coords) =>
+          onStart={(m, coords) => {
+            // Air: load and unlock its flight sound inside this tap.
+            if (game.slug === "air") warmAirSound();
             go(() => {
               markEnteringGame(game.slug);
               doors.close(() => {
@@ -939,8 +942,8 @@ export default function SalihubGameScreen() {
                   }` as never,
                 );
               });
-            })
-          }
+            });
+          }}
         />
       ) : null}
       <RotationVeil color="#FBF3E8" />

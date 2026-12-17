@@ -18,7 +18,7 @@
 //   L5 drone jammer latch, L6 bird strike, L7 single dogfight,
 //   L8 tag-team dogfight + mayday prompt, L9 drone swarm.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutChangeEvent,
   Pressable,
@@ -60,6 +60,7 @@ import {
   setAirLive,
   setThrottle,
 } from "./hud/bus";
+import { airSoundOn } from "./hud/air-sound";
 import { useAirVoice } from "./voice";
 import { feel } from "@/src/games/salihub/feel";
 import {
@@ -267,8 +268,34 @@ export default function AirCanvas({
   const mgc = useMGC();
   // Hold the run still while the entrance countdown shows.
   const entranceHold = useEntranceHold();
-  const beeps = useBeeps();
-  const voice = useAirVoice();
+  const rawBeeps = useBeeps();
+  const rawVoice = useAirVoice();
+  // Console mode: Air's mute (Pause) silences the game's own beeps
+  // and ATC lines too.
+  const beeps = useMemo(
+    () =>
+      externalHud
+        ? {
+            ...rawBeeps,
+            play: (n: Parameters<typeof rawBeeps.play>[0]) => {
+              if (airSoundOn()) rawBeeps.play(n);
+            },
+          }
+        : rawBeeps,
+    [rawBeeps, externalHud],
+  );
+  const voice = useMemo(
+    () =>
+      externalHud
+        ? {
+            ...rawVoice,
+            say: (...a: Parameters<typeof rawVoice.say>) => {
+              if (airSoundOn()) rawVoice.say(...a);
+            },
+          }
+        : rawVoice,
+    [rawVoice, externalHud],
+  );
   // QA fix: mgc + voice context values get a new identity on every
   // level/throttle/bank change. Keep them in refs so resetRun stays
   // stable — otherwise the mount effect retriggers on every tick and
@@ -907,7 +934,7 @@ export default function AirCanvas({
 
   // Console readouts, about ten times a second (fast ones every frame).
   const publishTelemetry = (n: number, spec: ReturnType<typeof airLevel>) => {
-    setAirLive(Math.max(airspeedRef.current, readAirInput().throttle), airspeedRef.current, false);
+    setAirLive(readAirInput().throttle, airspeedRef.current, false);
     const now = ts();
     if (now - lastPublishRef.current < 100) return;
     lastPublishRef.current = now;

@@ -118,11 +118,13 @@ export function resetAirInput() {
 
 // Fast readout for the engine sound and the jet's own look: updated
 // every frame by whichever scene is flying, never re-renders.
-const live = { thrust: 0, speed: 0, ground: true };
-export function setAirLive(thrust: number, speed: number, ground: boolean) {
+const live = { thrust: 0, speed: 0, ground: true, airport: 1 };
+/** `airport` 1 on the apron .. 0 once the airport is far below. */
+export function setAirLive(thrust: number, speed: number, ground: boolean, airport = 0) {
   live.thrust = thrust;
   live.speed = speed;
   live.ground = ground;
+  live.airport = airport;
 }
 export function readAirLive() {
   return live;

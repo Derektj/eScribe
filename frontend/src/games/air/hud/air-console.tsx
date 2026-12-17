@@ -66,6 +66,15 @@ import {
 } from "@/src/games/space/haptics";
 import JovicJet from "../art/jovic-jet";
 import { AirTakeoff } from "../launch/takeoff";
+import {
+  holdAirSound,
+  setAirSound,
+  startAirSound,
+  stopAirSound,
+  useAirSoundPrefs,
+  warmAirSound,
+  type AirSoundPrefs,
+} from "./air-sound";
 import { SKY } from "../scenery";
 import {
   airPhase,
@@ -215,7 +224,9 @@ export const AirConsole = forwardRef<MGCGameRef, AirConsoleProps>(
       setEntering(true);
       setAirPhase("brief");
       resetAirInput();
+      startAirSound();
       return () => {
+        stopAirSound();
         ScreenOrientation.unlockAsync().catch(() => {});
         resetAirInput();
         resetAir();
@@ -280,10 +291,12 @@ export const AirConsole = forwardRef<MGCGameRef, AirConsoleProps>(
       setEntering(false);
     };
 
-    // Stick lets go whenever the flight holds.
+    // Stick lets go whenever the flight holds; the sound glides down.
     useEffect(() => {
       if (paused) setStick(0, 0);
+      holdAirSound(paused);
     }, [paused]);
+    const sound = useAirSoundPrefs();
 
     // ---- moments -> haptics (never continuous)
     const [hit] = useState(() => new Animated.Value(0));
@@ -464,6 +477,7 @@ export const AirConsole = forwardRef<MGCGameRef, AirConsoleProps>(
     const chooseMode = async (m: Mode) => {
       setNote(null);
       setNeutral(null);
+      warmAirSound(); // inside the tap: unlocks audio on browsers
       if (m === "touch") {
         setStick(0, 0);
         savePrefs({ ...prefs, mode: "touch" });
@@ -639,6 +653,7 @@ export const AirConsole = forwardRef<MGCGameRef, AirConsoleProps>(
                   <Pressable
                     onPress={() => {
                       hapticSelection();
+                      warmAirSound();
                       setSkipN((n) => n + 1);
                     }}
                     style={[styles.pill, styles.skip]}
@@ -803,10 +818,17 @@ export const AirConsole = forwardRef<MGCGameRef, AirConsoleProps>(
               ff={ff}
               label={flying ? label : "Takeoff"}
               prefs={prefs}
+              sound={sound}
+              onSound={(s) => {
+                hapticSelection();
+                warmAirSound();
+                setAirSound(s);
+              }}
               cockpit={tele.cockpit}
               flying={flying}
               onResume={() => {
                 hapticSelection();
+                warmAirSound();
                 setUserPaused(false);
               }}
               onRestart={onRestart}
@@ -1269,6 +1291,8 @@ function PausePanel({
   ff,
   label,
   prefs,
+  sound,
+  onSound,
   cockpit,
   flying,
   onResume,
@@ -1284,6 +1308,8 @@ function PausePanel({
   ff: FF;
   label: string;
   prefs: Prefs;
+  sound: AirSoundPrefs;
+  onSound: (s: AirSoundPrefs) => void;
   cockpit: boolean;
   flying: boolean;
   onResume: () => void;
@@ -1396,6 +1422,44 @@ function PausePanel({
                 </View>
               </View>
             ) : null}
+            <View style={styles.row}>
+              <Text allowFontScaling={false} style={[styles.rowText, ff(F.med)]}>
+                Sound
+              </Text>
+              <View style={styles.soundRow}>
+                <Pressable
+                  onPress={() => onSound({ ...sound, muted: !sound.muted })}
+                  hitSlop={8}
+                  style={styles.muteBtn}
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: !sound.muted }}
+                  accessibilityLabel={sound.muted ? "Sound off. Tap to turn on" : "Sound on. Tap to mute"}
+                  testID="air-mute"
+                >
+                  <Feather name={sound.muted ? "volume-x" : "volume-2"} size={17} color={sound.muted ? C.mute : C.navy} />
+                </Pressable>
+                <View style={styles.sensRow}>
+                  {[0.2, 0.4, 0.6, 0.8, 1].map((v) => (
+                    <Pressable
+                      key={v}
+                      onPress={() => onSound({ muted: false, volume: v })}
+                      hitSlop={6}
+                      style={styles.sensHit}
+                      accessibilityLabel={`Volume ${Math.round(v * 5)} of 5`}
+                      testID={`air-vol-${Math.round(v * 5)}`}
+                    >
+                      <View
+                        style={[
+                          styles.sensPip,
+                          { height: 8 + v * 14 },
+                          !sound.muted && sound.volume >= v - 0.01 && { backgroundColor: C.navy },
+                        ]}
+                      />
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            </View>
             <View style={styles.row}>
               <Text allowFontScaling={false} style={[styles.rowText, ff(F.med)]}>
                 Haptics
@@ -1680,6 +1744,8 @@ const styles = StyleSheet.create({
   segBtn: { paddingHorizontal: 12, height: 30, borderRadius: 8, justifyContent: "center" },
   segOn: { backgroundColor: C.navy },
   segText: { color: C.inkSoft, fontSize: 12 },
+  soundRow: { flexDirection: "row", alignItems: "center", gap: 10 },
+  muteBtn: { width: 30, height: 30, borderRadius: 15, alignItems: "center", justifyContent: "center", backgroundColor: "#E9EFF5" },
   sensRow: { flexDirection: "row", alignItems: "flex-end", gap: 4 },
   sensHit: { width: 18, height: 30, justifyContent: "flex-end", alignItems: "center" },
   sensPip: { width: 8, borderRadius: 3, backgroundColor: "rgba(30,41,59,0.15)" },

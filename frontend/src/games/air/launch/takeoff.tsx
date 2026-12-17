@@ -332,7 +332,12 @@ function step(m: Sim, dt: number) {
     ft: Math.max(0, Math.round(ft / 10) * 10),
     hdg: 270,
   });
-  setAirLive(m.thrust, m.kt / 260, m.stage === "parked" || m.stage === "spool" || m.stage === "roll" || m.stage === "rotate");
+  setAirLive(
+    m.thrust,
+    m.kt / 260,
+    m.stage === "parked" || m.stage === "spool" || m.stage === "roll" || m.stage === "rotate",
+    m.above ? 0 : 1 - clamp01((m.alt - CAM_GROUND) / 260),
+  );
 }
 
 // ---------------------------------------------------------------- picture
