@@ -16,6 +16,7 @@ import { SpaceConsole } from "@/src/games/space/hud/space-console";
 import { SpaceLaunch } from "@/src/games/space/launch/launch-sequence";
 import { LandConsole } from "@/src/games/land/hud/land-console";
 import { RaceStart } from "@/src/games/land/launch/race-start";
+import { AirConsole } from "@/src/games/air/hud/air-console";
 import { go } from "@/src/games/salihub/nav";
 import Feather from "@react-native-vector-icons/feather";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -221,6 +222,31 @@ export default function SaliPlayScreen() {
             }
           />
         </SpaceConsole>
+      ) : game.slug === "air" ? (
+        <AirConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 12}
+          levelLabel={(lvl) =>
+            isMission
+              ? `Air · ${unit.charAt(0)}${unit.slice(1).toLowerCase()} ${pad2(run.mission.n)} · Level ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} / ${span}`
+              : `Air · Level ${lvl} / 9`
+          }
+          onControlChange={setCtrl}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        >
+          <AirGame
+            state={ctrl}
+            mission={run.mission}
+            coordsLocked={run.coords}
+            onMissionEnd={onMissionEnd}
+            externalHud
+          />
+        </AirConsole>
       ) : game.slug === "land" ? (
         <LandConsole
           key={`${gameSlug}-${run.key}`}
@@ -388,7 +414,7 @@ export default function SaliPlayScreen() {
         <SpaceLaunch key={`entrance-${run.key}`} accent={game.accent} />
       ) : game.slug === "land" ? (
         <RaceStart key={`entrance-${run.key}`} />
-      ) : (
+      ) : game.slug === "air" ? null /* the takeoff is Air's entrance (AirConsole) */ : (
         <PlayEntrance
           key={`entrance-${run.key}`}
           slug={game.slug}

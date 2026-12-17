@@ -8,6 +8,7 @@ import type { MGCControlState } from "@/src/games/mgc/console";
 
 type AirGameProps = {
   state: MGCControlState | null;
+  externalHud?: boolean;
 };
 
 export default function AirGame(props: AirGameProps & MissionProps) {
