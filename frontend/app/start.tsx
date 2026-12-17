@@ -349,7 +349,6 @@ export default function StartScreen() {
         <Tile
           icon="book-open"
           label="Guide"
-          accessibilityLabel={t("start.documentation")}
           onPress={() => router.push("/docs" as any)}
           testID="start-pill-docs"
         />

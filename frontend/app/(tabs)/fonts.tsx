@@ -576,6 +576,7 @@ export default function FontsScreen() {
               contentContainerStyle={styles.catRow}
               keyboardShouldPersistTaps="handled"
               testID="fonts-category-chips"
+              accessibilityRole="tablist"
             >
               {licence !== "ALL" ? (
                 <Animated.View entering={FadeIn.duration(160)}>
@@ -747,6 +748,7 @@ function Squish({
   disabled,
   testID,
   accessibilityLabel,
+  accessibilityHint,
   to = 0.97,
 }: {
   children: React.ReactNode;
@@ -756,6 +758,7 @@ function Squish({
   disabled?: boolean;
   testID?: string;
   accessibilityLabel?: string;
+  accessibilityHint?: string;
   to?: number;
 }) {
   const s = useSharedValue(1);
@@ -776,6 +779,7 @@ function Squish({
       testID={testID}
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
+      accessibilityHint={accessibilityHint}
     >
       {children}
     </AnimatedPressable>
@@ -921,7 +925,7 @@ const FontCard = memo(function FontCard({
           locked && { opacity: 0.6 },
         ]}
         testID={`font-row-${font.family}`}
-        accessibilityLabel={`${font.family}, ${font.category}${isDefault ? ", current default" : ""}. Tap to make it the default.`}
+        accessibilityHint={isDefault ? "Current default font" : "Makes this the default font"}
       >
         <View style={localStyles.cardTop}>
           <View style={[localStyles.nameClip, { width: nameW }]}>
@@ -1300,6 +1304,7 @@ function Segmented<K extends string>({
       style={[localStyles.seg, { backgroundColor: colors.surfaceTertiary }]}
       onLayout={(e) => setW(e.nativeEvent.layout.width)}
       testID="fonts-tab-switch"
+      accessibilityRole="tablist"
     >
       {segW > 0 ? (
         <Animated.View style={[localStyles.segPill, { width: segW }, pill]}>
@@ -1931,6 +1936,7 @@ function DensitySwitch({
   return (
     <View
       style={[localStyles.dSwitch, { backgroundColor: colors.surfaceSecondary }]}
+      accessibilityRole="tablist"
       onLayout={(e) => setW(e.nativeEvent.layout.width)}
     >
       {segW > 0 ? (

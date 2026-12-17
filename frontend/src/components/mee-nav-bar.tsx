@@ -363,6 +363,7 @@ export function MeeNavBar({
           </Text>
         </Animated.View>
 
+        <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityRole="tablist">
         {routes.map((route, i) => {
           const def = ITEMS[route.name] ?? {
             label: descriptors[route.key]?.options.title ?? route.name,
@@ -391,6 +392,7 @@ export function MeeNavBar({
             />
           );
         })}
+        </View>
 
         {/* The logo / close key. */}
         <View style={styles.logoSlot} pointerEvents="box-none">
@@ -500,7 +502,8 @@ function NavItem({
         style={styles.itemHit}
         accessibilityRole="tab"
         accessibilityState={{ selected: focused }}
-        accessibilityLabel={`${def.label}${def.step ? `, step ${def.step}` : ""}${showDot ? ", update ready" : ""}`}
+        // Named by its own words ("1 Documents"), so the name matches what's on screen.
+        accessibilityLabel={showDot ? `${def.label}, update ready` : undefined}
         testID={testID}
       >
         {({ pressed }) => (

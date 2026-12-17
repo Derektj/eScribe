@@ -34,7 +34,7 @@ const light = {
   onSurfaceTertiary: "#4D4B46",
   surfaceInverse: "#1C1C1A",
   onSurfaceInverse: "#FDFCF8",
-  muted: "#827F76",
+  muted: "#6E6A62",
 
   // Brand — default (Blueprint / orange). Overridden per tier at
   // runtime in `useTheme()` — see TIER_PALETTES below.

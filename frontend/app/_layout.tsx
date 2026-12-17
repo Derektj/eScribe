@@ -15,7 +15,7 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { BootSplash } from "@/src/components/boot-splash";
+import { BootSplash, shouldSkipBootSplash } from "@/src/components/boot-splash";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { NavHistoryTracker } from "@/src/components/nav-history-tracker";
 import { SwipeBack } from "@/src/components/swipe-back";
@@ -150,7 +150,7 @@ async function pollForOtaUpdate() {
 }
 
 export default function RootLayout() {
-  const [splashDone, setSplashDone] = useState(false);
+  const [splashDone, setSplashDone] = useState(shouldSkipBootSplash);
   useAutoLock();
 
   useEffect(() => {

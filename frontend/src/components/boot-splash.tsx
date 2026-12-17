@@ -32,7 +32,9 @@ import { TIER_INFO } from "@/src/lib/iap";
 import { tierVersion } from "@/src/lib/tier";
 
 const MIN_MS = 700;
-const MAX_MS = 2400;
+// Never hold the writer longer than this for the template warm-up:
+// Drive shows its own placeholders if the list is still on its way.
+const MAX_MS = 1500;
 const FADE_MS = 320;
 // Same staleTime the Drive tab uses for ["templates"].
 const TEMPLATE_STALE_MS = 30 * 60 * 1000;
@@ -64,6 +66,16 @@ function markExited() {
   exited = true;
   exitListeners.forEach((l) => l());
   exitListeners.clear();
+}
+// On the web, a reload or link that lands deep in the app (say
+// /fonts) goes straight to that page: the splash is for app launch.
+// Marks the splash as gone so the Start page never waits for it.
+export function shouldSkipBootSplash(): boolean {
+  if (Platform.OS !== "web" || typeof window === "undefined") return false;
+  const path = window.location.pathname.replace(/\/+$/, "") || "/";
+  const skip = path !== "/" && path !== "/start";
+  if (skip) markExited();
+  return skip;
 }
 export function hasBootSplashExited() {
   return exited;
@@ -193,7 +205,7 @@ export function BootSplash({ onDone }: Props) {
       progress.stopAnimation();
       Animated.timing(progress, {
         toValue: 1,
-        duration: 260,
+        duration: 200,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: false,
       }).start(() => {
@@ -203,7 +215,6 @@ export function BootSplash({ onDone }: Props) {
           Animated.timing(overlay, {
             toValue: 0,
             duration: FADE_MS,
-            delay: 120,
             easing: Easing.in(Easing.quad),
             useNativeDriver: useNative,
           }),

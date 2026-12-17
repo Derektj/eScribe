@@ -108,11 +108,11 @@ type TemplateItem = Awaited<ReturnType<typeof api.listTemplates>>[number];
 
 // The MEE orange, same as Documents and Fonts.
 const ORANGE = {
-  brand: "#EA580C",
+  brand: "#D2642D",
   onBrand: "#FFFFFF",
-  brandPrimary: "#EA580C",
+  brandPrimary: "#D2642D",
   onBrandPrimary: "#FFFFFF",
-  brandSecondary: "#F97316",
+  brandSecondary: "#E07A45",
   onBrandSecondary: "#FFFFFF",
   brandTertiary: "#FFEDD5",
   onBrandTertiary: "#9A3412",
@@ -1502,6 +1502,7 @@ function Segmented<K extends string>({
       style={[local.seg, { backgroundColor: colors.surfaceTertiary }]}
       onLayout={(e) => setW(e.nativeEvent.layout.width)}
       testID="home-tab-switch"
+      accessibilityRole="tablist"
     >
       {segW > 0 ? (
         <Animated.View style={[local.segPill, { width: segW }, pill]}>

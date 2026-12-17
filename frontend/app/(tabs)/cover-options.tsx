@@ -267,6 +267,8 @@ function KindCard({
                 hitSlop={4}
                 style={[cs.swatch, on && cs.swatchOn]}
                 testID={`cover-style-${s.id}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
                 accessibilityLabel={`${kind.name} ${styleLabel(s)}`}
               >
                 <View style={[cs.swatchFill, { backgroundColor: sw.bg }]}>

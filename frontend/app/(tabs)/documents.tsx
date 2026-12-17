@@ -95,11 +95,11 @@ const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 // The MEE orange (same as the app-wide scroll bar), used on this page
 // instead of the per-version tint.
 const ORANGE = {
-  brand: "#EA580C",
+  brand: "#D2642D",
   onBrand: "#FFFFFF",
-  brandPrimary: "#EA580C",
+  brandPrimary: "#D2642D",
   onBrandPrimary: "#FFFFFF",
-  brandSecondary: "#F97316",
+  brandSecondary: "#E07A45",
   onBrandSecondary: "#FFFFFF",
   brandTertiary: "#FFEDD5",
   onBrandTertiary: "#9A3412",
@@ -1143,6 +1143,7 @@ function Segmented<K extends string>({
       style={[localStyles.seg, { backgroundColor: colors.surfaceTertiary }]}
       onLayout={(e) => setW(e.nativeEvent.layout.width)}
       testID="documents-filter-chips"
+      accessibilityRole="tablist"
     >
       {segW > 0 ? (
         <Animated.View style={[localStyles.segPill, { width: segW }, pill]}>
@@ -1273,7 +1274,7 @@ function QuickTile({
   testID?: string;
 }) {
   return (
-    <Squish onPress={onPress} style={{ flex: 1 }} testID={testID} accessibilityLabel={title}>
+    <Squish onPress={onPress} style={{ flex: 1 }} testID={testID}>
       <View style={[localStyles.tile, { borderColor: colors.border }]}>
         <View
           style={[

@@ -687,7 +687,8 @@ function BackgroundCard({
                 onPress={() => onChange(k)}
                 testID={`env-bg-${k}`}
                 accessibilityRole="radio"
-                accessibilityState={{ selected: active }}
+                accessibilityState={{ checked: active }}
+                aria-checked={active}
                 accessibilityLabel={`${info.label} background. ${BG_SHORT[k]}`}
                 style={[styles.swatch, active && styles.swatchActive]}
               >
@@ -759,6 +760,9 @@ function SpacingCard({
         accessibilityRole="adjustable"
         accessibilityLabel="Default line spacing"
         accessibilityValue={{
+          min: list[0],
+          max: list[list.length - 1],
+          now: value,
           text: `${value.toFixed(1)}, ${spacingName(value)}`,
         }}
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
