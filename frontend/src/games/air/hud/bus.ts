@@ -23,6 +23,8 @@ export type AirTelemetry = {
   ft: number;
   /** Heading, degrees. */
   hdg: number;
+  /** Climbing (1), level (0) or descending (-1). */
+  vs: number;
   /** Camera: chase (jet visible) or cockpit. */
   cockpit: boolean;
   /** Takeoff stage the HUD reacts to (prompts, glows). */
@@ -37,6 +39,7 @@ const EMPTY: AirTelemetry = {
   kt: 0,
   ft: 0,
   hdg: 270,
+  vs: 0,
   cockpit: false,
   cue: "",
 };

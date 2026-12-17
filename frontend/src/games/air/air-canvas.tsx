@@ -58,6 +58,7 @@ import {
   readAirInput,
   readSkyTravel,
   setAirLive,
+  setThrottle,
 } from "./hud/bus";
 import { useAirVoice } from "./voice";
 import { feel } from "@/src/games/salihub/feel";
@@ -244,7 +245,9 @@ type Props = MissionProps & {
 
 // Console mode: the jet answers the stick through a little inertia.
 const STICK_LAG_SEC = 0.22;
-const BANK_LAG_SEC = 0.32;
+const BANK_LAG_SEC = 0.18;
+const MAX_BANK_DEG = 55;
+const ROLL_RATE_DEG = 150; // deg/s, a nimble light jet
 
 // Endings that mean the last level was flown home.
 const AIR_WIN = (r: string) =>
@@ -394,6 +397,11 @@ export default function AirCanvas({
   // Console mode: smoothed stick (inertia), wings-level assist, clock.
   const smPitchRef = useRef(0);
   const smBankRef = useRef(0);
+  const rollDegRef = useRef(0);
+  const vxRef = useRef(0);
+  const vsRef = useRef(0);
+  const lastAltRef = useRef(0.3);
+  const hitAtRef = useRef(0);
   const levelAssistUntilRef = useRef(0);
   const flightTimeRef = useRef(0);
   const lastPublishRef = useRef(0);
@@ -481,6 +489,10 @@ export default function AirCanvas({
     planeXRef.current = 0.5;
     smPitchRef.current = 0;
     smBankRef.current = 0;
+    rollDegRef.current = 0;
+    vxRef.current = 0;
+    vsRef.current = 0;
+    lastAltRef.current = externalHud ? 0.3 : 0;
     invulnUntilRef.current = 0;
     birdsRef.current = [];
     dronesRef.current = [];
@@ -778,6 +790,11 @@ export default function AirCanvas({
     } else if (floorStuckRef.current && ctrl.throttle >= floor) {
       setFloorStuckSafe(false);
     }
+    // Console mode: the THR lever itself stops at the floor, so what
+    // the hand sees is what the engine gets.
+    if (externalHud && !inTakeoff && readAirInput().throttle < floor) {
+      setThrottle(floor, "game");
+    }
 
     // L1 "rotate" cue — fires once as the takeoff roll ends.
     if (!externalHud && n === 1 && !rotateCueFiredRef.current && levelElapsedRef.current >= TAKEOFF_SEC - 0.5) {
@@ -804,14 +821,34 @@ export default function AirCanvas({
     }
 
     // Rudder (BANK) yaws heading and nudges plane X
-    headingRef.current = (headingRef.current + ctrl.bank * 50 * dt) % 360;
-    if (headingRef.current < 0) headingRef.current += 360;
-    // Console mode keeps the (bigger) jet clear of the side controls.
-    const xEdge = externalHud ? 0.16 : 0.05;
-    planeXRef.current = Math.max(
-      xEdge,
-      Math.min(1 - xEdge, planeXRef.current + ctrl.bank * 0.6 * dt),
-    );
+    if (externalHud) {
+      // Real-feeling turns: the stick sets a roll rate, the bank angle
+      // builds up, and the bank (not the stick) swings the jet across
+      // with a little momentum. Same top lateral speed as before, so
+      // dodging is as fair as it was. Let go and she rolls level.
+      const target = ctrl.bank * MAX_BANK_DEG;
+      const step = Math.max(-ROLL_RATE_DEG * dt, Math.min(ROLL_RATE_DEG * dt, target - rollDegRef.current));
+      rollDegRef.current += step;
+      const b = rollDegRef.current / MAX_BANK_DEG;
+      const vxTarget = b * 0.6;
+      vxRef.current += (vxTarget - vxRef.current) * (1 - Math.exp(-dt / 0.22));
+      headingRef.current = (headingRef.current + b * 50 * dt) % 360;
+      if (headingRef.current < 0) headingRef.current += 360;
+      const xEdge = 0.16; // keeps the bigger jet clear of the side controls
+      const nx = planeXRef.current + vxRef.current * dt;
+      if (nx < xEdge || nx > 1 - xEdge) vxRef.current *= 0.5;
+      planeXRef.current = Math.max(xEdge, Math.min(1 - xEdge, nx));
+      // Vertical speed for the altimeter's climb/descend arrow.
+      vsRef.current = (altitudeRef.current - lastAltRef.current) / Math.max(1e-3, dt);
+      lastAltRef.current = altitudeRef.current;
+    } else {
+      headingRef.current = (headingRef.current + ctrl.bank * 50 * dt) % 360;
+      if (headingRef.current < 0) headingRef.current += 360;
+      planeXRef.current = Math.max(
+        0.05,
+        Math.min(0.95, planeXRef.current + ctrl.bank * 0.6 * dt),
+      );
+    }
 
     // Per-tick base score
     scoreRef.current += spec.scoreRate * airspeedRef.current * dt;
@@ -884,6 +921,7 @@ export default function AirCanvas({
       progress: n === 12 ? Math.min(1, l12AccuracyTotalRef.current / 30) : Math.min(1, levelElapsedRef.current / LEVEL_DURATION),
       kt: Math.round(90 + airspeedRef.current * 230),
       ft: Math.round((1500 + altitudeRef.current * 12000) / 10) * 10,
+      vs: Math.abs(vsRef.current) < 0.008 ? 0 : Math.sign(vsRef.current),
       hdg,
       cockpit: !exteriorRef.current,
     });
@@ -1761,7 +1799,10 @@ export default function AirCanvas({
     const invulnSec = levelRef.current === 12 ? L12_HIT_INVULN_SEC : INVULN_SEC;
     invulnUntilRef.current = ts() + invulnSec * 1000;
     beeps.play("warn");
-    if (externalHud) airEvent("hit");
+    if (externalHud) {
+      airEvent("hit");
+      hitAtRef.current = ts();
+    }
     touchStat(levelRef.current, (st) => {
       // best moments list collects dramatic notes
     });
@@ -1895,8 +1936,10 @@ export default function AirCanvas({
           spec={spec}
           t={flightTimeRef.current}
           travel={skyTravelRef.current}
-          bank={smBankRef.current}
+          bank={rollDegRef.current / MAX_BANK_DEG}
           pitch={smPitchRef.current}
+          alt={altitudeRef.current}
+          shake={Math.max(0, 1 - (ts() - hitAtRef.current) / 450) * 9}
           speed={airspeedRef.current}
           planeX={planeXRef.current}
           showJet={exteriorView}
@@ -1932,8 +1975,8 @@ export default function AirCanvas({
           <Rect x={0} y={0} width={box.w} height={box.h} fill="url(#airSky)" />
         )}
 
-        {/* Valley ground band — L3 */}
-        {spec.sprites?.ground ? (
+        {/* Valley ground band — L3 (console mode: AirScene's terrain) */}
+        {spec.sprites?.ground && !externalHud ? (
           <Rect
             x={0}
             y={box.h * (1 - 0.18 + Math.max(0, altitudeRef.current - 0.05) * 0.3)}
@@ -2133,11 +2176,15 @@ export default function AirCanvas({
       ) : null}
 
       {/* Cockpit chrome overlay (default view) */}
-      {!exteriorView ? (
+      {!exteriorView && !externalHud ? (
         <CockpitView
           width={box.w}
           height={box.h}
-          state={state}
+          state={
+            externalHud && state
+              ? { ...state, pitch: smPitchRef.current, bank: rollDegRef.current / MAX_BANK_DEG, throttle: readAirInput().throttle }
+              : state
+          }
           airspeed={
             levelRef.current === 10 && l10Flicker
               ? Math.max(0, Math.min(1, airspeedRef.current + (Math.random() - 0.5) * 0.45))

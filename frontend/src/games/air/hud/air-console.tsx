@@ -708,7 +708,15 @@ export const AirConsole = forwardRef<MGCGameRef, AirConsoleProps>(
                 </Text>
               </View>
               <View style={{ width: small ? W * 0.16 : W * 0.2 }} />
-              <View style={[styles.pill, styles.read]}>
+              <View style={[styles.pill, styles.read, styles.readRowIn]}>
+                {tele.vs !== 0 ? (
+                  <Svg width={10} height={10} viewBox="0 0 10 10">
+                    <Path
+                      d={tele.vs > 0 ? "M5 1 L9 8 H1 Z" : "M5 9 L9 2 H1 Z"}
+                      fill={tele.vs > 0 ? C.navy : C.amberDeep}
+                    />
+                  </Svg>
+                ) : null}
                 <Text allowFontScaling={false} style={[styles.readText, ff(F.semi)]}>
                   {tele.ft.toLocaleString()} ft
                 </Text>
@@ -1516,6 +1524,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
+  readRowIn: { flexDirection: "row", gap: 6 },
   readText: { color: C.ink, fontSize: 14, fontVariant: ["tabular-nums"] },
   rightZone: {
     position: "absolute",
