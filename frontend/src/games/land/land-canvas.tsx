@@ -83,6 +83,7 @@ import {
   type TireKind,
 } from "./championship";
 import PitStopModal from "./pit-stop-modal";
+import { LandScene } from "./scenery";
 import {
   gearFor,
   kmhFor,
@@ -1986,8 +1987,58 @@ export default function LandCanvas({
     ? Math.max(0, (dodge.expiresAt - ts()) / dodgeTotalMs)
     : 0;
 
+  // Console scene: where the best-lap ghost is right now (or null).
+  const sceneGhostX = (() => {
+    if (!externalHud) return null;
+    const g = ghostRef.current.bestLap;
+    const inLightsNow = levelRef.current === 2 && lightsStageRef.current !== 3;
+    if (
+      !g ||
+      g.samples.length < 2 ||
+      levelRef.current === 1 ||
+      inLightsNow ||
+      lapStartMsRef.current <= 0 ||
+      gameOverReason
+    )
+      return null;
+    const tLap = ts() - lapStartMsRef.current;
+    return ghostXAt(g.samples, g.timeMs > 0 ? tLap % g.timeMs : tLap);
+  })();
+
   return (
     <View style={styles.wrap} onLayout={onLayout}>
+      {externalHud ? (
+        <LandScene
+          w={box.w}
+          h={box.h}
+          level={levelRef.current}
+          wet={levelRef.current === 12 && wet}
+          scroll={trackScrollRef.current}
+          carX={carXRef.current}
+          steer={readLandInput().steer}
+          speed={speedRef.current}
+          brake={readLandInput().brake}
+          boost={readLandInput().boost}
+          airLift={airLift}
+          invuln={ts() < invulnUntilRef.current && Math.floor(ts() / 120) % 2 === 0}
+          showPlayer={exteriorView}
+          rivals={rivalsRef.current}
+          grudge={grudgeRef.current ? { x: grudgeRef.current.x, y: grudgeRef.current.y } : null}
+          crashes={crashesRef.current}
+          ghostX={sceneGhostX}
+          lightsStage={lightsStage}
+          chicanes={!!showChicanes}
+          banking={bankTiltDeg}
+          water={!!spec.sprites?.waterSpot}
+          hairpin={showHairpin}
+          pitLane={
+            levelRef.current === 12 &&
+            lapRef.current >= PIT_WINDOW_OPEN &&
+            lapRef.current <= PIT_WINDOW_CLOSE &&
+            !pittedRef.current
+          }
+        />
+      ) : (
       <Svg width="100%" height="100%" viewBox={`0 0 ${box.w} ${box.h}`}>
         <Defs>
           <LinearGradient id="landSky" x1="0" y1="0" x2="0" y2="1">
@@ -2269,9 +2320,10 @@ export default function LandCanvas({
           </G>
         )}
       </Svg>
+      )}
 
       {/* Exterior chase-cam overlay */}
-      {exteriorView ? (
+      {exteriorView && !externalHud ? (
         <View
           pointerEvents="none"
           style={[
@@ -2380,14 +2432,14 @@ export default function LandCanvas({
       {/* Warning banner — hoisted here so it's visible in both
           EXTERIOR and COCKPIT views. */}
       {warning ? (
-        <View style={styles.warnBanner} pointerEvents="none" testID="land-warn-banner">
+        <View style={[styles.warnBanner, externalHud && { top: 112 }]} pointerEvents="none" testID="land-warn-banner">
           <Text style={styles.warnBannerText}>{warning}</Text>
         </View>
       ) : null}
 
       {/* Brief banner */}
       {brief ? (
-        <View style={styles.briefBanner} pointerEvents="none" testID="land-brief-banner">
+        <View style={[styles.briefBanner, externalHud && { top: 70 }]} pointerEvents="none" testID="land-brief-banner">
           <Text style={styles.briefBannerText}>{brief}</Text>
         </View>
       ) : null}
@@ -2396,7 +2448,7 @@ export default function LandCanvas({
           showing how much time is left to steer / brake / accel out
           of the attack. */}
       {dodge ? (
-        <View style={styles.dodgePill} pointerEvents="none" testID="land-dodge-pill">
+        <View style={[styles.dodgePill, externalHud && { top: 104 }]} pointerEvents="none" testID="land-dodge-pill">
           <Text style={styles.dodgePillText}>
             {dodge.label} — DODGE NOW!
           </Text>

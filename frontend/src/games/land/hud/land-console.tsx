@@ -714,7 +714,7 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
                 {tele.line ? (
                   <View style={styles.obj}>
                     <Text allowFontScaling={false} numberOfLines={1} style={[styles.objText, ff(F.med)]}>
-                      {tele.line}
+                      {W < 720 && tele.dist != null ? "Checkpoint" : tele.line}
                     </Text>
                     {tele.dist != null ? (
                       <Text allowFontScaling={false} style={[styles.objVal, ff(F.bold)]}>
@@ -725,7 +725,7 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
                         {tele.secs}s
                       </Text>
                     ) : null}
-                    {tele.lap ? (
+                    {tele.lap && W >= 720 ? (
                       <Text allowFontScaling={false} style={[styles.objLap, ff(F.semi)]}>
                         {tele.lap}
                       </Text>
@@ -1830,8 +1830,18 @@ const styles = StyleSheet.create({
     maxWidth: "100%",
   },
   objText: { color: "#F4EDE2", fontSize: 13, flexShrink: 1 },
-  objVal: { color: "#F2B38E", fontSize: 13, fontVariant: ["tabular-nums"] },
-  objLap: { color: "rgba(244,237,226,0.55)", fontSize: 11, letterSpacing: 1.2 },
+  objVal: {
+    color: "#F2B38E",
+    fontSize: 13,
+    fontVariant: ["tabular-nums"],
+    flexShrink: 0,
+  },
+  objLap: {
+    color: "rgba(244,237,226,0.55)",
+    fontSize: 11,
+    letterSpacing: 1.2,
+    flexShrink: 0,
+  },
   scoreCard: {
     height: 44,
     paddingHorizontal: 14,
