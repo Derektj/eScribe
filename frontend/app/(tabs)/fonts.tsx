@@ -83,7 +83,8 @@ import { TIER_INFO, type Tier } from "@/src/lib/iap";
 import { FONT_SIZES, PAGE_SIZES, useWriterPrefs, type FontSize, type PageSize } from "@/src/lib/writer-prefs";
 import { usesNativeTabs } from "@/src/navigation";
 import * as themeModule from "@/src/theme";
-import { useTheme, type ThemeColors } from "@/src/theme";
+import { mee, tierStyles, useTheme, type ThemeColors } from "@/src/theme";
+import { StepEyebrow } from "@/src/components/step-eyebrow";
 
 // ─── Constants ───────────────────────────────────────────────────────────
 
@@ -100,28 +101,34 @@ type MeeTokens = Partial<Record<
 >>;
 const T: MeeTokens = (themeModule as { mee?: MeeTokens }).mee ?? {};
 const MEE = {
-  orange: T.orange ?? "#D2642D",
-  orangeLight: T.orangeLight ?? "#E07A45",
-  orangeSoft: T.orangeSoft ?? "#EC9A6E",
-  orangeDeep: T.orangeDeep ?? "#B0501F",
-  orangeInk: T.orangeInk ?? "#8A3C17",
-  orangeTint: T.orangeTint ?? "#FBE6D8",
-  orangeWash: T.orangeWash ?? "#FDF4ED",
-  orangeLine: T.orangeLine ?? "#F2CBB2",
+  get orange() {
+    return mee.orange;
+  },
+  get orangeLight() {
+    return mee.orangeLight;
+  },
+  get orangeSoft() {
+    return mee.orangeSoft;
+  },
+  get orangeDeep() {
+    return mee.orangeDeep;
+  },
+  get orangeInk() {
+    return mee.orangeInk;
+  },
+  get orangeTint() {
+    return mee.orangeTint;
+  },
+  get orangeWash() {
+    return mee.orangeWash;
+  },
+  get orangeLine() {
+    return mee.orangeLine;
+  },
   lagoon: T.lagoon ?? "#1F5E5B",
   lagoonTint: T.lagoonTint ?? "#E0EFEC",
   lagoonInk: T.lagoonInk ?? "#123B39",
   lagoonLight: T.lagoonLight ?? "#3F8A84",
-};
-const ORANGE = {
-  brand: MEE.orange,
-  onBrand: "#FFFFFF",
-  brandPrimary: MEE.orange,
-  onBrandPrimary: "#FFFFFF",
-  brandSecondary: MEE.orangeLight,
-  onBrandSecondary: "#FFFFFF",
-  brandTertiary: MEE.orangeTint,
-  onBrandTertiary: MEE.orangeInk,
 };
 
 const CATS: { key: CatKey; label: string; long: string }[] = [
@@ -210,7 +217,7 @@ type Row =
 export default function FontsScreen() {
   const { colors: themeColors } = useTheme();
   // This page always wears the app's orange, whatever the version tint.
-  const colors = useMemo<ThemeColors>(() => ({ ...themeColors, ...ORANGE }), [themeColors]);
+  const colors = useMemo<ThemeColors>(() => ({ ...themeColors }), [themeColors]);
   const styles = useMemo(() => stylesFor(colors), [colors]);
   const { width: winW, height: winH } = useWindowDimensions();
   // Short landscape phone: fold the header into fewer rows.
@@ -534,7 +541,7 @@ export default function FontsScreen() {
       {/* ── Fixed top: title + switch (one row on short landscape) ── */}
       <View style={[styles.top, compact && styles.topCompact]}>
         <View>
-          {compact ? null : <Text style={styles.eyebrow}>STEP 3</Text>}
+          {compact ? null : <StepEyebrow step={3} label="Fonts" />}
           <Text style={[styles.pageTitle, compact && styles.pageTitleCompact]}>Fonts & page</Text>
         </View>
         <View style={compact ? { flex: 1, maxWidth: 420, marginLeft: "auto" } : undefined}>
@@ -878,10 +885,10 @@ function FontLineImage({
   );
 }
 
-const fontLineStyles = StyleSheet.create({
+const fontLineStyles = tierStyles(() => ({
   // The server pads its text 16px from the left; match it.
   placeholder: { position: "absolute", left: TEXT_X, right: 0, top: 0, fontWeight: "600" },
-});
+}));
 
 const CAT_LABEL: Record<string, string> = {
   serif: "Serif",
@@ -2202,7 +2209,6 @@ const stylesFor = (colors: ThemeColors) =>
     pageTitleCompact: { fontSize: 22 },
     toolsRowCompact: { flexDirection: "row", alignItems: "center" },
     toolsCompact: { width: "42%", maxWidth: 420, paddingTop: 0, paddingRight: 0 },
-    eyebrow: { color: colors.brandPrimary, fontSize: 11, fontWeight: "800", letterSpacing: 2, marginBottom: 2 },
     pageTitle: { color: colors.onSurface, fontSize: 28, fontWeight: "800", letterSpacing: -0.8 },
 
     tools: { paddingHorizontal: SIDE, paddingTop: 6 },
@@ -2331,7 +2337,7 @@ const SHADOW = {
   elevation: 2,
 };
 
-const localStyles = StyleSheet.create({
+const localStyles = tierStyles(() => ({
   searchBox: {
     flexDirection: "row",
     alignItems: "center",
@@ -2634,4 +2640,4 @@ const localStyles = StyleSheet.create({
     borderWidth: 1.5,
   },
   licBtnText: { fontSize: 13.5, fontWeight: "700" },
-});
+}));

@@ -41,9 +41,9 @@ import {
   PanResponder,
   Platform,
   Pressable,
-  StyleSheet,
   View,
 } from "react-native";
+import { accentAlpha, mee, tierStyles } from "@/src/theme";
 
 const TRACK_WIDTH = 20;
 const TRACK_WIDTH_THICK = 28;
@@ -168,8 +168,8 @@ export function ScrollbarTrack({
   // Chosen to be impossible-to-miss: saturated orange thumb on a
   // tinted orange track with a dark outline for legibility against
   // every background in the app (cream, paper, dark modes).
-  thumbColor = "#EA580C",
-  trackColor = "rgba(234,88,12,0.22)",
+  thumbColor = mee.orange,
+  trackColor = accentAlpha(0.22),
   interactive,
   markers,
 }: TrackProps) {
@@ -327,14 +327,14 @@ export function ScrollbarTrack({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = tierStyles(() => ({
   track: {
     position: "absolute",
     top: 4,
     bottom: 4,
     right: 4,
     borderWidth: 1.5,
-    borderColor: "rgba(234,88,12,0.45)",
+    borderColor: accentAlpha(0.45),
     zIndex: 5,
     // React-native-web: block the text-selection teardown that
     // terminates subsequent PanResponder gestures.
@@ -366,4 +366,4 @@ const styles = StyleSheet.create({
     backgroundColor: "rgba(15,23,42,0.6)",
     borderRadius: 1,
   },
-});
+}));

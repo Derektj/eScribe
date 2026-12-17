@@ -3,7 +3,7 @@
 //
 // Dec 2026 redesign (calm first page). Top to bottom:
 //   • Title row: "Drive", one line on what this page is for, and a "?"
-//     button that replays the guided tour.
+//     button that replays the "How MEE works" guide.
 //   • Sliding switch: Templates | My files | Paper. The monogram papers
 //     and your own imported templates get their own space instead of
 //     being stacked under the template list.
@@ -14,7 +14,7 @@
 //     type chips with counts; tidy cards grouped by type with the slim
 //     orange scroll rail.
 //   • A dark "Start writing" dock that always says what you'll get.
-//   • A five-card guided tour on first visit.
+//   • The five-card "How MEE works" guide on first visit (app-guide.tsx).
 //
 // Kept from before: background prefetch of the picked template, cover
 // and paper; instant editor open; "Reading your file…" / "Building your
@@ -31,7 +31,6 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -96,9 +95,11 @@ import {
 import { useWriterPrefs } from "@/src/lib/writer-prefs";
 import { storage } from "@/src/utils/storage";
 import * as themeModule from "@/src/theme";
-import { useTheme, type ThemeColors } from "@/src/theme";
+import { mee, tierStyles, useTheme, type ThemeColors } from "@/src/theme";
 import { PAPER_H, PAPER_W, PaperArt } from "@/src/components/paper-art";
 import { isStationeryId, withStationery } from "@/src/lib/stationery";
+import { AppGuide, GUIDE_SEEN_KEY } from "@/src/components/app-guide";
+import { StepEyebrow } from "@/src/components/step-eyebrow";
 
 // ─── Constants ───────────────────────────────────────────────────────────
 
@@ -107,16 +108,6 @@ const FREE_DOC_HTML = '<h1 class="mee-free-title"><br></h1><p><br></p>';
 type TemplateItem = Awaited<ReturnType<typeof api.listTemplates>>[number];
 
 // The MEE orange, same as Documents and Fonts.
-const ORANGE = {
-  brand: "#D2642D",
-  onBrand: "#FFFFFF",
-  brandPrimary: "#D2642D",
-  onBrandPrimary: "#FFFFFF",
-  brandSecondary: "#E07A45",
-  onBrandSecondary: "#FFFFFF",
-  brandTertiary: "#FFEDD5",
-  onBrandTertiary: "#9A3412",
-};
 const INK = "#1C1917";
 // The app's third colour (teal "lagoon") from the shared theme tokens,
 // with the same value as a fallback until every branch has the tokens.
@@ -130,7 +121,8 @@ const TPL_H = 96;
 const DOCK_H = 72;
 const MAX_W = 760;
 
-const TOUR_KEY = "drive.tour.seen.v1";
+// First-run "How MEE works" guide (replaced the Drive-only tour, 17 Dec).
+const TOUR_KEY = GUIDE_SEEN_KEY;
 
 // Templates only change when the backend is redeployed, so keep them
 // cached instead of re-downloading on every visit or plan change.
@@ -158,7 +150,6 @@ function tap() {
   if (Platform.OS !== "web") Haptics.selectionAsync().catch(() => {});
 }
 
-const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 type Row =
   | { kind: "section"; key: string; label: string; count: number }
@@ -169,7 +160,7 @@ type Row =
 export default function DriveScreen() {
   const { colors: themeColors } = useTheme();
   const colors = useMemo<ThemeColors>(
-    () => ({ ...themeColors, ...ORANGE }),
+    () => ({ ...themeColors }),
     [themeColors],
   );
   const styles = useMemo(() => stylesFor(colors), [colors]);
@@ -200,7 +191,7 @@ export default function DriveScreen() {
   // writer returns here.
   useRestorePortraitOnFocus();
 
-  // First visit: show the guided tour once.
+  // First visit: show the "How MEE works" guide once.
   useEffect(() => {
     let alive = true;
     storage.getItem<boolean>(TOUR_KEY, false).then((seen) => {
@@ -993,7 +984,7 @@ export default function DriveScreen() {
         <Shortcut
           icon="help-circle"
           title="How it works"
-          hint="A quick tour"
+          hint="Getting around"
           colors={colors}
           onPress={openTour}
           testID="home-tour-pill"
@@ -1118,7 +1109,7 @@ export default function DriveScreen() {
                 onPress={openTour}
                 to={0.9}
                 testID="home-tour-button"
-                accessibilityLabel="Show the guided tour"
+                accessibilityLabel="How MEE works"
               >
                 <Feather
                   name="help-circle"
@@ -1131,7 +1122,7 @@ export default function DriveScreen() {
             <View style={styles.top}>
               <View style={styles.titleRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.eyebrow}>START HERE</Text>
+                  <StepEyebrow start />
                   <Text style={styles.pageTitle}>Drive</Text>
                 </View>
                 <Squish
@@ -1139,7 +1130,7 @@ export default function DriveScreen() {
                   onPress={openTour}
                   to={0.9}
                   testID="home-tour-button"
-                  accessibilityLabel="Show the guided tour"
+                  accessibilityLabel="How MEE works"
                 >
                   <Feather
                     name="help-circle"
@@ -1416,7 +1407,7 @@ export default function DriveScreen() {
         }}
       />
 
-      <DriveTour visible={tourOpen} colors={colors} onClose={closeTour} />
+      <AppGuide visible={tourOpen} onClose={closeTour} />
     </View>
   );
 }
@@ -1599,7 +1590,7 @@ function NextDocCard({
   return (
     <Animated.View entering={FadeInDown.duration(380)} style={local.heroWrap}>
       <LinearGradient
-        colors={[colors.brandSecondary, colors.brandPrimary, "#C2410C"]}
+        colors={[colors.brandSecondary, colors.brandPrimary, mee.orangeDeep]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[local.hero, { shadowColor: colors.brandPrimary }]}
@@ -1775,7 +1766,7 @@ function Shortcut({
         <Feather
           name={icon as any}
           size={16}
-          color={dark ? "#FDBA74" : colors.brandPrimary}
+          color={dark ? mee.orangeGlow : colors.brandPrimary}
         />
       </View>
       <Text
@@ -2295,166 +2286,6 @@ function PaperPreview({
   );
 }
 
-// ─── Guided tour ─────────────────────────────────────────────────────────
-
-const TOUR: { icon: string; step?: string; title: string; body: string }[] = [
-  {
-    icon: "navigation",
-    title: "Welcome to Drive",
-    body: "This is where every new document starts. Three moves: pick a template, make it yours, start writing.",
-  },
-  {
-    icon: "grid",
-    step: "1",
-    title: "Pick a template",
-    body: "Tap any card and it gets an orange tick. Use the chips (Agility & Plans, Business & Office…) to narrow the list. Freestyle is a blank page.",
-  },
-  {
-    icon: "sliders",
-    step: "2",
-    title: "Make it yours (optional)",
-    body: "The orange card shows your mix. Tap Change to swap the template or set text size, spacing and page size. Cover, Paper, Font and Spacing each jump straight to their own spot.",
-  },
-  {
-    icon: "edit-3",
-    step: "3",
-    title: "Start writing",
-    body: "The dark bar at the bottom always says what you'll get. Tap Start writing and it opens in the editor. Swipe the bar away and it shrinks into a play button you can drag anywhere; hold the button to bring the bar back.",
-  },
-  {
-    icon: "compass",
-    title: "More to explore",
-    body: "Import a Word file, keep your own templates under My files, add decorative Paper, and take a break in SaliHub, our mini games. Tap ? any time to see this again.",
-  },
-];
-
-function DriveTour({
-  visible,
-  colors,
-  onClose,
-}: {
-  visible: boolean;
-  colors: ThemeColors;
-  onClose: () => void;
-}) {
-  const [i, setI] = useState(0);
-  const last = i === TOUR.length - 1;
-  const s = TOUR[i];
-  const finish = () => {
-    onClose();
-    // Reset after the card has closed so a replay starts at the start.
-    void wait(400).then(() => setI(0));
-  };
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      supportedOrientations={["portrait", "landscape"]}
-      onRequestClose={finish}
-    >
-      <View style={local.tourBackdrop}>
-        <Animated.View
-          key={i}
-          entering={FadeInDown.duration(260)}
-          style={local.tourCard}
-          testID="home-tour"
-        >
-          <LinearGradient
-            colors={[colors.brandSecondary, colors.brandPrimary, "#C2410C"]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={local.tourArt}
-          >
-            <View style={local.heroOrb} />
-            <View style={local.tourArtIcon}>
-              <Feather
-                name={s.icon as any}
-                size={30}
-                color={colors.brandPrimary}
-              />
-            </View>
-            {s.step ? (
-              <View style={local.tourStep}>
-                <Text style={local.tourStepText}>STEP {s.step} OF 3</Text>
-              </View>
-            ) : null}
-          </LinearGradient>
-          <View style={local.tourBody}>
-            <Text style={local.tourTitle}>{s.title}</Text>
-            <Text style={local.tourText}>{s.body}</Text>
-            <View style={local.tourDots}>
-              {TOUR.map((_, k) => (
-                <View
-                  key={k}
-                  style={[
-                    local.tourDot,
-                    {
-                      backgroundColor:
-                        k === i ? colors.brandPrimary : colors.surfaceTertiary,
-                      width: k === i ? 22 : 8,
-                    },
-                  ]}
-                />
-              ))}
-            </View>
-            <View style={local.tourBtns}>
-              {last ? (
-                <View style={{ flex: 1 }} />
-              ) : (
-                <Pressable
-                  onPress={finish}
-                  style={local.tourSkip}
-                  testID="home-tour-skip"
-                >
-                  <Text style={[local.tourSkipText, { color: colors.muted }]}>
-                    Skip
-                  </Text>
-                </Pressable>
-              )}
-              {i > 0 ? (
-                <Pressable
-                  onPress={() => {
-                    tap();
-                    setI(i - 1);
-                  }}
-                  style={[local.tourBack, { borderColor: colors.border }]}
-                  accessibilityLabel="Back"
-                >
-                  <Feather name="arrow-left" size={16} color={INK} />
-                </Pressable>
-              ) : null}
-              <Squish
-                onPress={() => {
-                  tap();
-                  if (last) finish();
-                  else setI(i + 1);
-                }}
-                style={local.tourNext}
-                to={0.95}
-                testID="home-tour-next"
-              >
-                <LinearGradient
-                  colors={[colors.brandSecondary, colors.brandPrimary]}
-                  style={StyleSheet.absoluteFill}
-                />
-                <Text style={local.tourNextText}>
-                  {last ? "Let's go" : "Next"}
-                </Text>
-                <Feather
-                  name={last ? "check" : "arrow-right"}
-                  size={16}
-                  color="#fff"
-                />
-              </Squish>
-            </View>
-          </View>
-        </Animated.View>
-      </View>
-    </Modal>
-  );
-}
-
 // ─── Styles ──────────────────────────────────────────────────────────────
 
 function stylesFor(colors: ThemeColors) {
@@ -2478,13 +2309,6 @@ function stylesFor(colors: ThemeColors) {
       letterSpacing: -0.6,
     },
     titleRow: { flexDirection: "row", alignItems: "flex-end" },
-    eyebrow: {
-      color: colors.brandPrimary,
-      fontSize: 11,
-      fontWeight: "800",
-      letterSpacing: 2,
-      marginBottom: 2,
-    },
     pageTitle: {
       color: colors.onSurface,
       fontSize: 28,
@@ -2771,7 +2595,7 @@ function stylesFor(colors: ThemeColors) {
     },
     dockInfo: { flex: 1, minWidth: 0 },
     dockLabel: {
-      color: "#FDBA74",
+      color: mee.orangeGlow,
       fontSize: 9,
       fontWeight: "800",
       letterSpacing: 1.4,
@@ -2815,7 +2639,7 @@ function stylesFor(colors: ThemeColors) {
   });
 }
 
-const local = StyleSheet.create({
+const local = tierStyles(() => ({
   seg: { flexDirection: "row", height: 42, borderRadius: 21, padding: 4 },
   segPill: {
     position: "absolute",
@@ -3013,7 +2837,7 @@ const local = StyleSheet.create({
     ...SHADOW,
   },
   cardFree: { paddingVertical: 12 },
-  cardOn: { borderWidth: 2, backgroundColor: "#FFF7ED" },
+  cardOn: { borderWidth: 2, backgroundColor: mee.orangeWash },
   cardIcon: {
     width: 44,
     height: 44,
@@ -3142,98 +2966,4 @@ const local = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-
-  // Tour
-  tourBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(28,25,23,0.55)",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 24,
-  },
-  tourCard: {
-    width: "100%",
-    maxWidth: 400,
-    borderRadius: 28,
-    backgroundColor: CARD_BG,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOpacity: 0.3,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 16,
-  },
-  tourArt: {
-    height: 130,
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  tourArtIcon: {
-    width: 66,
-    height: 66,
-    borderRadius: 33,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: CARD_BG,
-  },
-  tourStep: {
-    position: "absolute",
-    top: 14,
-    left: 14,
-    paddingHorizontal: 10,
-    height: 24,
-    borderRadius: 12,
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.22)",
-  },
-  tourStepText: {
-    color: "#fff",
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 1.2,
-  },
-  tourBody: { padding: 22, paddingTop: 18 },
-  tourTitle: {
-    color: INK,
-    fontSize: 22,
-    fontWeight: "800",
-    letterSpacing: -0.4,
-  },
-  tourText: {
-    color: "#57534E",
-    fontSize: 15,
-    lineHeight: 22,
-    marginTop: 8,
-    minHeight: 88,
-  },
-  tourDots: { flexDirection: "row", gap: 6, marginTop: 16 },
-  tourDot: { height: 8, borderRadius: 4 },
-  tourBtns: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginTop: 18,
-  },
-  tourSkip: { flex: 1, height: 46, justifyContent: "center" },
-  tourSkipText: { fontSize: 15, fontWeight: "700" },
-  tourBack: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    borderWidth: 1.5,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tourNext: {
-    height: 46,
-    paddingHorizontal: 22,
-    borderRadius: 23,
-    overflow: "hidden",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  tourNextText: { color: "#fff", fontSize: 15, fontWeight: "800" },
-});
+}));

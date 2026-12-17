@@ -14,6 +14,7 @@ import { ActivityIndicator, Platform, View, type StyleProp, type ViewStyle } fro
 
 import { PaperArt } from "@/src/components/paper-art";
 import { api } from "@/src/lib/api";
+import { mee } from "@/src/theme";
 
 let WebViewImpl: any = null;
 if (Platform.OS !== "web") {
@@ -97,7 +98,7 @@ export const TemplateThumb = memo(function TemplateThumb({
   height,
   live = true,
   style,
-  spinner = "#D2642D",
+  spinner = mee.orange,
 }: {
   id: string;
   width: number;

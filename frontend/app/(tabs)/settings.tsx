@@ -29,16 +29,20 @@ import { iap, TIER_INFO } from "@/src/lib/iap";
 import { tierVersion } from "@/src/lib/tier";
 import { useLicense } from "@/src/lib/license";
 import { UpdatesStore, useUpdateReady } from "@/src/lib/updates-store";
-import * as themeModule from "@/src/theme";
-import { makeStyles, spacing, useTheme } from "@/src/theme";
+import { mee, makeStyles, spacing, useTheme } from "@/src/theme";
 import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
 
-// MEE tokens (src/theme.ts `mee` when present, else the same values).
-const T: Record<string, string> = ((themeModule as any).mee ?? {}) as Record<string, string>;
+// MEE accent tokens: the active version's colour (live, src/theme.ts `mee`).
 const M = {
-  orange: T.orange ?? "#D2642D",
-  orangeTint: T.orangeTint ?? "#FBE6D8",
-  orangeInk: T.orangeInk ?? "#8A3C17",
+  get orange() {
+    return mee.orange;
+  },
+  get orangeTint() {
+    return mee.orangeTint;
+  },
+  get orangeInk() {
+    return mee.orangeInk;
+  },
   line: "#E9E2D8",
 };
 

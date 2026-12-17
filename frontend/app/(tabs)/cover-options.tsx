@@ -81,8 +81,9 @@ import {
   type CoverConfig,
   type CoverOrientation,
 } from "@/src/lib/writer-prefs";
-import { makeStyles, spacing, useTheme } from "@/src/theme";
+import { makeStyles, mee, spacing, tierStyles, useTheme } from "@/src/theme";
 import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
+import { StepEyebrow } from "@/src/components/step-eyebrow";
 
 // react-native-webview isn't available on the react-native-web build,
 // so we import it lazily and only render it on native. On web we fall
@@ -117,11 +118,9 @@ type CoverListItem = {
 // removed: every cover is still one tap away (swatch → preview →
 // Customise opens the same editor as before).
 
-const C_ORANGE = "#EA580C";
 const C_INK = "#1C1917";
 const C_MUTED = "#78716C";
 const C_CARD = "#FFFFFF";
-const C_TINT = "#FFEDD5";
 const C_SHADOW = {
   shadowColor: "#7C2D12",
   shadowOpacity: 0.07,
@@ -176,7 +175,7 @@ const CoverThumb = memo(function CoverThumb({ id }: { id: string }) {
   if (!html) {
     return (
       <View style={cs.thumbLoading}>
-        <ActivityIndicator accessibilityLabel="Loading" color={C_ORANGE} />
+        <ActivityIndicator accessibilityLabel="Loading" color={mee.orange} />
       </View>
     );
   }
@@ -238,7 +237,7 @@ function KindCard({
 
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={cs.kindTop}>
-          <Feather name={kind.icon as any} size={14} color={C_ORANGE} />
+          <Feather name={kind.icon as any} size={14} color={mee.orange} />
           <Text style={cs.kindName} numberOfLines={1}>
             {kind.name}
           </Text>
@@ -306,10 +305,10 @@ function KindCard({
           <Feather
             name="sliders"
             size={13}
-            color={shown.id === chosenId ? C_ORANGE : "#fff"}
+            color={shown.id === chosenId ? mee.orange : "#fff"}
           />
           <Text
-            style={[cs.useText, shown.id === chosenId && { color: C_ORANGE }]}
+            style={[cs.useText, shown.id === chosenId && { color: mee.orange }]}
           >
             {shown.id === chosenId ? "Edit this cover" : "Customise & use"}
           </Text>
@@ -436,7 +435,7 @@ export default function CoverOptionsScreen() {
   const header = (
     <View onLayout={(e) => setHeaderH(e.nativeEvent.layout.height)}>
       <View style={cs.hero}>
-        <Text style={cs.eyebrow}>STEP 4 · OPTIONAL</Text>
+        <StepEyebrow step={4} label="Optional" />
         <Text style={cs.title}>Covers</Text>
         <Text style={[cs.lede, short && { display: "none" }]}>
           A title page for the front of your next document. Every cover is free
@@ -447,7 +446,7 @@ export default function CoverOptionsScreen() {
       {/* Your cover: what's in use, with edit / remove / skip */}
       <View style={cs.current}>
         <LinearGradient
-          colors={["#FB923C", "#EA580C", "#C2410C"]}
+          colors={[mee.orangeLight, mee.orange, mee.orangeDeep]}
           locations={[0, 0.6, 1]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
@@ -477,7 +476,7 @@ export default function CoverOptionsScreen() {
             style={cs.currentBtn}
             testID="cover-current-edit"
           >
-            <Feather name="sliders" size={14} color={C_ORANGE} />
+            <Feather name="sliders" size={14} color={mee.orange} />
             <Text style={cs.currentBtnText}>Edit</Text>
           </Pressable>
         ) : null}
@@ -509,7 +508,7 @@ export default function CoverOptionsScreen() {
             <Feather
               name={prefs.coverStepDone ? "check-circle" : "skip-forward"}
               size={14}
-              color={C_ORANGE}
+              color={mee.orange}
             />
             <Text style={cs.currentBtnText}>
               {prefs.coverStepDone ? "Done" : "Skip"}
@@ -538,7 +537,7 @@ export default function CoverOptionsScreen() {
             Turn any photo into a full-page cover with your title.
           </Text>
         </View>
-        <Feather name="arrow-right" size={18} color="#FDBA74" />
+        <Feather name="arrow-right" size={18} color={mee.orangeGlow} />
       </Pressable>
 
       {/* Kind filter */}
@@ -585,7 +584,7 @@ export default function CoverOptionsScreen() {
 
       {isLoading ? (
         <View style={cs.center}>
-          <ActivityIndicator accessibilityLabel="Loading" color={C_ORANGE} />
+          <ActivityIndicator accessibilityLabel="Loading" color={mee.orange} />
         </View>
       ) : (
         <View style={{ flex: 1 }}>
@@ -638,7 +637,7 @@ export default function CoverOptionsScreen() {
             contentH={contentH}
             headings={railHeadings}
             pageBreaks={[]}
-            accent={C_ORANGE}
+            accent={mee.orange}
           />
         </View>
       )}
@@ -658,7 +657,7 @@ export default function CoverOptionsScreen() {
   );
 }
 
-const cs = StyleSheet.create({
+const cs = tierStyles(() => ({
   container: { flex: 1 },
   center: { padding: 40, alignItems: "center", justifyContent: "center" },
   hero: {
@@ -666,12 +665,6 @@ const cs = StyleSheet.create({
     paddingRight: 28,
     paddingTop: 14,
     paddingBottom: 12,
-  },
-  eyebrow: {
-    color: C_ORANGE,
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 2,
   },
   title: {
     color: C_INK,
@@ -692,7 +685,7 @@ const cs = StyleSheet.create({
     paddingVertical: 14,
     paddingLeft: 16,
     paddingRight: 12,
-    shadowColor: C_ORANGE,
+    shadowColor: mee.orange,
     shadowOpacity: 0.3,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
@@ -724,7 +717,7 @@ const cs = StyleSheet.create({
     borderRadius: 18,
     backgroundColor: "#fff",
   },
-  currentBtnText: { color: C_ORANGE, fontSize: 13, fontWeight: "800" },
+  currentBtnText: { color: mee.orange, fontSize: 13, fontWeight: "800" },
   currentBtnGhost: {
     width: 36,
     height: 36,
@@ -752,12 +745,12 @@ const cs = StyleSheet.create({
     borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: C_ORANGE,
+    backgroundColor: mee.orange,
   },
   studioTitle: { color: "#fff", fontSize: 15, fontWeight: "800" },
   studioHint: { color: "rgba(255,255,255,0.65)", fontSize: 12, marginTop: 2 },
   newBadge: {
-    backgroundColor: "#FDBA74",
+    backgroundColor: mee.orangeGlow,
     borderRadius: 6,
     paddingHorizontal: 5,
     paddingVertical: 1,
@@ -785,7 +778,7 @@ const cs = StyleSheet.create({
   chipText: { color: C_INK, fontSize: 13, fontWeight: "700" },
   chipTextOn: { color: "#fff" },
   chipCount: { color: C_MUTED, fontSize: 12, fontWeight: "700" },
-  chipCountOn: { color: "#FDBA74" },
+  chipCountOn: { color: mee.orangeGlow },
   sectionLabel: {
     color: C_MUTED,
     fontSize: 10.5,
@@ -808,7 +801,7 @@ const cs = StyleSheet.create({
     borderColor: "rgba(28,25,23,0.05)",
     ...C_SHADOW,
   },
-  kindInUse: { borderColor: C_ORANGE, backgroundColor: "#FFFBF7" },
+  kindInUse: { borderColor: mee.orange, backgroundColor: mee.orangeWash },
   thumb: {
     width: THUMB_W,
     height: THUMB_H,
@@ -825,7 +818,7 @@ const cs = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 3,
-    backgroundColor: C_ORANGE,
+    backgroundColor: mee.orange,
     borderRadius: 8,
     paddingHorizontal: 6,
     paddingVertical: 2,
@@ -847,7 +840,7 @@ const cs = StyleSheet.create({
     borderWidth: 2,
     borderColor: "transparent",
   },
-  swatchOn: { borderColor: C_ORANGE },
+  swatchOn: { borderColor: mee.orange },
   swatchFill: {
     flex: 1,
     borderRadius: 12,
@@ -865,7 +858,7 @@ const cs = StyleSheet.create({
     width: 14,
     height: 14,
     borderRadius: 7,
-    backgroundColor: C_ORANGE,
+    backgroundColor: mee.orange,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,
@@ -881,11 +874,11 @@ const cs = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    backgroundColor: C_ORANGE,
+    backgroundColor: mee.orange,
   },
-  useBtnGhost: { backgroundColor: C_TINT },
+  useBtnGhost: { backgroundColor: mee.orangeTint },
   useText: { color: "#fff", fontSize: 13, fontWeight: "800" },
-});
+}));
 
 // ---------------------------------------------------------------------
 // Cover editor modal — the customisation panel.

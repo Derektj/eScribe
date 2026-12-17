@@ -136,7 +136,7 @@ import {
 } from "@/src/lib/stationery";
 import { useCustomFonts } from "@/src/lib/custom-fonts";
 import { storage } from "@/src/utils/storage";
-import { useTheme } from "@/src/theme";
+import { mee, useTheme } from "@/src/theme";
 import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
 
 // Strips the non-printing doc-state legend chip AND page-break markers
@@ -2338,7 +2338,7 @@ export default function EditorScreen() {
               headings={NO_RAIL_MARKS}
               pageBreaks={NO_RAIL_PAGES}
               ink={READING_THEMES[readingTheme].text}
-              accent="#EA580C"
+              accent={mee.orange}
             />
           ) : null}
 

@@ -37,10 +37,10 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { onBootSplashExit } from "@/src/components/boot-splash";
+import { mee, tierStyles, useAccent } from "@/src/theme";
 
 const INK = "#1C1917";
 const PAPER = "#F7F1E3";
-const ORANGE = "#EA580C";
 
 const W = 240;
 const H = 50;
@@ -57,6 +57,7 @@ interface Props {
 }
 
 export function TypewriterMark({ title, titleStyle }: Props) {
+  useAccent();
   const [play, setPlay] = useState(false);
   const [still, setStill] = useState(false);
   const [typedN, setTyped] = useState(0);
@@ -316,7 +317,7 @@ function Stripes() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = tierStyles(() => ({
   wrap: { alignItems: "center" },
   row: {
     width: W,
@@ -351,7 +352,7 @@ const styles = StyleSheet.create({
     height: CELL + 18,
     borderRadius: (CELL + 18) / 2,
     borderWidth: 3,
-    borderColor: ORANGE,
+    borderColor: mee.orange,
   },
   stripes: { flex: 1 },
   bar: {
@@ -378,7 +379,7 @@ const styles = StyleSheet.create({
     marginLeft: 5,
     height: 3,
     borderRadius: 2,
-    backgroundColor: ORANGE,
+    backgroundColor: mee.orange,
   },
   title: {
     color: INK,
@@ -387,5 +388,5 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4,
     textAlign: "center",
   },
-  inlineCaret: { color: ORANGE, fontWeight: "300" },
-});
+  inlineCaret: { color: mee.orange, fontWeight: "300" },
+}));

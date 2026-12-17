@@ -21,7 +21,6 @@ import {
   Modal,
   Platform,
   Pressable,
-  StyleSheet,
   Switch,
   Text,
   TextInput,
@@ -31,10 +30,8 @@ import {
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 
 import { storage } from "@/src/utils/storage";
+import { mee, tierStyles, useAccent } from "@/src/theme";
 
-const ORANGE = "#D2642D";
-const ORANGE_TINT = "#FBE6D8";
-const ORANGE_INK = "#8A3C17";
 const INK = "#1F1B18";
 const MUTED = "#6E6A62";
 const LINE = "#EDE6DD";
@@ -169,6 +166,7 @@ function readMinutes(words: number, perMin: number) {
 
 /** The "Writing" block of the Aa panel. */
 export function WritingToolsSection({ tools }: { tools: WritingTools }) {
+  useAccent();
   const [sheet, setSheet] = useState<"goal" | "sprint" | null>(null);
   const [custom, setCustom] = useState("");
   const { focus, toggleFocus, goal, setGoal, sprint, startSprint, stopSprint, words, now } = tools;
@@ -178,7 +176,7 @@ export function WritingToolsSection({ tools }: { tools: WritingTools }) {
     <View>
       <View style={s.row}>
         <View style={s.rowIcon}>
-          <Feather name="crosshair" size={14} color={ORANGE} />
+          <Feather name="crosshair" size={14} color={mee.orange} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={s.rowLabel}>Focus mode</Text>
@@ -189,7 +187,7 @@ export function WritingToolsSection({ tools }: { tools: WritingTools }) {
         <Switch
           value={focus}
           onValueChange={toggleFocus}
-          trackColor={{ true: ORANGE, false: "#D9D3CA" }}
+          trackColor={{ true: mee.orange, false: "#D9D3CA" }}
           thumbColor="#FFFFFF"
           ios_backgroundColor="#D9D3CA"
           style={{ transform: [{ scale: 0.8 }] }}
@@ -199,7 +197,7 @@ export function WritingToolsSection({ tools }: { tools: WritingTools }) {
 
       <TouchableOpacity style={s.row} onPress={() => setSheet("goal")} testID="writing-goal-open">
         <View style={s.rowIcon}>
-          <Feather name="target" size={14} color={ORANGE} />
+          <Feather name="target" size={14} color={mee.orange} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={s.rowLabel}>Word goal</Text>
@@ -221,7 +219,7 @@ export function WritingToolsSection({ tools }: { tools: WritingTools }) {
         testID="writing-sprint-open"
       >
         <View style={s.rowIcon}>
-          <Feather name={sprint ? "pause-circle" : "clock"} size={14} color={ORANGE} />
+          <Feather name={sprint ? "pause-circle" : "clock"} size={14} color={mee.orange} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={s.rowLabel}>Writing sprint</Text>
@@ -313,7 +311,7 @@ export function WritingToolsSection({ tools }: { tools: WritingTools }) {
                   setSheet(null);
                 }}
               >
-                <Feather name="x-circle" size={13} color={ORANGE} />
+                <Feather name="x-circle" size={13} color={mee.orange} />
                 <Text style={s.clearText}>Remove goal</Text>
               </TouchableOpacity>
             ) : null}
@@ -326,6 +324,7 @@ export function WritingToolsSection({ tools }: { tools: WritingTools }) {
 
 /** Small progress pill at the top of the page (goal and/or sprint). */
 export function WritingPill({ tools, top = 8 }: { tools: WritingTools; top?: number }) {
+  useAccent();
   const { goal, sprint, words, now } = tools;
   if (!goal && !sprint) return null;
   const pct = goal ? Math.min(1, words / goal) : 0;
@@ -339,7 +338,7 @@ export function WritingPill({ tools, top = 8 }: { tools: WritingTools; top?: num
     >
       {sprint ? (
         <View style={s.pillPart}>
-          <Feather name="clock" size={11} color={ORANGE_INK} />
+          <Feather name="clock" size={11} color={mee.orangeInk} />
           <Text style={s.pillText}>
             {mmss(sprint.endsAt - now)} · +{Math.max(0, words - sprint.startWords)}
           </Text>
@@ -347,7 +346,7 @@ export function WritingPill({ tools, top = 8 }: { tools: WritingTools; top?: num
       ) : null}
       {goal ? (
         <View style={s.pillPart}>
-          <Feather name={done ? "check-circle" : "target"} size={11} color={ORANGE_INK} />
+          <Feather name={done ? "check-circle" : "target"} size={11} color={mee.orangeInk} />
           <Text style={s.pillText}>
             {done ? "Goal reached" : `${words.toLocaleString()} / ${goal.toLocaleString()}`}
           </Text>
@@ -360,7 +359,7 @@ export function WritingPill({ tools, top = 8 }: { tools: WritingTools; top?: num
   );
 }
 
-const s = StyleSheet.create({
+const s = tierStyles(() => ({
   row: {
     flexDirection: "row",
     alignItems: "center",
@@ -376,14 +375,14 @@ const s = StyleSheet.create({
     width: 28,
     height: 28,
     borderRadius: 14,
-    backgroundColor: ORANGE_TINT,
+    backgroundColor: mee.orangeTint,
     alignItems: "center",
     justifyContent: "center",
   },
   rowLabel: { color: MUTED, fontSize: 10, fontWeight: "700", letterSpacing: 0.3, textTransform: "uppercase" },
   rowValue: { color: INK, fontSize: 12.5, fontWeight: "600", marginTop: 1 },
   bar: { height: 4, borderRadius: 2, backgroundColor: LINE, marginTop: 5, overflow: "hidden" },
-  barFill: { height: 4, borderRadius: 2, backgroundColor: ORANGE },
+  barFill: { height: 4, borderRadius: 2, backgroundColor: mee.orange },
   stats: { paddingHorizontal: 4, paddingTop: 2, paddingBottom: 2 },
   statsText: { color: MUTED, fontSize: 11, lineHeight: 15 },
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.35)", justifyContent: "center", alignItems: "center", padding: 24 },
@@ -414,9 +413,9 @@ const s = StyleSheet.create({
     borderWidth: 1.5,
     borderColor: "transparent",
   },
-  chipOn: { backgroundColor: ORANGE_TINT, borderColor: ORANGE },
+  chipOn: { backgroundColor: mee.orangeTint, borderColor: mee.orange },
   chipText: { color: INK, fontSize: 14, fontWeight: "700" },
-  chipTextOn: { color: ORANGE_INK },
+  chipTextOn: { color: mee.orangeInk },
   customRow: { flexDirection: "row", gap: 8, marginTop: 12 },
   input: {
     flex: 1,
@@ -427,10 +426,10 @@ const s = StyleSheet.create({
     color: INK,
     fontSize: 15,
   },
-  setBtn: { minHeight: 44, paddingHorizontal: 18, borderRadius: 12, backgroundColor: ORANGE, justifyContent: "center" },
+  setBtn: { minHeight: 44, paddingHorizontal: 18, borderRadius: 12, backgroundColor: mee.orange, justifyContent: "center" },
   setBtnText: { color: "#FFFFFF", fontWeight: "800", fontSize: 14 },
   clear: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 14, alignSelf: "flex-start" },
-  clearText: { color: ORANGE, fontWeight: "700", fontSize: 13 },
+  clearText: { color: mee.orange, fontWeight: "700", fontSize: 13 },
   pill: {
     position: "absolute",
     alignSelf: "center",
@@ -441,7 +440,7 @@ const s = StyleSheet.create({
     borderRadius: 999,
     backgroundColor: "rgba(255,253,249,0.96)",
     borderWidth: 1,
-    borderColor: "#F2CBB2",
+    borderColor: mee.orangeLine,
     shadowColor: "#2B1A10",
     shadowOpacity: 0.12,
     shadowRadius: 8,
@@ -450,7 +449,7 @@ const s = StyleSheet.create({
     zIndex: 15,
   },
   pillPart: { flexDirection: "row", alignItems: "center", gap: 5 },
-  pillText: { color: ORANGE_INK, fontSize: 11.5, fontWeight: "800", fontVariant: ["tabular-nums"] },
+  pillText: { color: mee.orangeInk, fontSize: 11.5, fontWeight: "800", fontVariant: ["tabular-nums"] },
   pillBar: { width: 44, height: 4, borderRadius: 2, backgroundColor: LINE, overflow: "hidden" },
-  pillFill: { height: 4, borderRadius: 2, backgroundColor: ORANGE },
-});
+  pillFill: { height: 4, borderRadius: 2, backgroundColor: mee.orange },
+}));

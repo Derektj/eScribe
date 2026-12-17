@@ -52,13 +52,18 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import RetroCarIcon from "@/src/components/retro-car-icon";
 import { useBackground } from "@/src/lib/background";
 import { useUpdateReady } from "@/src/lib/updates-store";
+import { mee, tierStyles, useAccent } from "@/src/theme";
 import { storage } from "@/src/utils/storage";
 
-// All nav colours in one place. Values match the shared `mee` tokens
-// (softer orange + lagoon teal) being added to src/theme.ts.
+// All nav colours in one place. The accent follows the active version
+// (live `mee` tokens from src/theme.ts); the rest is fixed.
 const NAV = {
-  accent: "#D2642D", // mee.orange
-  accentTint: "#FBE6D8", // mee.orangeTint
+  get accent() {
+    return mee.orange;
+  },
+  get accentTint() {
+    return mee.orangeTint;
+  },
   ring: "#3F8A84", // mee.lagoonLight
   ink: "#1F1B18", // mee.ink
   muted: "#5B534C", // mee.inkSoft
@@ -95,6 +100,8 @@ const ITEMS: Record<string, ItemDef> = {
   settings: { label: "Settings", icon: "settings" },
 };
 
+const STEP_COUNT = Object.values(ITEMS).filter((d) => d.step).length;
+
 const fire = (style: "open" | "close" | "pick") => {
   if (Platform.OS === "web") return;
   const p =
@@ -114,6 +121,7 @@ export function MeeNavBar({
   emitter,
   navigateToTab,
 }: BottomTabBarProps) {
+  useAccent(); // repaint when the version (and its colour) changes
   const insets = useSafeAreaInsets();
   const onHeightChange = useContext(BottomTabBarHeightCallbackContext);
   const { width, height } = useWindowDimensions();
@@ -325,6 +333,13 @@ export function MeeNavBar({
     ],
   }));
 
+  const trailStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(p.value, [0, 0.3], [1, 0], "clamp"),
+    transform: [
+      { translateX: interpolate(p.value, [0, 0.4], [0, -18], "clamp") },
+    ],
+  }));
+
   const crumbIcon =
     activeDef.icon === "car" ? (
       <RetroCarIcon size={18} color={NAV.accent} />
@@ -362,6 +377,52 @@ export function MeeNavBar({
             {activeDef.label}
           </Text>
         </Animated.View>
+
+        {/* Step trail, right of the logo: where this section sits in the
+            usual order (1 Documents … 4 Covers; Drive is "Start here").
+            Hidden on Settings. */}
+        {activeName === "index" ? (
+          <Animated.View
+            style={[styles.trail, { left: rowW / 2 + logoW / 2 + 12 }, trailStyle]}
+            pointerEvents="none"
+            importantForAccessibility="no-hide-descendants"
+            accessibilityElementsHidden
+            testID="nav-step-trail"
+          >
+            <Text style={styles.trailText}>Start here</Text>
+            <Text style={styles.trailOf}>Pick, then write</Text>
+          </Animated.View>
+        ) : activeDef.step ? (
+          <Animated.View
+            style={[styles.trail, { left: rowW / 2 + logoW / 2 + 12 }, trailStyle]}
+            pointerEvents="none"
+            importantForAccessibility="no-hide-descendants"
+            accessibilityElementsHidden
+            testID="nav-step-trail"
+          >
+            <Text style={styles.trailText}>
+              Step {activeDef.step}
+              <Text style={styles.trailOf}> of {STEP_COUNT}</Text>
+            </Text>
+            <View style={styles.trailDots}>
+              {Array.from({ length: STEP_COUNT }, (_, k) => {
+                const n = k + 1;
+                const cur = String(n) === activeDef.step;
+                const done = n < Number(activeDef.step);
+                return (
+                  <View
+                    key={n}
+                    style={[
+                      styles.trailDot,
+                      done && styles.trailDotDone,
+                      cur && styles.trailDotOn,
+                    ]}
+                  />
+                );
+              })}
+            </View>
+          </Animated.View>
+        ) : null}
 
         <View style={StyleSheet.absoluteFill} pointerEvents="box-none" accessibilityRole="tablist">
         {routes.map((route, i) => {
@@ -463,6 +524,7 @@ function NavItem({
   testID: string;
   onPress: () => void;
 }) {
+  useAccent();
   // Each icon runs a little behind the one inside it.
   const lag = rank * 0.09;
   const style = useAnimatedStyle(() => {
@@ -518,7 +580,7 @@ function NavItem({
               {icon}
               {def.step ? (
                 <View style={[styles.step, focused ? styles.stepOn : styles.stepOff]}>
-                  <Text style={[styles.stepText, !focused && { color: NAV.muted }]}>
+                  <Text style={[styles.stepText, !focused && { color: NAV.accent }]}>
                     {def.step}
                   </Text>
                 </View>
@@ -564,7 +626,7 @@ function Stripes({ h, flip }: { h: number; flip?: boolean }) {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = tierStyles(() => ({
   bar: {
     alignItems: "center",
     borderTopColor: "rgba(28,25,23,0.06)",
@@ -636,6 +698,19 @@ const styles = StyleSheet.create({
     gap: 6,
     maxWidth: 150,
   },
+  trail: {
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    justifyContent: "center",
+    gap: 4,
+  },
+  trailText: { color: NAV.accent, fontSize: 11.5, fontWeight: "800", letterSpacing: 0.2 },
+  trailOf: { color: NAV.muted, fontWeight: "600", fontSize: 11 },
+  trailDots: { flexDirection: "row", gap: 3, alignItems: "center" },
+  trailDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: NAV.line },
+  trailDotDone: { backgroundColor: NAV.accentTint },
+  trailDotOn: { width: 14, backgroundColor: NAV.accent },
   crumbText: {
     color: NAV.ink,
     fontSize: 13,
@@ -661,22 +736,22 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   pillOn: { backgroundColor: NAV.accentTint },
+  // Order-of-steps badge (1 Documents → 4 Covers), clear on every icon.
   step: {
     position: "absolute",
-    top: -3,
-    right: 3,
-    minWidth: 15,
-    height: 15,
-    borderRadius: 8,
+    top: -5,
+    right: 1,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
     paddingHorizontal: 3,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,
-    borderColor: "#FFFFFF",
   },
-  stepOn: { backgroundColor: NAV.accent },
-  stepOff: { backgroundColor: NAV.line },
-  stepText: { color: "#FFFFFF", fontSize: 8.5, fontWeight: "900", lineHeight: 11 },
+  stepOn: { backgroundColor: NAV.accent, borderColor: "#FFFFFF" },
+  stepOff: { backgroundColor: "#FFFFFF", borderColor: NAV.accent },
+  stepText: { color: "#FFFFFF", fontSize: 10, fontWeight: "900", lineHeight: 12 },
   dot: {
     position: "absolute",
     top: 1,
@@ -696,4 +771,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   labelOn: { fontWeight: "800" },
-});
+}));

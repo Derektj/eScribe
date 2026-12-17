@@ -25,10 +25,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import * as themeModule from "@/src/theme";
-
-const MEE = (themeModule as any).mee ?? {};
-const ORANGE: string = MEE.orange ?? "#D2642D";
+import { mee, tierStyles } from "@/src/theme";
 
 const EDGE = 22; // touch strip width
 const TRIGGER = 84; // drag distance that counts as "go back"
@@ -81,6 +78,8 @@ export function SwipeBack() {
       if (x.value !== 0) x.value = withTiming(0, { duration: 180 });
     });
 
+  // A plain string for the worklet (never hand the live `mee` object to one).
+  const accent = mee.orange;
   const bubble = useAnimatedStyle(() => {
     const p = interpolate(x.value, [0, TRIGGER], [0, 1], Extrapolation.CLAMP);
     return {
@@ -90,7 +89,7 @@ export function SwipeBack() {
         { translateX: interpolate(p, [0, 1], [-30, 14]) },
         { scale: armed.value ? 1.08 : interpolate(p, [0, 1], [0.7, 1]) },
       ],
-      backgroundColor: armed.value ? ORANGE : "#FFFFFF",
+      backgroundColor: armed.value ? accent : "#FFFFFF",
     };
   });
   const arrow = useAnimatedStyle(() => ({
@@ -112,7 +111,7 @@ export function SwipeBack() {
       </GestureDetector>
       <Animated.View pointerEvents="none" style={[styles.bubble, bubble]}>
         <Animated.View style={[StyleSheet.absoluteFill, styles.center, arrow]}>
-          <Feather name="chevron-left" size={24} color={ORANGE} />
+          <Feather name="chevron-left" size={24} color={mee.orange} />
         </Animated.View>
         <Animated.View style={[StyleSheet.absoluteFill, styles.center, arrowOn]}>
           <Feather name="chevron-left" size={24} color="#FFFFFF" />
@@ -122,7 +121,7 @@ export function SwipeBack() {
   );
 }
 
-const styles = StyleSheet.create({
+const styles = tierStyles(() => ({
   strip: { position: "absolute", left: 0, width: EDGE },
   bubble: {
     position: "absolute",
@@ -137,4 +136,4 @@ const styles = StyleSheet.create({
     elevation: 6,
   },
   center: { alignItems: "center", justifyContent: "center" },
-});
+}));

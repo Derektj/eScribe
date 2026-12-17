@@ -55,6 +55,8 @@ import {
   type PageNumLocation,
 } from "@/src/lib/writer-prefs";
 import * as themeModule from "@/src/theme";
+import { mee, tierStyles, useAccent } from "@/src/theme";
+import { StepEyebrow } from "@/src/components/step-eyebrow";
 
 // MEE tokens (src/theme.ts `mee` when present, else the same values).
 const T: Record<string, string> = ((themeModule as any).mee ?? {}) as Record<
@@ -62,12 +64,24 @@ const T: Record<string, string> = ((themeModule as any).mee ?? {}) as Record<
   string
 >;
 const M = {
-  orange: T.orange ?? "#D2642D",
-  orangeDeep: T.orangeDeep ?? "#B0501F",
-  orangeInk: T.orangeInk ?? "#8A3C17",
-  orangeTint: T.orangeTint ?? "#FBE6D8",
-  orangeWash: T.orangeWash ?? "#FDF4ED",
-  orangeLine: T.orangeLine ?? "#F2CBB2",
+  get orange() {
+    return mee.orange;
+  },
+  get orangeDeep() {
+    return mee.orangeDeep;
+  },
+  get orangeInk() {
+    return mee.orangeInk;
+  },
+  get orangeTint() {
+    return mee.orangeTint;
+  },
+  get orangeWash() {
+    return mee.orangeWash;
+  },
+  get orangeLine() {
+    return mee.orangeLine;
+  },
   lagoon: T.lagoon ?? "#1F5E5B",
   lagoonTint: T.lagoonTint ?? "#E0EFEC",
   lagoonInk: T.lagoonInk ?? "#123B39",
@@ -123,6 +137,7 @@ function useReduceMotion() {
 // ─── Screen ─────────────────────────────────────────────────────────
 
 export default function EnvironmentScreen() {
+  useAccent(); // repaint in the active version's colour
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
   const background = useBackground();
@@ -160,12 +175,7 @@ export default function EnvironmentScreen() {
 
   const hero = (
     <View style={[styles.hero, short && { paddingTop: 4, paddingBottom: 8 }]}>
-      <View style={styles.eyebrowRow}>
-        <View style={styles.stepDot}>
-          <Text style={styles.stepDotText}>2</Text>
-        </View>
-        <Text style={styles.eyebrow}>ENVIRONMENT</Text>
-      </View>
+      <StepEyebrow step={2} label="Environment" />
       <Text
         style={[styles.title, short && { fontSize: 22 }]}
         accessibilityRole="header"
@@ -1036,31 +1046,10 @@ const shadow = Platform.select<ViewStyle>({
   default: { boxShadow: "0 6px 18px rgba(90,58,34,0.08)" } as ViewStyle,
 });
 
-const styles = StyleSheet.create({
+const styles = tierStyles(() => ({
   container: { flex: 1 },
 
   hero: { paddingTop: 14, paddingBottom: 14 },
-  eyebrowRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-    marginBottom: 6,
-  },
-  stepDot: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: M.orange,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  stepDotText: { color: "#FFFFFF", fontSize: 11, fontWeight: "800" },
-  eyebrow: {
-    color: M.orangeDeep,
-    fontSize: 11,
-    letterSpacing: 2,
-    fontWeight: "700",
-  },
   title: { color: M.ink, fontSize: 28, fontWeight: "800", letterSpacing: -0.6 },
   subtitle: {
     color: M.muted,
@@ -1337,4 +1326,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     marginTop: 2,
   },
-});
+}));

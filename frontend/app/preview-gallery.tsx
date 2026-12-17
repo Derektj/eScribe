@@ -33,9 +33,8 @@ import {
 
 import { AppHeader } from "@/src/components/app-header";
 import { TemplateThumb } from "@/src/components/template-thumb";
-import * as themeModule from "@/src/theme";
 import { api } from "@/src/lib/api";
-import { useTheme, spacing } from "@/src/theme";
+import { mee, useTheme, spacing } from "@/src/theme";
 
 type GalleryItem = Awaited<ReturnType<typeof api.listTemplatesGallery>>[number];
 
@@ -43,8 +42,6 @@ const COLS = 4;
 const CELL_GAP = 10;
 
 // Brand orange on every version (derek, 15 Dec).
-const MEE_ORANGE: string = (themeModule as any).mee?.orange ?? "#D2642D";
-const MEE_TINT: string = (themeModule as any).mee?.orangeTint ?? "#FBE6D8";
 
 const COVER_THEME_ORDER = [
   { key: "book",       label: "Book" },
@@ -98,7 +95,7 @@ function tierColor(colors: ReturnType<typeof useTheme>["colors"], tier: string |
 export default function PreviewGalleryScreen() {
   const { colors: themeColors } = useTheme();
   const colors = useMemo(
-    () => ({ ...themeColors, brandPrimary: MEE_ORANGE, onBrand: "#FFFFFF", brandTertiary: MEE_TINT }),
+    () => ({ ...themeColors, brandPrimary: mee.orange, onBrand: "#FFFFFF", brandTertiary: mee.orangeTint }),
     [themeColors],
   );
   const styles = makeStyles(colors);
@@ -226,7 +223,7 @@ export default function PreviewGalleryScreen() {
           width={cellW - (shipped ? 4 : 2)}
           height={cellH}
           live={live}
-          spinner={MEE_ORANGE}
+          spinner={mee.orange}
         />
         <View style={styles.cellMeta}>
           <View style={styles.cellRow}>
@@ -464,7 +461,7 @@ export default function PreviewGalleryScreen() {
                   id={selected.id}
                   width={Math.min(300, width - 80)}
                   height={Math.round(Math.min(300, width - 80) * 1.3)}
-                  spinner={MEE_ORANGE}
+                  spinner={mee.orange}
                   style={styles.modalThumb}
                 />
               </View>

@@ -44,18 +44,32 @@ import ViewShot from "react-native-view-shot";
 import { AppHeader } from "@/src/components/app-header";
 import { TemplateThumb } from "@/src/components/template-thumb";
 import * as themeModule from "@/src/theme";
-import { useTheme, spacing } from "@/src/theme";
+import { mee, useTheme, spacing } from "@/src/theme";
 
 // MEE tokens (src/theme.ts `mee` when present, else the same values).
 const T: Record<string, string> = ((themeModule as any).mee ?? {}) as Record<string, string>;
 const M = {
-  orange: T.orange ?? "#D2642D",
-  orangeDeep: T.orangeDeep ?? "#B0501F",
-  orangeInk: T.orangeInk ?? "#8A3C17",
-  orangeSoft: T.orangeSoft ?? "#EC9A6E",
-  orangeTint: T.orangeTint ?? "#FBE6D8",
-  orangeWash: T.orangeWash ?? "#FDF4ED",
-  orangeLine: T.orangeLine ?? "#F2CBB2",
+  get orange() {
+    return mee.orange;
+  },
+  get orangeDeep() {
+    return mee.orangeDeep;
+  },
+  get orangeInk() {
+    return mee.orangeInk;
+  },
+  get orangeSoft() {
+    return mee.orangeSoft;
+  },
+  get orangeTint() {
+    return mee.orangeTint;
+  },
+  get orangeWash() {
+    return mee.orangeWash;
+  },
+  get orangeLine() {
+    return mee.orangeLine;
+  },
   lagoon: T.lagoon ?? "#1F5E5B",
   lagoonTint: T.lagoonTint ?? "#E0EFEC",
   lagoonInk: T.lagoonInk ?? "#123B39",

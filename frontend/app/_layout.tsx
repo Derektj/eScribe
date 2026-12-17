@@ -26,6 +26,7 @@ import { hydrateActiveLocale } from "@/src/lib/i18n-bootstrap";
 import { initIAP } from "@/src/lib/iap";
 import { UpdatesStore } from "@/src/lib/updates-store";
 import { WriterPrefsProvider } from "@/src/lib/writer-prefs";
+import { AccentProvider } from "@/src/theme";
 import { queryClient } from "@/src/query-client";
 
 LogBox.ignoreAllLogs(true);
@@ -170,6 +171,7 @@ export default function RootLayout() {
       <GestureHandlerRootView style={{ flex: 1 }}>
         <SafeAreaProvider>
           <QueryClientProvider client={queryClient}>
+            <AccentProvider>
             <BackgroundProvider>
               <WriterPrefsProvider>
                 <KeyboardProvider>
@@ -210,6 +212,7 @@ export default function RootLayout() {
                 </KeyboardProvider>
               </WriterPrefsProvider>
             </BackgroundProvider>
+            </AccentProvider>
           </QueryClientProvider>
         </SafeAreaProvider>
       </GestureHandlerRootView>

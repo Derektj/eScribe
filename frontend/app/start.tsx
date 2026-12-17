@@ -70,7 +70,8 @@ import {
   type SecurityConfig,
 } from "@/src/lib/security";
 import { useT } from "@/src/i18n";
-import { colors } from "@/src/theme";
+import { colors, hexAlpha, mee, tierStyles, useAccent } from "@/src/theme";
+import { AppGuide } from "@/src/components/app-guide";
 
 const GCA_URL = "https://www.gcazone.com";
 // iOS forbids programmatic exit, so the pill just reads "Minimize"
@@ -89,6 +90,8 @@ function formatLockTimeLeft(untilMs: number): string {
 }
 
 export default function StartScreen() {
+  useAccent(); // the Start page wears the active version's colour
+  const [guideOpen, setGuideOpen] = useState(false);
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const t = useT();
@@ -242,7 +245,7 @@ export default function StartScreen() {
       {!lic.loading && lic.hasLicense ? (
         <View style={styles.ownedChip} testID="start-owned-chip">
           <LinearGradient
-            colors={["#FFF7ED", "#FFEDD5"]}
+            colors={[mee.orangeWash, mee.orangeTint]}
             start={{ x: 0, y: 0 }}
             end={{ x: 0, y: 1 }}
             style={StyleSheet.absoluteFill}
@@ -267,7 +270,7 @@ export default function StartScreen() {
           onPress={() => setUnlockOpen(true)}
           testID="start-pill-unlock"
         >
-          <Feather name="lock" size={15} color={ORANGE} />
+          <Feather name="lock" size={15} color={mee.orange} />
           <Text style={styles.unlockPillText}>
             Enter {sec.mode === "pin" ? "PIN" : "Passcode"}
           </Text>
@@ -282,7 +285,7 @@ export default function StartScreen() {
         testID="start-pill-start"
       >
         <LinearGradient
-          colors={["#FB923C", "#EA580C", "#C2410C"]}
+          colors={[mee.orangeLight, mee.orange, mee.orangeDeep]}
           locations={[0, 0.55, 1]}
           start={{ x: 0, y: 0 }}
           end={{ x: 0, y: 1 }}
@@ -326,7 +329,7 @@ export default function StartScreen() {
           accessibilityRole="button"
           accessibilityLabel={startPillHint}
         >
-          <Feather name="zap" size={14} color={ORANGE} />
+          <Feather name="zap" size={14} color={mee.orange} />
           <Text style={styles.kickText}>{startPillHint}</Text>
           <Text style={styles.kickSub}>· your library</Text>
         </Squishy>
@@ -349,7 +352,7 @@ export default function StartScreen() {
         <Tile
           icon="book-open"
           label="Guide"
-          onPress={() => router.push("/docs" as any)}
+          onPress={() => setGuideOpen(true)}
           testID="start-pill-docs"
         />
         <Tile
@@ -387,11 +390,11 @@ export default function StartScreen() {
       {/* Warm glossy wash, same as the loading screen. */}
       <LinearGradient
         colors={[
-          "rgba(251,146,60,0)",
-          "rgba(251,146,60,0.14)",
-          "rgba(251,146,60,0.2)",
-          "rgba(251,146,60,0.05)",
-          "rgba(251,146,60,0)",
+          hexAlpha(mee.orangeSoft, 0),
+          hexAlpha(mee.orangeSoft, 0.14),
+          hexAlpha(mee.orangeSoft, 0.2),
+          hexAlpha(mee.orangeSoft, 0.05),
+          hexAlpha(mee.orangeSoft, 0),
         ]}
         locations={[0, 0.25, 0.4, 0.62, 1]}
         start={{ x: 0.5, y: 0 }}
@@ -457,6 +460,7 @@ export default function StartScreen() {
         visible={showLangPicker}
         onClose={() => setShowLangPicker(false)}
       />
+      <AppGuide visible={guideOpen} onClose={() => setGuideOpen(false)} />
     </View>
   );
 }
@@ -478,6 +482,7 @@ function UnlockSheet({
   onUnlocked: () => void;
   onConfigChange: () => void;
 }) {
+  useAccent();
   const [secret, setSecret] = useState("");
   const [attempts, setAttempts] = useState(config.attempts);
   const [lockUntil, setLockUntil] = useState(config.lockUntil);
@@ -743,7 +748,6 @@ function UnlockSheet({
 // Styles
 // ---------------------------------------------------------------------
 
-const ORANGE = "#EA580C";
 const INK = "#1C1917";
 const MUTED = "#78716C";
 const SHADOW = {
@@ -790,6 +794,7 @@ function Tile({
   testID: string;
   accessibilityLabel?: string;
 }) {
+  useAccent();
   return (
     <Squishy
       style={styles.tile}
@@ -799,7 +804,7 @@ function Tile({
       accessibilityLabel={accessibilityLabel ?? label}
     >
       <View style={styles.tileIcon}>
-        <Feather name={icon as any} size={17} color={ORANGE} />
+        <Feather name={icon as any} size={17} color={mee.orange} />
       </View>
       <Text style={styles.tileText} numberOfLines={1}>
         {label}
@@ -808,7 +813,7 @@ function Tile({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = tierStyles(() => ({
   wrap: { flex: 1, backgroundColor: "#FBF6E9" },
   body: { flex: 1, justifyContent: "space-between" },
   bodyWide: { flexDirection: "row", alignItems: "center", gap: 24 },
@@ -821,7 +826,7 @@ const styles = StyleSheet.create({
     textAlign: "center",
   },
   tagline: {
-    color: ORANGE,
+    color: mee.orange,
     fontSize: 10.5,
     letterSpacing: 2.4,
     marginTop: 10,
@@ -840,18 +845,18 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     overflow: "hidden",
     borderWidth: 1,
-    borderColor: "#FED7AA",
+    borderColor: mee.orangeLine,
   },
   ownedTick: {
     width: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: ORANGE,
+    backgroundColor: mee.orange,
     alignItems: "center",
     justifyContent: "center",
   },
   ownedChipText: {
-    color: "#9A3412",
+    color: mee.orangeInk,
     fontSize: 11,
     fontWeight: "800",
     letterSpacing: 0.8,
@@ -879,10 +884,10 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     gap: 8,
     borderWidth: 1.5,
-    borderColor: ORANGE,
-    backgroundColor: "#FFF7ED",
+    borderColor: mee.orange,
+    backgroundColor: mee.orangeWash,
   },
-  unlockPillText: { color: ORANGE, fontSize: 15, fontWeight: "800" },
+  unlockPillText: { color: mee.orange, fontSize: 15, fontWeight: "800" },
   startBtn: {
     height: 68,
     borderRadius: 20,
@@ -891,7 +896,7 @@ const styles = StyleSheet.create({
     alignItems: "center",
     gap: 12,
     paddingHorizontal: 14,
-    shadowColor: ORANGE,
+    shadowColor: mee.orange,
     shadowOpacity: 0.35,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
@@ -926,10 +931,10 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 7,
-    backgroundColor: "#FFEDD5",
+    backgroundColor: mee.orangeTint,
   },
-  kickText: { color: "#9A3412", fontSize: 14, fontWeight: "800" },
-  kickSub: { color: "#C2410C", fontSize: 13, fontWeight: "600", opacity: 0.75 },
+  kickText: { color: mee.orangeInk, fontSize: 14, fontWeight: "800" },
+  kickSub: { color: mee.orangeDeep, fontSize: 13, fontWeight: "600", opacity: 0.75 },
   tileRow: { flexDirection: "row", gap: 8 },
   tile: {
     flex: 1,
@@ -948,7 +953,7 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: "#FFF7ED",
+    backgroundColor: mee.orangeWash,
   },
   tileText: {
     color: INK,
@@ -984,16 +989,16 @@ const styles = StyleSheet.create({
     letterSpacing: 0.4,
   },
   credit: { color: MUTED, fontSize: 11, fontWeight: "600" },
-  website: { color: ORANGE, fontSize: 11.5, fontWeight: "800" },
+  website: { color: mee.orange, fontSize: 11.5, fontWeight: "800" },
   eulaLink: {
     color: MUTED,
     fontSize: 11,
     fontWeight: "600",
     textDecorationLine: "underline",
   },
-});
+}));
 
-const sheetStyles = StyleSheet.create({
+const sheetStyles = tierStyles(() => ({
   backdrop: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.55)",
@@ -1160,4 +1165,4 @@ const sheetStyles = StyleSheet.create({
     fontWeight: "700",
     letterSpacing: 0.4,
   },
-});
+}));

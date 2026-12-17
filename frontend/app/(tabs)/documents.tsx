@@ -72,7 +72,8 @@ import { useBackground } from "@/src/lib/background";
 import { tierRank, useEntitlements } from "@/src/lib/entitlements";
 import { TIER_INFO, type Tier } from "@/src/lib/iap";
 import { useRestorePortraitOnFocus } from "@/src/lib/orientation";
-import { useTheme, type ThemeColors } from "@/src/theme";
+import { tierStyles, useTheme, type ThemeColors } from "@/src/theme";
+import { StepEyebrow } from "@/src/components/step-eyebrow";
 
 // ─── Constants ───────────────────────────────────────────────────────────
 
@@ -94,16 +95,6 @@ const NEXT_SORT: Record<SortMode, SortMode> = {
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 // The MEE orange (same as the app-wide scroll bar), used on this page
 // instead of the per-version tint.
-const ORANGE = {
-  brand: "#D2642D",
-  onBrand: "#FFFFFF",
-  brandPrimary: "#D2642D",
-  onBrandPrimary: "#FFFFFF",
-  brandSecondary: "#E07A45",
-  onBrandSecondary: "#FFFFFF",
-  brandTertiary: "#FFEDD5",
-  onBrandTertiary: "#9A3412",
-};
 // Fixed row heights (row + its bottom gap). The rail relies on them.
 const SECTION_H = 44;
 const CARD_H = 100;
@@ -247,7 +238,7 @@ export default function DocumentsScreen() {
   const compact = winW > winH && winH < 520;
   const { colors: themeColors } = useTheme();
   // This page always wears the app's orange, whatever the version tint.
-  const colors = useMemo<ThemeColors>(() => ({ ...themeColors, ...ORANGE }), [themeColors]);
+  const colors = useMemo<ThemeColors>(() => ({ ...themeColors }), [themeColors]);
   const styles = useMemo(() => stylesFor(colors), [colors]);
   const router = useRouter();
   const qc = useQueryClient();
@@ -836,6 +827,7 @@ export default function DocumentsScreen() {
           <>
             <View style={styles.titleRow}>
               <View style={{ flex: 1 }}>
+                <StepEyebrow step={1} label="Documents" />
                 <Text style={styles.pageTitle}>Your library</Text>
                 <Text style={styles.pageSub} numberOfLines={1}>
                   {docs.length} {docs.length === 1 ? "document" : "documents"} · {compactNumber(totalWords)} words
@@ -1854,7 +1846,7 @@ const SHADOW = {
   elevation: 2,
 };
 
-const localStyles = StyleSheet.create({
+const localStyles = tierStyles(() => ({
   newBtn: {
     width: 48,
     height: 48,
@@ -2117,4 +2109,4 @@ const localStyles = StyleSheet.create({
   menuItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 8, height: 54, borderRadius: 14 },
   menuIcon: { width: 34, height: 34, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   menuText: { fontSize: 15.5, fontWeight: "600" },
-});
+}));

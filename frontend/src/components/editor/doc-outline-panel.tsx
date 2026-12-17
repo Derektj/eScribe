@@ -49,7 +49,7 @@ import DraggableFlatList, {
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { makeStyles, spacing, useTheme } from "@/src/theme";
+import { accentAlpha, makeStyles, mee, spacing, useTheme } from "@/src/theme";
 
 export interface OutlineEntry {
   kind: "section" | "heading";
@@ -163,7 +163,7 @@ export function buildScrollToEntryScript(entry: OutlineEntry): string {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         var prev = el.style.boxShadow;
         el.style.transition = 'box-shadow 300ms ease';
-        el.style.boxShadow = '0 0 0 3px #A44D33, 0 0 20px rgba(164,77,51,0.5)';
+        el.style.boxShadow = '0 0 0 3px ${mee.orange}, 0 0 20px ${accentAlpha(0.5)}';
         setTimeout(function(){ el.style.boxShadow = prev || ''; }, 1200);
       } catch (e) {}
       true;
@@ -179,7 +179,7 @@ export function buildScrollToEntryScript(entry: OutlineEntry): string {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
         var prev = el.style.outline;
         el.style.transition = 'outline 300ms ease';
-        el.style.outline = '2px solid #A44D33';
+        el.style.outline = '2px solid ${mee.orange}';
         el.style.outlineOffset = '4px';
         setTimeout(function(){
           el.style.outline = prev || 'none';
