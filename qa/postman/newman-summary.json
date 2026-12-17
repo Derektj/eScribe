@@ -1,0 +1,32 @@
+{
+  "new_frontend_redesign": {
+    "requests": 27,
+    "requests_failed": 0,
+    "assertions": 79,
+    "assertions_failed": 0,
+    "avg_response_ms": 5.3,
+    "failures": []
+  },
+  "old_main": {
+    "requests": 27,
+    "requests_failed": 0,
+    "assertions": 79,
+    "assertions_failed": 3,
+    "avg_response_ms": 4.8,
+    "failures": [
+      {
+        "request": "Paper artwork (SVG)",
+        "assertion": "Status is 200"
+      },
+      {
+        "request": "Paper artwork (SVG)",
+        "assertion": "Is an SVG image"
+      },
+      {
+        "request": "Paper artwork (SVG)",
+        "assertion": "Has artwork"
+      }
+    ]
+  },
+  "note": "Newman run against the FastAPI backend with an in-memory MongoDB (mongomock), 17 Dec 2026."
+}

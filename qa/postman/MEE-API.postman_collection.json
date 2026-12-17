@@ -1,0 +1,1106 @@
+{
+  "info": {
+    "_postman_id": "ac0a1ed2-104e-46b9-aac0-ee15c661ad9e",
+    "name": "MEE API tests",
+    "description": "API tests for the MEE backend: health, templates, fonts, papers, documents, trials.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 Health",
+      "item": [
+        {
+          "name": "API is up",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Status ok\", () => pm.expect(pm.response.json().status).to.eql(\"ok\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "02 Templates",
+      "item": [
+        {
+          "name": "List templates",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/templates",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "templates"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"Returns templates\", () => pm.expect(d.length).to.be.above(0));",
+                  "pm.test(\"Each has id, name, category\", () => d.forEach(t => { pm.expect(t).to.have.property(\"id\"); pm.expect(t).to.have.property(\"name\"); pm.expect(t).to.have.property(\"category\"); }));",
+                  "const paper = d.find(t => t.id.startsWith(\"monogram_\") && t.category === \"Monogram Papers\");",
+                  "pm.collectionVariables.set(\"paperId\", paper ? paper.id : \"monogram_quill\");",
+                  "const plain = d.find(t => t.category !== \"Covers\" && !t.id.startsWith(\"monogram_\")) || d[0];",
+                  "pm.collectionVariables.set(\"templateId\", plain.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Get one template",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/templates/{{templateId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "templates",
+                "{{templateId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Matches the requested id\", () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get(\"templateId\")));",
+                  "pm.test(\"Has template HTML\", () => pm.expect(JSON.stringify(pm.response.json()).length).to.be.above(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Template gallery",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/templates/gallery",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "templates",
+                "gallery"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Returns a list\", () => pm.expect(pm.response.json()).to.be.an(\"array\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "All templates in full",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/templates-full",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "templates-full"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Returns templates\", () => pm.expect(pm.response.json().length).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown template is rejected",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/templates/does-not-exist",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "templates",
+                "does-not-exist"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "03 Fonts",
+      "item": [
+        {
+          "name": "List fonts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/fonts",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "fonts"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"All 74 fonts listed\", () => pm.expect(d.length).to.eql(74));",
+                  "pm.test(\"Each has a licence\", () => d.forEach(f => pm.expect(f.license).to.be.a(\"string\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Filter fonts by licence",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/fonts?license=OFL",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "fonts"
+              ],
+              "query": [
+                {
+                  "key": "license",
+                  "value": "OFL"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Only OFL fonts\", () => pm.response.json().forEach(f => pm.expect(f.license).to.eql(\"OFL\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Font licences",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/fonts/licenses",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "fonts",
+                "licenses"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Licences listed\", () => pm.expect(pm.response.json().length).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Search fonts",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/fonts/search?q=serif",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "fonts",
+                "search"
+              ],
+              "query": [
+                {
+                  "key": "q",
+                  "value": "serif"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Search returns matches\", () => pm.expect(pm.response.json().length).to.be.above(0));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "04 Papers",
+      "item": [
+        {
+          "name": "Paper artwork (SVG)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/papers/{{paperId}}.svg",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "papers",
+                "{{paperId}}.svg"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Is an SVG image\", () => pm.expect(pm.response.headers.get(\"Content-Type\")).to.include(\"svg\"));",
+                  "pm.test(\"Has artwork\", () => pm.expect(pm.response.text()).to.include(\"<svg\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "05 Documents",
+      "item": [
+        {
+          "name": "Create a document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"title\": \"QA test document\", \"content_html\": \"<h1>Hello</h1><p>First line</p>\", \"content_text\": \"Hello First line\", \"font_family\": \"Fraunces\", \"font_size\": 16}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"Has an id\", () => pm.expect(d.id).to.be.a(\"string\"));",
+                  "pm.test(\"Keeps title and font\", () => { pm.expect(d.title).to.eql(\"QA test document\"); pm.expect(d.font_family).to.eql(\"Fraunces\"); });",
+                  "pm.collectionVariables.set(\"docId\", d.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Document appears in the library",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Library contains it\", () => pm.expect(pm.response.json().map(x => x.id)).to.include(pm.collectionVariables.get(\"docId\")));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Open the document",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{docId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{docId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Content saved\", () => pm.expect(pm.response.json().content_html).to.include(\"First line\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Save changes",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{docId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{docId}}"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"title\": \"QA test document v2\", \"font_size\": 18, \"content_html\": \"<p>Edited</p>\", \"content_text\": \"Edited\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"Title updated\", () => pm.expect(d.title).to.eql(\"QA test document v2\"));",
+                  "pm.test(\"Font size updated\", () => pm.expect(d.font_size).to.eql(18));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Changes are stored",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{docId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{docId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Edited content returned\", () => pm.expect(pm.response.json().content_html).to.include(\"Edited\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Duplicate the document",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{docId}}/duplicate",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{docId}}",
+                "duplicate"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"Copy has a new id\", () => pm.expect(d.id).to.not.eql(pm.collectionVariables.get(\"docId\")));",
+                  "pm.collectionVariables.set(\"copyId\", d.id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete the copy",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{copyId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{copyId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Deleted\", () => pm.expect(pm.response.code).to.be.oneOf([200, 204]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Delete the document",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{docId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{docId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Deleted\", () => pm.expect(pm.response.code).to.be.oneOf([200, 204]));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Deleted document is gone",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/{{docId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "{{docId}}"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown document is rejected",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents/does-not-exist",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents",
+                "does-not-exist"
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Bad data is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/documents",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "documents"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"title\": \"Bad\", \"font_size\": \"huge\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 422\", () => pm.response.to.have.status(422));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "06 Trials and purchase access",
+      "item": [
+        {
+          "name": "Start a free trial",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/trials",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "trials"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"device_id\": \"{{deviceId}}\", \"tier\": \"author\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "const d = pm.response.json();",
+                  "pm.test(\"Trial for the right plan\", () => pm.expect(d.tier).to.eql(\"author\"));",
+                  "pm.test(\"New trial\", () => pm.expect(d.already_used).to.eql(false));",
+                  "pm.test(\"Lasts 7 days\", () => pm.expect((new Date(d.ends_at) - new Date(d.started_at)) / 86400000).to.eql(7));"
+                ]
+              }
+            },
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set(\"deviceId\", \"qa-\" + Date.now());"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Trial can't be started twice",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/trials",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "trials"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"device_id\": \"{{deviceId}}\", \"tier\": \"studio\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Reports trial already used\", () => pm.expect(pm.response.json().already_used).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read this device's trial",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/trials/mine?device_id={{deviceId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "trials",
+                "mine"
+              ],
+              "query": [
+                {
+                  "key": "device_id",
+                  "value": "{{deviceId}}"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));",
+                  "pm.test(\"Returns the trial\", () => pm.expect(pm.response.json().tier).to.eql(\"author\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unknown plan is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/trials",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "trials"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"device_id\": \"qa-bad\", \"tier\": \"platinum\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing device is rejected",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/trials",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "trials"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"device_id\": \" \", \"tier\": \"author\"}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Status is 400\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"Responds in under 1.5 s\", () => pm.expect(pm.response.responseTime).to.be.below(1500));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8001"
+    }
+  ]
+}

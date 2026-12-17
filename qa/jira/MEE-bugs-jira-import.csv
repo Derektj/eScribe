@@ -1,0 +1,89 @@
+Summary,Issue Type,Priority,Status,Labels,Labels,Description,Fix commit
+iOS crash on the loading screen,Bug,Highest,Done,mee-qa,crash,"*What users saw:* iOS crash on the loading screen
+*Root cause:* Two animation drivers (JS and native) mixed on one view
+*Fix:* Split into separate animated views
+*Commit:* fb2b5e8",fb2b5e8
+SaliHub crashed or stuck sideways,Bug,Highest,Done,mee-qa,crash,"*What users saw:* SaliHub crashed or stuck sideways
+*Root cause:* Portrait-only sheet opened in landscape
+*Fix:* Sheets accept landscape; rotation handed back
+*Commit:* 12b5ec8",12b5ec8
+Space game overlays froze on iOS,Bug,High,Done,mee-qa,crash,"*What users saw:* Space game overlays froze on iOS
+*Root cause:* Sprite spawner and overlay timing
+*Fix:* Spawner rewritten; overlays fixed
+*Commit:* 6e5674d",6e5674d
+Free document on paper took no typing (iPad),Bug,Highest,Done,mee-qa,blocker,"*What users saw:* Free document on paper took no typing (iPad)
+*Root cause:* Page held only locked blocks
+*Fix:* A typeable paragraph is always kept
+*Commit:* 4fb9809",4fb9809
+Creating a document returned error 500,Bug,Highest,Done,mee-qa,blocker,"*What users saw:* Creating a document returned error 500
+*Root cause:* Database refused the server's IP (TLS handshake)
+*Fix:* IP allowed; clear offline message in app
+*Commit:* config",config
+Import failed every time,Bug,High,Done,mee-qa,data,"*What users saw:* Import failed every time
+*Root cause:* Called a file API removed from the app
+*Fix:* Rebuilt on the supported picker
+*Commit:* b8f84af",b8f84af
+Every new document got the old cover,Bug,High,Done,mee-qa,data,"*What users saw:* Every new document got the old cover
+*Root cause:* Cover choice saved as a sticky preference
+*Fix:* One-shot choice + Remove cover button
+*Commit:* 8c84d8b",8c84d8b
+Paper art missing from exports,Bug,High,Done,mee-qa,data,"*What users saw:* Paper art missing from exports
+*Root cause:* Paper drawn only in the editor
+*Fix:* Paper on every page of saves and exports
+*Commit:* ff794e3",ff794e3
+Share sheet silently did nothing on iOS,Bug,Medium,Done,mee-qa,data,"*What users saw:* Share sheet silently did nothing on iOS
+*Root cause:* Opened while a menu was still closing
+*Fix:* Wait for the menu to close, retry once
+*Commit:* b8f84af",b8f84af
+Documents rendered in Arial,Bug,High,Done,mee-qa,editor,"*What users saw:* Documents rendered in Arial
+*Root cause:* Styles scoped inside the text area
+*Fix:* Page-level styles
+*Commit:* 2c81a3e",2c81a3e
+Editor toolbar squashed,Bug,Medium,Done,mee-qa,editor,"*What users saw:* Editor toolbar squashed
+*Root cause:* Fixed height too small for icons
+*Fix:* Toolbar re-laid out
+*Commit:* ffac7bc",ffac7bc
+End of long documents cut off,Bug,High,Done,mee-qa,editor,"*What users saw:* End of long documents cut off
+*Root cause:* Chip sat outside the measured area
+*Fix:* Chip moved inside; height re-measured
+*Commit:* b699c32",b699c32
+Templates and covers overflowed the phone,Bug,Medium,Done,mee-qa,editor,"*What users saw:* Templates and covers overflowed the phone
+*Root cause:* Designed for 940 px wide pages
+*Fix:* Fit pass scales spacing and type
+*Commit:* ff386f5",ff386f5
+Menu scroll bars covered text,Bug,Low,Done,mee-qa,editor,"*What users saw:* Menu scroll bars covered text
+*Root cause:* Scroll bar drawn over content
+*Fix:* Own lane for scroll bars
+*Commit:* 4c89661",4c89661
+Fonts tab slow to open and scroll,Bug,High,Done,mee-qa,speed,"*What users saw:* Fonts tab slow to open and scroll
+*Root cause:* Refetch per chip, 3 images per row, 74 downloads
+*Fix:* Cached list, lighter rows, on-demand files
+*Commit:* 3d43cb5",3d43cb5
+"Drive slow, flows broken",Bug,High,Done,mee-qa,speed,"*What users saw:* Drive slow, flows broken
+*Root cause:* Licence check repeated in every component
+*Fix:* Local state first, one shared lookup
+*Commit:* b8f84af",b8f84af
+Loading screen up to 3.2 s,Bug,Medium,Done,mee-qa,speed,"*What users saw:* Loading screen up to 3.2 s
+*Root cause:* Waited on more than it needed
+*Fix:* Preload only templates: 0.7 to 2.4 s
+*Commit:* b0b6f77",b0b6f77
+Blurry font previews,Bug,Medium,Done,mee-qa,layout,"*What users saw:* Blurry font previews
+*Root cause:* Images fetched at 1x
+*Fix:* Fetched at device pixel ratio
+*Commit:* ccb5e42",ccb5e42
+Big empty gap on Documents,Bug,Medium,Done,mee-qa,layout,"*What users saw:* Big empty gap on Documents
+*Root cause:* Horizontal list stretched in a column
+*Fix:* List no longer grows
+*Commit:* 4e4c871",4e4c871
+Category chips jumped to the top,Bug,Low,Done,mee-qa,layout,"*What users saw:* Category chips jumped to the top
+*Root cause:* Scrolled to index 0
+*Fix:* Scroll to the section
+*Commit:* e6e3290",e6e3290
+Wrong theme colour in the editor,Bug,Low,Done,mee-qa,layout,"*What users saw:* Wrong theme colour in the editor
+*Root cause:* Per-tier palette still read there
+*Fix:* Brand colour on every tier
+*Commit:* 1c2782f",1c2782f
+npm install failed on Windows,Bug,Medium,Done,mee-qa,tooling,"*What users saw:* npm install failed on Windows
+*Root cause:* Unix-only preinstall script
+*Fix:* Run guard through node
+*Commit:* 23b3667",23b3667
