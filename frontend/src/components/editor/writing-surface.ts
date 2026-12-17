@@ -77,6 +77,35 @@ body {
 /* Empty decorative layers in covers never swallow a tap meant for text. */
 .pell-content section.mee-cover [style*="position:absolute"]:empty,
 .pell-content section.mee-cover [aria-hidden="true"] { pointer-events: none; }
+/* A page keeps a sheet's proportions (816 x 1056) even when it is
+   nearly empty, so a free document opens on a whole, balanced page
+   instead of a short strip (and taps anywhere on it can start typing). */
+.pell-content { min-height: max(420px, calc(100vw * 1.294)); box-sizing: border-box; }
+/* Free document: a bold title line and a body line, each with a hint
+   while the page is blank. The hints float, so the caret stays at the
+   start of the line. */
+.pell-content.mee-blank > h1:first-of-type,
+.pell-content.mee-blank > p:last-of-type,
+.pell-content.mee-body-empty > p:last-of-type { position: relative; }
+.pell-content:focus { outline: none; }
+.pell-content h1.mee-free-title {
+  font-size: 2.15em; font-weight: 800; letter-spacing: -0.02em; margin: 0.35em 0 0.5em;
+}
+.pell-content.mee-blank > h1:first-of-type::before {
+  content: var(--mee-ph-title, "Title");
+  position: absolute; left: 0; top: 0; pointer-events: none;
+  color: inherit; opacity: 0.28;
+}
+.pell-content.mee-blank > h1:first-of-type::after {
+  content: ""; display: block; width: 46px; height: 4px; border-radius: 4px;
+  background: var(--mee-accent); margin-top: 0.32em; opacity: 0.9;
+}
+.pell-content.mee-blank > p:last-of-type::before,
+.pell-content.mee-body-empty > p:last-of-type::before {
+  content: var(--mee-ph, "Start writing\\2026");
+  position: absolute; left: 0; top: 0; pointer-events: none;
+  color: var(--mee-muted); font-style: italic; opacity: 0.85;
+}
 .pell-content[placeholder]:empty:before {
   color: var(--mee-muted) !important;
   font-style: italic;
@@ -738,11 +767,86 @@ export const SURFACE_SCRIPT = `(() => {
       } catch (e) {}
     };
     window.addEventListener('resize', scheduleFit);
+
+    // ---- Always somewhere to type ----
+    // A free (blank) document on paper holds only our hidden paper
+    // marker and the page-settings chip, both contenteditable=false.
+    // iPad WebKit then has nowhere to put the caret, so the page took no
+    // typing at all. Keep a real paragraph after the last locked block,
+    // and send taps on the empty page below the text to the end.
+    function locked(n) {
+      return n && n.nodeType === 1 && (n.getAttribute('contenteditable') === 'false' ||
+        /(^|\\s)(mee-stationery|mee-doc-legend|mee-cover-tools)(\\s|$)/.test(n.className || ''));
+    }
+    function lastSpot(el) {
+      for (var n = el.lastChild; n; n = n.previousSibling) {
+        if (n.nodeType === 3 && !n.nodeValue.trim()) continue;
+        return locked(n) ? null : n;
+      }
+      return null;
+    }
+    function ensureWritable() {
+      var el = root();
+      if (!el) return;
+      if (!lastSpot(el)) {
+        var p = document.createElement('p');
+        p.appendChild(document.createElement('br'));
+        el.appendChild(p);
+      }
+      markBlank(el);
+    }
+    // Blank page: show the title / body hints on the empty starter blocks.
+    function markBlank(el) {
+      var text = (el.innerText || '').replace(/\\s+/g, '');
+      var legend = el.querySelector(':scope > .mee-doc-legend');
+      if (legend) text = text.replace((legend.innerText || '').replace(/\\s+/g, ''), '');
+      var blank = !text && !el.querySelector('img,table,hr,section,svg,li');
+      el.classList.toggle('mee-blank', blank);
+      // Title typed, body still empty: keep the body hint.
+      var ttl = el.querySelector(':scope > h1.mee-free-title');
+      var bodyEmpty = false;
+      if (ttl && !blank) {
+        var rest = (text || '').length - ((ttl.innerText || '').replace(/\\s+/g, '').length);
+        bodyEmpty = rest <= 0 && ttl.nextElementSibling && ttl.nextElementSibling.tagName === 'P' && !ttl.nextElementSibling.nextElementSibling;
+      }
+      el.classList.toggle('mee-body-empty', !!bodyEmpty);
+      if (blank && !el.__meePh) {
+        el.__meePh = 1;
+        var ph = el.getAttribute('placeholder');
+        if (ph) el.style.setProperty('--mee-ph', JSON.stringify(ph));
+      }
+    }
+    window.__meeEnsureWritable = ensureWritable;
+    document.addEventListener('input', function () { var el = root(); if (el) markBlank(el); }, true);
+    document.addEventListener('click', function (e) {
+      var el = root();
+      if (!el || (e.target !== el && e.target !== document.body && e.target !== document.documentElement)) return;
+      var last = lastSpot(el);
+      if (!last) { ensureWritable(); last = lastSpot(el); }
+      if (!last) return;
+      var lb = last.getBoundingClientRect ? last.getBoundingClientRect() : null;
+      if (lb && e.clientY < lb.bottom) return; // a tap inside the text: leave it to WebKit
+      // A blank free document starts at its title line.
+      var ttl = el.classList.contains('mee-blank') && el.querySelector(':scope > h1.mee-free-title');
+      if (ttl) last = ttl;
+      try {
+        el.focus();
+        var r = document.createRange();
+        r.selectNodeContents(last);
+        r.collapse(false);
+        var s = window.getSelection();
+        s.removeAllRanges();
+        s.addRange(r);
+      } catch (err) {}
+    });
+
     // Whole-document swaps (load, import, find & replace) don't fire
     // input events, so watch the top level for new blocks too.
     if (window.MutationObserver && root()) {
-      new MutationObserver(scheduleFit).observe(root(), { childList: true });
+      new MutationObserver(function () { scheduleFit(); ensureWritable(); }).observe(root(), { childList: true });
     }
+    ensureWritable();
+    setTimeout(ensureWritable, 400);
     setTimeout(function () { fit(); markWide(); }, 250);
     setTimeout(markWide, 1500);
 

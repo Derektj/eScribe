@@ -103,6 +103,7 @@ import { isStationeryId, withStationery } from "@/src/lib/stationery";
 // ─── Constants ───────────────────────────────────────────────────────────
 
 type Tab = "templates" | "mine" | "paper";
+const FREE_DOC_HTML = '<h1 class="mee-free-title"><br></h1><p><br></p>';
 type TemplateItem = Awaited<ReturnType<typeof api.listTemplates>>[number];
 
 // The MEE orange, same as Documents and Fonts.
@@ -578,7 +579,11 @@ export default function DriveScreen() {
   const pickTemplate = useCallback(
     (id: string) => {
       tap();
-      prefs.setTemplateId(id);
+      // Tapping the picked template again un-picks it (back to a free,
+      // blank document).
+      prefs.setTemplateId(
+        prefs.templateId === id && id !== "freestyle" ? "freestyle" : id,
+      );
     },
     [prefs],
   );
@@ -629,6 +634,12 @@ export default function DriveScreen() {
             // Fall through to a blank doc.
           }
         }
+      }
+      // Free document: open on a bold title line and a body line (the
+      // editor shows "Title" / "Start writing…" hints on them) instead of
+      // an empty box that, on paper, had nowhere to put the caret.
+      if (!html.trim() && !prefs.templateId.startsWith("user:")) {
+        html = FREE_DOC_HTML;
       }
       // Cover first (a "coverart_" id is a Cover Art Studio photo cover
       // whose HTML lives in the cover config).
@@ -1393,7 +1404,7 @@ export default function DriveScreen() {
         accent={LAGOON}
         templates={sheetTemplates}
         selectedId={prefs.templateId}
-        onPickTemplate={(id) => prefs.setTemplateId(id)}
+        onPickTemplate={pickTemplate}
         coverName={coverName}
         paperName={paperTpl ? paperTpl.name.replace(/^Monogram · /, "") : ""}
         onCover={openCover}

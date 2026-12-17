@@ -77,6 +77,8 @@ const PEEK_FIRST_LAUNCHES = 5;
 const PEEK_EVERY_MS = 2 * 24 * 60 * 60 * 1000;
 const PEEK_DELAY_MS = 2600; // after the tabs appear
 const PEEK_HOLD_MS = 1700; // how long it stays open
+// How long the menu stays spread after picking a section.
+const PICK_HOLD_MS = 30_000;
 
 // Section icons and labels, by route name (order comes from the router).
 type ItemDef = {
@@ -278,10 +280,11 @@ export function MeeNavBar({
     if (!focused && !event.defaultPrevented) {
       navigateToTab(routeKey);
     }
-    // Let the writer see the new highlight, then fold back into the logo.
+    // Stay spread for a while after a pick (derek: ~30 s) so the writer can
+    // hop between sections without reopening; each pick restarts the clock.
     if (closeTimer.current) clearTimeout(closeTimer.current);
     if (keepOpen) return;
-    closeTimer.current = setTimeout(() => setOpen(false), focused ? 120 : 420);
+    closeTimer.current = setTimeout(() => setOpen(false), PICK_HOLD_MS);
   };
 
   // ── Animated styles ────────────────────────────────────────────────

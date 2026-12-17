@@ -18,6 +18,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { BootSplash } from "@/src/components/boot-splash";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { NavHistoryTracker } from "@/src/components/nav-history-tracker";
+import { SwipeBack } from "@/src/components/swipe-back";
 import { useAutoLock } from "@/src/lib/auto-lock";
 import { BackgroundProvider } from "@/src/lib/background";
 import { ensureCustomFontsLoaded } from "@/src/lib/custom-fonts";
@@ -174,7 +175,33 @@ export default function RootLayout() {
                 <KeyboardProvider>
                   <StatusBar barStyle="dark-content" />
                   <View style={{ flex: 1 }}>
-                    <Stack screenOptions={{ headerShown: false }} />
+                    <Stack
+                      screenOptions={{
+                        headerShown: false,
+                        // Swipe right to leave any page. On iPhone/iPad the
+                        // swipe works from anywhere on the page, not just
+                        // the thin left edge (Android: see SwipeBack).
+                        gestureEnabled: true,
+                        fullScreenGestureEnabled: true,
+                      }}
+                    >
+                      {/* The editor page has drawing, text selection and
+                          a scroll rail, so its swipe starts from a wider
+                          left edge instead of anywhere. */}
+                      <Stack.Screen
+                        name="editor/[id]"
+                        options={{
+                          fullScreenGestureEnabled: false,
+                          gestureResponseDistance: { start: 48 },
+                        }}
+                      />
+                      {/* In a game the screen belongs to the game. */}
+                      <Stack.Screen
+                        name="salihub/[slug]/play"
+                        options={{ fullScreenGestureEnabled: false }}
+                      />
+                    </Stack>
+                    <SwipeBack />
                     <NavHistoryTracker />
                     {!splashDone ? (
                       <BootSplash onDone={() => setSplashDone(true)} />

@@ -78,7 +78,7 @@ export function stationeryContentCss(opts: {
   overflow-wrap: break-word; -webkit-text-size-adjust: 100%; }
 .mee-pc * { box-sizing: border-box; }
 .mee-pc h1, .mee-pc h2, .mee-pc h3, .mee-pc h4 { line-height: 1.25 !important; margin: 0.5em 0 0.4em; font-weight: 700; }
-.mee-pc h1 { font-size: ${fs * 2}px; } .mee-pc h2 { font-size: ${fs * 1.6}px; } .mee-pc h3 { font-size: ${fs * 1.3}px; }
+.mee-pc h1 { font-size: ${fs * 2}px; } .mee-pc h1.mee-free-title { font-size: ${fs * 2.15}px; font-weight: 800; letter-spacing: -0.02em; } .mee-pc h2 { font-size: ${fs * 1.6}px; } .mee-pc h3 { font-size: ${fs * 1.3}px; }
 .mee-pc > :first-child { margin-top: 0 !important; }
 .mee-pc p { margin: 0.5em 0; }
 .mee-pc ul, .mee-pc ol { padding-left: 1.4em; margin: 0.4em 0; }
