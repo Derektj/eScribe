@@ -275,6 +275,30 @@ function getConsultSets(lang?: SpellcheckLanguage): Set<string>[] {
   return set ? [set] : [];
 }
 
+// German compounds. The German list (scripts/build-de-dictionary.py)
+// drops words that are two listed words joined, optionally with a
+// linking s / es / n / en, so a word is also correct when it splits
+// into known parts. Keep these in step with the build script.
+const GERMAN_LINKS = ["", "s", "es", "n", "en"];
+const GERMAN_MIN_PART = 3;
+const GERMAN_MAX_DEPTH = 6;
+
+function isGermanCompound(word: string, set: Set<string>, depth: number): boolean {
+  if (depth > GERMAN_MAX_DEPTH || word.length < GERMAN_MIN_PART * 2) return false;
+  for (let i = GERMAN_MIN_PART; i <= word.length - GERMAN_MIN_PART; i++) {
+    const head = word.slice(0, i);
+    if (!set.has(head) && !(head.length >= 8 && isGermanCompound(head, set, depth + 1))) continue;
+    const rest = word.slice(i);
+    for (const link of GERMAN_LINKS) {
+      if (!rest.startsWith(link)) continue;
+      const tail = rest.slice(link.length);
+      if (tail.length < GERMAN_MIN_PART) continue;
+      if (set.has(tail) || isGermanCompound(tail, set, depth + 1)) return true;
+    }
+  }
+  return false;
+}
+
 export function isCorrect(word: string, lang?: SpellcheckLanguage): boolean {
   const sets = getConsultSets(lang);
   // Wordlist still loading: don't flag anything yet.
@@ -292,6 +316,9 @@ export function isCorrect(word: string, lang?: SpellcheckLanguage): boolean {
       if (s.has(stripped.slice(0, -1))) return true;
       if (stripped.endsWith("es") && s.has(stripped.slice(0, -2))) return true;
     }
+    // German compounds ("Haustür") are left out of the list and
+    // rebuilt here from their parts. See scripts/build-de-dictionary.py.
+    if (s === loadedSets.de && isGermanCompound(stripped, s, 0)) return true;
   }
   // CJK fallback: writing has no whitespace between "words", so the
   // tokeniser matches whole runs of Han characters as a single
