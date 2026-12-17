@@ -459,7 +459,7 @@ export default function SettingsScreen() {
               </Text>
             </View>
             {checkingUpdate ? (
-              <ActivityIndicator size="small" color={colors.brandPrimary} />
+              <ActivityIndicator accessibilityLabel="Loading" size="small" color={colors.brandPrimary} />
             ) : (
               <Feather name="chevron-right" size={18} color={colors.muted} />
             )}

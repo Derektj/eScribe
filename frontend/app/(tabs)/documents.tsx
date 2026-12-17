@@ -702,7 +702,7 @@ export default function DocumentsScreen() {
       />
     ) : isLoading ? (
       <View style={{ paddingTop: 48, alignItems: "center" }}>
-        <ActivityIndicator color={colors.brandPrimary} />
+        <ActivityIndicator accessibilityLabel="Loading" color={colors.brandPrimary} />
       </View>
     ) : searching && docs.length > 0 ? (
       <EmptyState
@@ -823,7 +823,7 @@ export default function DocumentsScreen() {
               testID="documents-bulk-delete"
             >
               {bulkBusy ? (
-                <ActivityIndicator size="small" color="#fff" />
+                <ActivityIndicator accessibilityLabel="Loading" size="small" color="#fff" />
               ) : (
                 <>
                   <Feather name="trash-2" size={14} color="#fff" />

@@ -176,7 +176,7 @@ const CoverThumb = memo(function CoverThumb({ id }: { id: string }) {
   if (!html) {
     return (
       <View style={cs.thumbLoading}>
-        <ActivityIndicator color={C_ORANGE} />
+        <ActivityIndicator accessibilityLabel="Loading" color={C_ORANGE} />
       </View>
     );
   }
@@ -585,7 +585,7 @@ export default function CoverOptionsScreen() {
 
       {isLoading ? (
         <View style={cs.center}>
-          <ActivityIndicator color={C_ORANGE} />
+          <ActivityIndicator accessibilityLabel="Loading" color={C_ORANGE} />
         </View>
       ) : (
         <View style={{ flex: 1 }}>
@@ -1161,7 +1161,7 @@ function CoverEditor({
                     <WebPreview config={config} coverName={cover?.name ?? ""} />
                   ) : (
                     <View style={styles.previewLoading}>
-                      <ActivityIndicator color={colors.brandPrimary} />
+                      <ActivityIndicator accessibilityLabel="Loading" color={colors.brandPrimary} />
                     </View>
                   )}
                 </View>

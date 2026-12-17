@@ -21,14 +21,7 @@
 import { I18n } from "i18n-js";
 import { useEffect, useMemo, useState } from "react";
 
-import de from "./locales/de.json";
 import en from "./locales/en.json";
-import es from "./locales/es.json";
-import fr from "./locales/fr.json";
-import hi from "./locales/hi.json";
-import pt from "./locales/pt.json";
-import ru from "./locales/ru.json";
-import zh from "./locales/zh.json";
 
 // Supported locale codes. The two reserved slots do not have
 // catalogs — they fall back to English until a dictionary + a
@@ -46,16 +39,31 @@ export const SUPPORTED_LOCALES = [
 
 export type Locale = (typeof SUPPORTED_LOCALES)[number];
 
-export const i18n = new I18n({
-  en,
-  es,
-  fr,
-  de,
-  pt,
-  ru,
-  hi,
-  zh,
-});
+// English ships in the startup bundle. The other catalogs load the
+// first time their language is picked (a dynamic import: a separate
+// file on the web, still inside the app offline on phones), so
+// startup doesn't parse seven languages nobody is using.
+export const i18n = new I18n({ en });
+
+type Catalog = Record<string, unknown>;
+const CATALOGS: Record<Exclude<Locale, "en">, () => Promise<{ default: Catalog } | Catalog>> = {
+  es: () => import("./locales/es.json"),
+  fr: () => import("./locales/fr.json"),
+  de: () => import("./locales/de.json"),
+  pt: () => import("./locales/pt.json"),
+  ru: () => import("./locales/ru.json"),
+  hi: () => import("./locales/hi.json"),
+  zh: () => import("./locales/zh.json"),
+};
+const loaded = new Set<Locale>(["en"]);
+
+async function ensureCatalog(code: Locale): Promise<void> {
+  if (loaded.has(code)) return;
+  const m = await CATALOGS[code as Exclude<Locale, "en">]();
+  const cat = ((m as { default?: Catalog }).default ?? m) as Catalog;
+  i18n.store({ [code]: cat });
+  loaded.add(code);
+}
 
 i18n.defaultLocale = "en";
 i18n.enableFallback = true; // missing keys fall back to English
@@ -68,8 +76,23 @@ i18n.locale = "en";
 type Listener = () => void;
 const listeners = new Set<Listener>();
 
+// Remembers the latest pick so a slow catalog load can't override a
+// newer choice.
+let wanted: Locale = "en";
+
 export function setAppLocale(code: Locale) {
+  wanted = code;
   if (i18n.locale === code) return;
+  if (!loaded.has(code)) {
+    ensureCatalog(code)
+      .then(() => {
+        if (wanted === code) setAppLocale(code);
+      })
+      .catch(() => {
+        // Catalog failed to load: stay on the current language.
+      });
+    return;
+  }
   i18n.locale = code;
   for (const fn of listeners) {
     try {

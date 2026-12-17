@@ -496,7 +496,7 @@ export default function FontsScreen() {
 
   const emptyState = isLoading ? (
     <View style={styles.centered}>
-      <ActivityIndicator color={colors.brandPrimary} />
+      <ActivityIndicator accessibilityLabel="Loading" color={colors.brandPrimary} />
       <Text style={styles.centeredText}>Loading fonts…</Text>
     </View>
   ) : isError ? (

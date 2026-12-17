@@ -297,7 +297,7 @@ export default function StartScreen() {
         />
         <View style={styles.startIcon}>
           {lic.loading ? (
-            <ActivityIndicator color="#fff" size="small" />
+            <ActivityIndicator accessibilityLabel="Loading" color="#fff" size="small" />
           ) : lic.hasLicense ? (
             <RetroCarIcon size={20} color="#fff" />
           ) : (
@@ -655,7 +655,7 @@ function UnlockSheet({
             testID="unlock-submit"
           >
             {busy ? (
-              <ActivityIndicator color={colors.onBrandPrimary} size="small" />
+              <ActivityIndicator accessibilityLabel="Loading" color={colors.onBrandPrimary} size="small" />
             ) : (
               <>
                 <Feather
