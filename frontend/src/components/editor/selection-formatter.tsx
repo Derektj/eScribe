@@ -25,6 +25,7 @@ import {
   Alert,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -44,6 +45,7 @@ import Animated, {
 } from "react-native-reanimated";
 
 import { CoverThumb } from "@/src/components/editor/cover-thumb";
+import { WritingToolsSection, type WritingTools } from "@/src/components/editor/writing-tools";
 import { PaperArt } from "@/src/components/paper-art";
 import { LogoPickerModal } from "@/src/components/editor/logo-picker-modal";
 import { FONT_CATALOG } from "@/src/components/editor/editor-constants";
@@ -90,11 +92,23 @@ type Props = {
   currentSize?: number;    // highlights the currently applied size
   extraFonts?: string[];   // writer-uploaded fonts (Carpet)
   topInset?: number;       // pushes the rail below any header
+  /** The document starts with a cover page. */
+  hasCover?: boolean;
+  /** Takes the cover page off (the rest stays). */
+  onRemoveCover?: () => void;
+  /** The tint saved on the document's paper. */
+  paperTint?: { color: string; strength: number } | null;
+  /** Focus mode, word goal, sprints (Aa > Writing). */
+  writing?: WritingTools;
 };
 
 type OpenMenu = "family" | "size" | "import" | "monogram" | "tint" | "logo" | null;
 
-const HEX_RE = /^#([0-9A-F]{6}|[0-9A-F]{3})$/i;
+const HEX_RE = /^#([0-9A-F]{6})$/i;
+function tintName(c: string): string {
+  const sw = PAPER_TINT_SWATCHES.find((x) => x.color.toLowerCase() === c.toLowerCase());
+  return sw ? sw.label : c.toUpperCase();
+}
 function isValidHex(v: string): boolean {
   return HEX_RE.test(v.trim());
 }
@@ -118,6 +132,10 @@ export function SelectionFormatter({
   currentSize,
   extraFonts = [],
   topInset = 0,
+  hasCover = false,
+  onRemoveCover,
+  paperTint = null,
+  writing,
 }: Props) {
   const { colors } = useTheme();
   const styles = makeStyles(colors);
@@ -130,8 +148,15 @@ export function SelectionFormatter({
   // last swatch / hex the writer picked; it survives the picker being
   // reopened. `tintStrength` is 0.05–1 (clamped by the slider). The
   // text input holds the custom-hex buffer the writer is typing.
-  const [tintColor, setTintColor] = useState<string | null>(null);
-  const [tintStrength, setTintStrength] = useState<number>(0.45);
+  const [tintColor, setTintColor] = useState<string | null>(paperTint?.color ?? null);
+  const [tintStrength, setTintStrength] = useState<number>(paperTint?.strength ?? 0.45);
+  // Follow the document's saved tint (it loads after the editor mounts).
+  useEffect(() => {
+    setTintColor(paperTint?.color ?? null);
+    if (paperTint) setTintStrength(paperTint.strength);
+  }, [paperTint?.color, paperTint?.strength]);
+  // Covers (from "Cover page") or document bodies (from "Add a page").
+  const [importKind, setImportKind] = useState<"cover" | "body">("cover");
   const [customHex, setCustomHex] = useState<string>("");
   // Generic Import rail defaults to "above" now that paper-use lives
   // on the dedicated Monogram Paper rail (which has its own position
@@ -206,7 +231,7 @@ export function SelectionFormatter({
 
   const openPanel = useCallback(
     (y: number) => {
-      const panelH = 330;
+      const panelH = Math.min(560, area.h - 8);
       setPanelTop(Math.max(4, Math.min(y, Math.max(4, area.h - panelH))));
       setExpanded(true);
     },
@@ -255,6 +280,39 @@ export function SelectionFormatter({
   }));
 
   const closeMenu = useCallback(() => setOpenMenu(null), []);
+
+  // A− / A+ next to the size: one step along FONT_SIZE_STEPS.
+  const stepSize = useCallback(
+    (dir: 1 | -1) => {
+      const cur = currentSize ?? 16;
+      let i = FONT_SIZE_STEPS.findIndex((v) => v >= cur);
+      if (i < 0) i = FONT_SIZE_STEPS.length - 1;
+      if (dir < 0 && FONT_SIZE_STEPS[i] >= cur) i -= 1;
+      else if (dir > 0 && FONT_SIZE_STEPS[i] <= cur) i += 1;
+      const next = FONT_SIZE_STEPS[Math.max(0, Math.min(FONT_SIZE_STEPS.length - 1, i))];
+      if (next !== cur) onApplySize(next);
+    },
+    [currentSize, onApplySize],
+  );
+
+  const confirmRemoveCover = useCallback(() => {
+    if (!onRemoveCover) return;
+    Alert.alert(
+      "Remove the cover page?",
+      "The rest of your document stays as it is. You can undo with the undo button.",
+      [
+        { text: "Keep it", style: "cancel" },
+        {
+          text: "Remove",
+          style: "destructive",
+          onPress: () => {
+            closeMenu();
+            onRemoveCover();
+          },
+        },
+      ],
+    );
+  }, [onRemoveCover, closeMenu]);
 
   // Backend font list — the authoritative source of each family's
   // `min_tier`. Fetched once per app session and shared with the
@@ -494,6 +552,33 @@ export function SelectionFormatter({
     [templates, onImportHtml, onImportTemplate, importPos, closeMenu, effectiveTier],
   );
 
+  // The import grid as rows of two (headers get a row of their own, so
+  // a heading never leaves a blank tile beside it).
+  const [gridW, setGridW] = useState(0);
+  const cardW = Math.max(110, Math.floor((gridW - 12 - SCROLL_LANE - 12) / 2));
+  const thumbW = cardW - 16;
+  const thumbH = Math.round(thumbW * 1.294);
+  const importRows = useMemo(() => {
+    const out: any[] = [];
+    const add = (header: string, list: any[]) => {
+      if (!list.length) return;
+      out.push({ key: `h-${header}`, header });
+      for (let i = 0; i < list.length; i += 2) {
+        out.push({ key: `${header}-${i}`, items: list.slice(i, i + 2) });
+      }
+    };
+    if (importKind === "cover") {
+      add(
+        "My presets",
+        presetsWithHtml.map((p) => ({ _preset: p, id: p.preset.id })),
+      );
+      add("Covers", covers);
+    } else {
+      add("Templates", bodies.filter((b) => !!b.html));
+    }
+    return out;
+  }, [importKind, presetsWithHtml, covers, bodies]);
+
   const handlePickPreset = useCallback(
     (renderedHtml: string) => {
       onImportHtml?.(renderedHtml, importPos);
@@ -525,12 +610,15 @@ export function SelectionFormatter({
             exiting={FadeOut.duration(140)}
             style={[
               styles.panel,
-              { position: "absolute", top: panelTop },
+              { position: "absolute", top: panelTop, maxHeight: Math.max(240, area.h - panelTop - 8) },
               side === "left" ? { left: AA_MARGIN } : { right: AA_RIGHT_GUTTER },
             ]}
           >
             <View style={styles.panelHeader}>
-              <Text style={styles.panelTitle}>Text style</Text>
+              <View style={styles.panelBadge}>
+                <Text style={styles.panelBadgeText}>Aa</Text>
+              </View>
+              <Text style={styles.panelTitle}>Text & page</Text>
               <TouchableOpacity
                 onPress={() => setExpanded(false)}
                 hitSlop={10}
@@ -540,120 +628,188 @@ export function SelectionFormatter({
                 <Feather name="x" size={15} color={colors.onSurface} />
               </TouchableOpacity>
             </View>
-            <Text style={styles.hint}>
-              Select some words first, then pick a font, size or paper.
-            </Text>
-
-            <TouchableOpacity
-              style={styles.dropdownRow}
-              onPress={() => setOpenMenu("family")}
-              testID="selection-formatter-family-open"
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 4 }}
+              keyboardShouldPersistTaps="handled"
             >
-              <View style={styles.dropdownLabelWrap}>
-                <Text style={styles.dropdownLabel}>Font</Text>
-                <Text
-                  style={[
-                    styles.dropdownValue,
-                    currentFamily ? { fontFamily: currentFamily } : undefined,
-                  ]}
-                  numberOfLines={1}
+              {/* ── Text ── */}
+              <Text style={styles.groupLabel}>Text</Text>
+              <TouchableOpacity
+                style={styles.dropdownRow}
+                onPress={() => setOpenMenu("family")}
+                testID="selection-formatter-family-open"
+              >
+                <View style={styles.dropdownLabelWrap}>
+                  <Text style={styles.dropdownLabel}>Font</Text>
+                  <Text
+                    style={[
+                      styles.dropdownValue,
+                      currentFamily ? { fontFamily: currentFamily } : undefined,
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {currentFamily || "Choose…"}
+                  </Text>
+                </View>
+                <Feather name="chevron-down" size={16} color={colors.muted} />
+              </TouchableOpacity>
+
+              <View style={styles.sizeStepRow}>
+                <TouchableOpacity
+                  style={styles.stepBtn}
+                  onPress={() => stepSize(-1)}
+                  accessibilityLabel="Smaller text"
+                  testID="selection-formatter-size-down"
                 >
-                  {currentFamily || "Choose…"}
-                </Text>
+                  <Text style={styles.stepBtnSmall}>A</Text>
+                  <Feather name="minus" size={11} color={colors.brandPrimary} />
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.stepValue}
+                  onPress={() => setOpenMenu("size")}
+                  testID="selection-formatter-size-open"
+                >
+                  <Text style={styles.dropdownLabel}>Size</Text>
+                  <Text style={styles.dropdownValue}>
+                    {currentSize ? `${currentSize} px` : "Choose…"}
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.stepBtn}
+                  onPress={() => stepSize(1)}
+                  accessibilityLabel="Bigger text"
+                  testID="selection-formatter-size-up"
+                >
+                  <Text style={styles.stepBtnBig}>A</Text>
+                  <Feather name="plus" size={11} color={colors.brandPrimary} />
+                </TouchableOpacity>
               </View>
-              <Feather name="chevron-down" size={16} color={colors.muted} />
-            </TouchableOpacity>
+              {onClearSize ? (
+                <TouchableOpacity
+                  style={styles.clearBtn}
+                  onPress={onClearSize}
+                  testID="selection-formatter-clear-size"
+                >
+                  <Feather name="rotate-ccw" size={13} color={colors.brandPrimary} />
+                  <Text style={styles.clearBtnText}>Reset size of selected words</Text>
+                </TouchableOpacity>
+              ) : null}
 
-            <TouchableOpacity
-              style={styles.dropdownRow}
-              onPress={() => setOpenMenu("size")}
-              testID="selection-formatter-size-open"
-            >
-              <View style={styles.dropdownLabelWrap}>
-                <Text style={styles.dropdownLabel}>Size</Text>
-                <Text style={styles.dropdownValue} numberOfLines={1}>
-                  {currentSize ? `${currentSize} px` : "Choose…"}
-                </Text>
-              </View>
-              <Feather name="chevron-down" size={16} color={colors.muted} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.dropdownRow, styles.importRow]}
-              onPress={() => setOpenMenu("import")}
-              testID="selection-formatter-import-open"
-            >
-              <View style={styles.dropdownLabelWrap}>
-                <Text style={styles.dropdownLabel}>Import</Text>
-                <Text style={styles.dropdownValue} numberOfLines={1}>
-                  Cover · Body
-                </Text>
-              </View>
-              <Feather name="chevron-down" size={16} color={colors.muted} />
-            </TouchableOpacity>
-
-            {monogramPapers.length > 0 ? (
+              {/* ── Page ── */}
+              <Text style={styles.groupLabel}>Page</Text>
               <TouchableOpacity
                 style={styles.dropdownRow}
-                onPress={() => setOpenMenu("monogram")}
-                testID="selection-formatter-monogram-open"
+                onPress={() => {
+                  setImportKind("cover");
+                  setOpenMenu("import");
+                }}
+                testID="selection-formatter-cover-open"
               >
                 <View style={styles.dropdownLabelWrap}>
-                  <Text style={styles.dropdownLabel}>Paper</Text>
+                  <Text style={styles.dropdownLabel}>Cover page</Text>
                   <Text style={styles.dropdownValue} numberOfLines={1}>
-                    {onApplyStationery
-                      ? stationeryId
-                        ? `${monogramPapers.find((m) => m.id === stationeryId)?.name ?? "Designed paper"} · every page`
-                        : "Plain · pick a designed paper"
-                      : `${monogramPapers.length} motif${monogramPapers.length === 1 ? "" : "s"} · before · after · under`}
+                    {hasCover ? "On · change it" : "Add a cover"}
                   </Text>
                 </View>
-                <Feather name="droplet" size={14} color={colors.muted} />
+                <Feather name="book" size={14} color={colors.muted} />
               </TouchableOpacity>
-            ) : null}
+              {hasCover && onRemoveCover ? (
+                <TouchableOpacity
+                  style={styles.clearBtn}
+                  onPress={() => confirmRemoveCover()}
+                  testID="selection-formatter-cover-remove"
+                >
+                  <Feather name="trash-2" size={13} color={colors.brandPrimary} />
+                  <Text style={styles.clearBtnText}>Remove cover page</Text>
+                </TouchableOpacity>
+              ) : null}
 
-            {onImportHtml ? (
+              {monogramPapers.length > 0 ? (
+                <TouchableOpacity
+                  style={styles.dropdownRow}
+                  onPress={() => setOpenMenu("monogram")}
+                  testID="selection-formatter-monogram-open"
+                >
+                  <View style={styles.dropdownLabelWrap}>
+                    <Text style={styles.dropdownLabel}>Paper</Text>
+                    <Text style={styles.dropdownValue} numberOfLines={1}>
+                      {onApplyStationery
+                        ? stationeryId
+                          ? `${(monogramPapers.find((m) => m.id === stationeryId)?.name ?? "Designed paper").replace(/^Monogram · /, "")}`
+                          : "Plain"
+                        : `${monogramPapers.length} designs`}
+                    </Text>
+                  </View>
+                  <Feather name="layers" size={14} color={colors.muted} />
+                </TouchableOpacity>
+              ) : null}
+
+              {onApplyPaperTint ? (
+                <TouchableOpacity
+                  style={styles.dropdownRow}
+                  onPress={() => setOpenMenu("tint")}
+                  testID="selection-formatter-tint-open"
+                >
+                  <View style={styles.dropdownLabelWrap}>
+                    <Text style={styles.dropdownLabel}>Paper tint</Text>
+                    <Text style={styles.dropdownValue} numberOfLines={1}>
+                      {!stationeryId && onApplyStationery
+                        ? "Pick a paper first"
+                        : tintColor
+                          ? `${tintName(tintColor)} · ${Math.round(tintStrength * 100)}%`
+                          : "None"}
+                    </Text>
+                  </View>
+                  {tintColor ? (
+                    <View style={[styles.tintDot, { backgroundColor: tintColor }]} />
+                  ) : (
+                    <Feather name="droplet" size={14} color={colors.muted} />
+                  )}
+                </TouchableOpacity>
+              ) : null}
+
+              {onImportHtml ? (
+                <TouchableOpacity
+                  style={styles.dropdownRow}
+                  onPress={() => setOpenMenu("logo")}
+                  testID="selection-formatter-logo-open"
+                >
+                  <View style={styles.dropdownLabelWrap}>
+                    <Text style={styles.dropdownLabel}>Logo</Text>
+                    <Text style={styles.dropdownValue} numberOfLines={1}>
+                      Add an image
+                    </Text>
+                  </View>
+                  <Feather name="image" size={14} color={colors.muted} />
+                </TouchableOpacity>
+              ) : null}
+
               <TouchableOpacity
                 style={styles.dropdownRow}
-                onPress={() => setOpenMenu("logo")}
-                testID="selection-formatter-logo-open"
+                onPress={() => {
+                  setImportKind("body");
+                  setOpenMenu("import");
+                }}
+                testID="selection-formatter-import-open"
               >
                 <View style={styles.dropdownLabelWrap}>
-                  <Text style={styles.dropdownLabel}>Logo</Text>
+                  <Text style={styles.dropdownLabel}>Add a page</Text>
                   <Text style={styles.dropdownValue} numberOfLines={1}>
-                    Pick an image · top-left · center · right
+                    From a template
                   </Text>
                 </View>
-                <Feather name="image" size={14} color={colors.muted} />
+                <Feather name="file-plus" size={14} color={colors.muted} />
               </TouchableOpacity>
-            ) : null}
 
-            {onApplyPaperTint ? (
-              <TouchableOpacity
-                style={styles.dropdownRow}
-                onPress={() => setOpenMenu("tint")}
-                testID="selection-formatter-tint-open"
-              >
-                <View style={styles.dropdownLabelWrap}>
-                  <Text style={styles.dropdownLabel}>Paper tint</Text>
-                  <Text style={styles.dropdownValue} numberOfLines={1}>
-                    Choose colour
-                  </Text>
-                </View>
-                <Feather name="droplet" size={14} color={colors.muted} />
-              </TouchableOpacity>
-            ) : null}
-
-            {onClearSize ? (
-              <TouchableOpacity
-                style={styles.clearBtn}
-                onPress={onClearSize}
-                testID="selection-formatter-clear-size"
-              >
-                <Feather name="rotate-ccw" size={13} color={colors.brandPrimary} />
-                <Text style={styles.clearBtnText}>Clear size</Text>
-              </TouchableOpacity>
-            ) : null}
+              {/* ── Writing ── */}
+              {writing ? (
+                <>
+                  <Text style={styles.groupLabel}>Writing</Text>
+                  <WritingToolsSection tools={writing} />
+                </>
+              ) : null}
+            </ScrollView>
           </Animated.View>
         ) : area.w > 0 ? (
           <GestureDetector gesture={aaGesture}>
@@ -887,151 +1043,145 @@ export function SelectionFormatter({
         <Pressable style={styles.menuBackdrop} onPress={closeMenu}>
           <Pressable style={[styles.menuCard, styles.importCard]} onPress={() => {}}>
             <View style={styles.menuHeader}>
-              <Text style={styles.menuTitle}>Import at…</Text>
+              <Text style={styles.menuTitle}>
+                {importKind === "cover" ? "Cover page" : "Add a page"}
+              </Text>
               <TouchableOpacity onPress={closeMenu} hitSlop={10}>
                 <Feather name="x" size={18} color={colors.onSurface} />
               </TouchableOpacity>
             </View>
 
-            {/* Position chips — "Under" is deliberately absent on
-                the generic Import rail; it lives on the Monogram
-                Paper picker only, where it's reliable. */}
-            <View style={styles.posRow}>
-              {(
-                [
-                  { k: "above", label: "Above", hint: "Prior page" },
-                  { k: "below", label: "Below", hint: "Next page" },
-                ] as const
-              ).map((p) => {
-                const active = importPos === p.k;
-                return (
+            {importKind === "cover" ? (
+              <View style={styles.importIntro}>
+                <Text style={styles.importIntroText}>
+                  The cover becomes page 1 and fills it, the same as a cover
+                  picked on the Covers tab. Picking another one swaps it.
+                </Text>
+                {hasCover && onRemoveCover ? (
                   <TouchableOpacity
-                    key={p.k}
-                    onPress={() => setImportPos(p.k as ImportPosition)}
-                    style={[
-                      styles.posChip,
-                      active && styles.posChipActive,
-                    ]}
-                    testID={`selection-formatter-import-pos-${p.k}`}
+                    style={styles.stPlain}
+                    onPress={confirmRemoveCover}
+                    testID="selection-formatter-import-remove-cover"
                   >
-                    <Text
-                      style={[
-                        styles.posChipLabel,
-                        active && styles.posChipLabelActive,
-                      ]}
-                    >
-                      {p.label}
-                    </Text>
-                    <Text
-                      style={[
-                        styles.posChipHint,
-                        active && styles.posChipHintActive,
-                      ]}
-                    >
-                      {p.hint}
-                    </Text>
+                    <Feather name="trash-2" size={13} color={colors.brandPrimary} />
+                    <Text style={styles.stPlainText}>Remove cover page</Text>
                   </TouchableOpacity>
-                );
-              })}
-            </View>
+                ) : null}
+              </View>
+            ) : (
+              <>
+                <Text style={styles.importIntroLabel}>Where should the new page go?</Text>
+                <View style={styles.posRow}>
+                  {(
+                    [
+                      { k: "above", label: "Before", hint: "the paragraph you are in" },
+                      { k: "below", label: "After", hint: "the paragraph you are in" },
+                    ] as const
+                  ).map((p) => {
+                    const active = importPos === p.k;
+                    return (
+                      <TouchableOpacity
+                        key={p.k}
+                        onPress={() => setImportPos(p.k as ImportPosition)}
+                        style={[styles.posChip, active && styles.posChipActive]}
+                        testID={`selection-formatter-import-pos-${p.k}`}
+                      >
+                        <Text style={[styles.posChipLabel, active && styles.posChipLabelActive]}>
+                          {p.label}
+                        </Text>
+                        <Text style={[styles.posChipHint, active && styles.posChipHintActive]}>
+                          {p.hint}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </>
+            )}
 
-            {/* Templates grid */}
             {templatesQuery.isLoading ? (
               <View style={styles.loading}>
                 <ActivityIndicator size="small" color={colors.brandPrimary} />
               </View>
             ) : (
               <AppFlatList
-                data={[
-                  ...(presetsWithHtml.length
-                    ? [{ _group: "PRESETS" } as const]
-                    : []),
-                  ...presetsWithHtml.map((p) => ({
-                    _preset: p,
-                    id: p.preset.id,
-                  })),
-                  ...(covers.length ? [{ _group: "COVERS" } as const] : []),
-                  ...covers,
-                  ...(bodies.length ? [{ _group: "BODIES" } as const] : []),
-                  ...bodies,
-                ]}
-                keyExtractor={(item: any) => item._group ?? item.id}
-                style={{ maxHeight: 460 }}
-                numColumns={2}
-                columnWrapperStyle={{ gap: 10 }}
-                contentContainerStyle={{ padding: 12, paddingRight: SCROLL_LANE, gap: 10 }}
-                renderItem={({ item }: { item: any }) => {
-                  if (item._group) {
-                    const label =
-                      item._group === "PRESETS"
-                        ? "My presets"
-                        : item._group === "COVERS"
-                          ? "Covers"
-                          : "Document bodies";
+                data={importRows}
+                keyExtractor={(row: any) => row.key}
+                style={{ maxHeight: 470 }}
+                contentContainerStyle={{ padding: 12, paddingRight: SCROLL_LANE, gap: 12 }}
+                onLayout={(e: any) => setGridW(e.nativeEvent.layout.width)}
+                renderItem={({ item: row }: { item: any }) => {
+                  if (row.header) {
                     return (
                       <View style={styles.gridHeader}>
-                        <Text style={styles.gridHeaderText}>{label}</Text>
+                        <Text style={styles.gridHeaderText}>{row.header}</Text>
                       </View>
                     );
                   }
-                  if (item._preset) {
-                    const { preset, renderedHtml, coverName } = item._preset;
-                    return (
-                      <TouchableOpacity
-                        style={styles.gridCard}
-                        onPress={() => handlePickPreset(renderedHtml)}
-                        testID={`selection-formatter-import-preset-${preset.id}`}
-                      >
-                        <CoverThumb html={renderedHtml} />
-                        <Text style={styles.gridTitle} numberOfLines={2}>
-                          {preset.name}
-                        </Text>
-                        <Text style={styles.gridTier} numberOfLines={1}>
-                          Preset · {coverName}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  }
                   return (
-                    <TouchableOpacity
-                      style={styles.gridCard}
-                      onPress={() => handlePickTemplate(item.id)}
-                      testID={`selection-formatter-import-${item.id}`}
-                    >
-                      {item.html ? (
-                        <CoverThumb html={item.html} />
-                      ) : (
-                        <View style={styles.gridIcon}>
-                          <Feather
-                            name={item.type === "cover" ? "image" : "file-text"}
-                            size={18}
-                            color={colors.brandPrimary}
-                          />
-                        </View>
-                      )}
-                      <Text style={styles.gridTitle} numberOfLines={2}>
-                        {item.name}
-                      </Text>
-                      {(() => {
-                        const tpl = (item.min_tier as Tier) ?? "blueprint";
-                        const locked =
-                          tierRank(effectiveTier) < tierRank(tpl);
-                        return locked ? (
-                          <View style={styles.gridLockBadge}>
-                            <Feather
-                              name="lock"
-                              size={9}
-                              color={colors.onBrandTertiary}
-                            />
-                            <Text style={styles.gridLockBadgeText}>
-                              {tpl.toUpperCase()}
+                    <View style={{ flexDirection: "row", gap: 12 }}>
+                      {row.items.map((item: any) => {
+                        if (item._preset) {
+                          const { preset, renderedHtml, coverName } = item._preset;
+                          return (
+                            <TouchableOpacity
+                              key={preset.id}
+                              style={[styles.gridCard, { width: cardW }]}
+                              onPress={() => handlePickPreset(renderedHtml)}
+                              testID={`selection-formatter-import-preset-${preset.id}`}
+                            >
+                              <CoverThumb html={renderedHtml} width={thumbW} height={thumbH} />
+                              <Text style={styles.gridTitle} numberOfLines={1}>
+                                {preset.name}
+                              </Text>
+                              <Text style={styles.gridTier} numberOfLines={1}>
+                                Preset · {coverName}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        }
+                        const tplTier = (item.min_tier as Tier) ?? "blueprint";
+                        const locked = tierRank(effectiveTier) < tierRank(tplTier);
+                        return (
+                          <TouchableOpacity
+                            key={item.id}
+                            style={[styles.gridCard, { width: cardW }, locked && { opacity: 0.6 }]}
+                            onPress={() => handlePickTemplate(item.id)}
+                            testID={`selection-formatter-import-${item.id}`}
+                          >
+                            {item.html ? (
+                              <CoverThumb
+                                html={item.html}
+                                width={thumbW}
+                                height={thumbH}
+                                sourceWidth={item.type === "cover" ? 940 : 760}
+                              />
+                            ) : (
+                              <View style={[styles.gridIcon, { width: thumbW, height: thumbH }]}>
+                                <Feather
+                                  name={item.type === "cover" ? "image" : "file-text"}
+                                  size={22}
+                                  color={colors.brandPrimary}
+                                />
+                              </View>
+                            )}
+                            <Text style={styles.gridTitle} numberOfLines={1}>
+                              {item.name}
                             </Text>
-                          </View>
-                        ) : (
-                          <Text style={styles.gridTier}>{item.min_tier}</Text>
+                            {locked ? (
+                              <View style={styles.gridLockBadge}>
+                                <Feather name="lock" size={9} color={colors.onBrandTertiary} />
+                                <Text style={styles.gridLockBadgeText}>{tplTier.toUpperCase()}</Text>
+                              </View>
+                            ) : (
+                              <Text style={styles.gridTier} numberOfLines={1}>
+                                {item.type === "cover" ? item.min_tier : item.category ?? item.min_tier}
+                              </Text>
+                            )}
+                          </TouchableOpacity>
                         );
-                      })()}
-                    </TouchableOpacity>
+                      })}
+                    </View>
                   );
                 }}
               />
@@ -1201,18 +1351,30 @@ export function SelectionFormatter({
         onRequestClose={closeMenu}
       >
         <Pressable style={styles.menuBackdrop} onPress={closeMenu}>
-          <Pressable style={styles.menuCard} onPress={() => {}}>
+          <Pressable style={[styles.menuCard, { maxHeight: "88%" }]} onPress={() => {}}>
             <View style={styles.menuHeader}>
               <Text style={styles.menuTitle}>Paper tint</Text>
               <TouchableOpacity onPress={closeMenu} hitSlop={10}>
                 <Feather name="x" size={18} color={colors.onSurface} />
               </TouchableOpacity>
             </View>
+            <ScrollView style={{ flexShrink: 1 }} keyboardShouldPersistTaps="handled">
             <View style={styles.tintHint}>
               <Text style={styles.tintHintText}>
-                Pick a brand colour and the paper watermark blends to
-                match. &ldquo;No tint&rdquo; removes any colour wash.
+                Washes your paper with a colour on every page, and it stays
+                in the saved and exported document. Your text keeps its own
+                colour.
               </Text>
+              {onApplyStationery && !stationeryId ? (
+                <TouchableOpacity
+                  style={[styles.stPlain, { marginTop: 10 }]}
+                  onPress={() => setOpenMenu("monogram")}
+                  testID="selection-formatter-tint-pick-paper"
+                >
+                  <Feather name="layers" size={13} color={colors.brandPrimary} />
+                  <Text style={styles.stPlainText}>Pick a paper to tint</Text>
+                </TouchableOpacity>
+              ) : null}
             </View>
             <View style={styles.tintGrid}>
               <TouchableOpacity
@@ -1229,7 +1391,7 @@ export function SelectionFormatter({
                 <Text style={styles.tintClearLabel}>No tint</Text>
               </TouchableOpacity>
               {PAPER_TINT_SWATCHES.map((sw) => {
-                const active = tintColor === sw.color;
+                const active = !!tintColor && tintColor.toLowerCase() === sw.color.toLowerCase();
                 return (
                   <TouchableOpacity
                     key={sw.key}
@@ -1341,24 +1503,11 @@ export function SelectionFormatter({
                 />
               </View>
               <Text style={styles.tintScaleHint}>
-                Type a 6-digit hex (e.g. #4F46E5) and tap return —
-                the paper tints instantly. No apply button needed.
+                Type a 6-digit colour code, like #4F46E5, and tap return.
               </Text>
-              {!tintColor ? (
-                <View style={styles.tintNoPaperHint}>
-                  <Feather
-                    name="info"
-                    size={12}
-                    color={colors.brandPrimary}
-                  />
-                  <Text style={styles.tintNoPaperHintText}>
-                    Nothing changing when you pick a swatch? Import a
-                    Monogram Paper first (left-rail → Monogram Paper
-                    → Under) so there&apos;s paper to tint.
-                  </Text>
-                </View>
-              ) : null}
+
             </View>
+            </ScrollView>
           </Pressable>
         </Pressable>
       </Modal>
@@ -1469,10 +1618,10 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
     },
     panel: {
       backgroundColor: colors.surface,
-      borderRadius: 20,
-      paddingVertical: 14,
+      borderRadius: 22,
+      paddingVertical: 12,
       paddingHorizontal: 12,
-      width: 214,
+      width: 244,
       borderWidth: 1,
       borderColor: colors.border,
       shadowColor: "#2B1A10",
@@ -1485,10 +1634,71 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
     panelHeader: {
       flexDirection: "row",
       alignItems: "center",
-      justifyContent: "space-between",
-      marginBottom: 4,
+      gap: 8,
+      marginBottom: 6,
+    },
+    panelBadge: {
+      width: 28,
+      height: 28,
+      borderRadius: 14,
+      backgroundColor: colors.brandPrimary,
+      alignItems: "center",
+      justifyContent: "center",
+    },
+    panelBadgeText: { color: colors.onBrandPrimary, fontWeight: "800", fontSize: 12 },
+    groupLabel: {
+      color: colors.muted,
+      fontSize: 10.5,
+      fontWeight: "800",
+      letterSpacing: 1,
+      textTransform: "uppercase",
+      marginTop: 8,
+      marginBottom: 6,
+      marginLeft: 2,
+    },
+    sizeStepRow: { flexDirection: "row", alignItems: "stretch", gap: 6, marginBottom: 6 },
+    stepBtn: {
+      width: 48,
+      minHeight: 48,
+      borderRadius: 12,
+      backgroundColor: colors.brandTertiary,
+      alignItems: "center",
+      justifyContent: "center",
+      flexDirection: "row",
+      gap: 1,
+    },
+    stepBtnSmall: { color: colors.onBrandTertiary, fontSize: 12, fontWeight: "800" },
+    stepBtnBig: { color: colors.onBrandTertiary, fontSize: 17, fontWeight: "800" },
+    stepValue: {
+      flex: 1,
+      borderRadius: 12,
+      backgroundColor: colors.surfaceSecondary,
+      paddingHorizontal: 10,
+      justifyContent: "center",
+    },
+    tintDot: {
+      width: 18,
+      height: 18,
+      borderRadius: 9,
+      borderWidth: 2,
+      borderColor: "#FFFFFF",
+      shadowColor: "#000",
+      shadowOpacity: 0.15,
+      shadowRadius: 2,
+      shadowOffset: { width: 0, height: 1 },
+    },
+    importIntro: { paddingHorizontal: 14, paddingTop: 12, paddingBottom: 2, gap: 10 },
+    importIntroText: { fontSize: 12.5, lineHeight: 18, color: colors.muted },
+    importIntroLabel: {
+      fontSize: 11,
+      fontWeight: "700",
+      color: colors.muted,
+      letterSpacing: 0.4,
+      paddingHorizontal: 14,
+      paddingTop: 12,
     },
     panelTitle: {
+      flex: 1,
       color: colors.onSurface,
       fontWeight: "700",
       fontSize: 12,
@@ -1505,7 +1715,8 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
       flexDirection: "row",
       alignItems: "center",
       justifyContent: "space-between",
-      paddingVertical: 9,
+      minHeight: 48,
+      paddingVertical: 8,
       paddingHorizontal: 12,
       borderRadius: 12,
       backgroundColor: colors.surfaceSecondary,
@@ -1549,7 +1760,7 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
       width: "100%",
       maxWidth: 360,
       backgroundColor: colors.surface,
-      borderRadius: 14,
+      borderRadius: 22,
       borderWidth: 1,
       borderColor: colors.border,
       overflow: "hidden",
@@ -1757,18 +1968,15 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
       textTransform: "uppercase",
     },
     gridCard: {
-      flex: 1,
       backgroundColor: colors.surfaceSecondary,
-      borderRadius: 10,
+      borderRadius: 14,
       padding: 8,
       borderWidth: 1,
       borderColor: colors.border,
       gap: 6,
     },
     gridIcon: {
-      width: 30,
-      height: 30,
-      borderRadius: 6,
+      borderRadius: 8,
       alignItems: "center",
       justifyContent: "center",
       backgroundColor: colors.surface,

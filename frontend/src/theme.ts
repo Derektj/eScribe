@@ -150,6 +150,18 @@ export const TIER_PALETTES: Record<Tier, BrandPalette> & {
   },
 };
 
+// The softened MEE orange (#D2642D) used across the app.
+export const MEE_ORANGE_PALETTE: BrandPalette = {
+  brand: "#D2642D",
+  onBrand: "#FFFFFF",
+  brandPrimary: "#D2642D",
+  onBrandPrimary: "#FFFFFF",
+  brandSecondary: "#E07A45",
+  onBrandSecondary: "#FFFFFF",
+  brandTertiary: "#FBE6D8",
+  onBrandTertiary: "#8A3C17",
+};
+
 export const defaultScheme = "light" satisfies ColorScheme;
 
 export const themes: { light: ThemeColors; dark?: ThemeColors } = { light };
@@ -173,8 +185,11 @@ export function useTheme(): { scheme: ColorScheme; colors: ThemeColors } {
   // use the static `colors` export instead) the tint doesn't apply,
   // which is intentional: those pages stay MEE-orange as the unified
   // brand moment.
-  const ent = useEntitlements();
-  const palette = TIER_PALETTES[ent.tier] ?? TIER_PALETTES.blueprint;
+  // derek (15 Dec): the brand is MEE orange on every version, Carpet
+  // included (no wine / navy / brown chrome). The tier palettes stay
+  // defined for reference; the app always wears the softened orange.
+  useEntitlements();
+  const palette = MEE_ORANGE_PALETTE;
 
   const tinted = useMemo<ThemeColors>(
     () => ({ ...base, ...palette }),

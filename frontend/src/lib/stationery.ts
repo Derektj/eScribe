@@ -422,6 +422,8 @@ export type StationeryOptions = {
   /** Output width / height (any units the consumer likes). */
   width?: number;
   height?: number;
+  /** Colour wash mixed into the sheet colour (Aa > Paper tint). */
+  tint?: PaperTint | null;
 };
 
 /**
@@ -442,6 +444,12 @@ export function stationerySvg(id: string, opts: StationeryOptions = {}): string 
   // Unique gradient ids, so two papers on one screen never share them.
   const pre = `${parsed.theme.slice(0, 3)}${parsed.variant}`;
   body = body.replace(/id="([a-zA-Z]+)"/g, (_m, g) => `id="${pre}${g}"`).replace(/url\(#([a-zA-Z]+)\)/g, (_m, g) => `url(#${pre}${g})`);
+  if (opts.tint) {
+    // The sheet colour is the first full-page rect: wash it with the tint.
+    const fill = `fill="${a.p.paper}"`;
+    const at = body.indexOf(fill);
+    if (at >= 0) body = body.slice(0, at) + `fill="${tintedPaper(a.p.paper, opts.tint)}"` + body.slice(at + fill.length);
+  }
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" width="${f(width)}" height="${f(height)}" viewBox="0 0 ${W} ${f(H)}" preserveAspectRatio="none">` +
     `${body}</svg>`
@@ -449,8 +457,8 @@ export function stationerySvg(id: string, opts: StationeryOptions = {}): string 
 }
 
 /** A paper as a data: URL, ready for an <img> or a CSS background. */
-export function stationeryDataUrl(id: string, width: number, height: number): string {
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stationerySvg(id, { width, height }))}`;
+export function stationeryDataUrl(id: string, width: number, height: number, tint?: PaperTint | null): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stationerySvg(id, { width, height, tint }))}`;
 }
 
 // ---------------------------------------------------------------------
@@ -459,9 +467,18 @@ export function stationeryDataUrl(id: string, width: number, height: number): st
 const MARKER_RE = /<div[^>]*class="[^"]*\bmee-stationery\b[^"]*"[^>]*>[\s\S]*?<\/div>/gi;
 const ID_RE = /data-mee-paper="([^"]+)"/i;
 
-export function stationeryMarker(id: string): string {
+/** A colour wash over the paper: "#RRGGBB" at strength 0.05–1. */
+export type PaperTint = { color: string; strength: number };
+
+const TINT_RE = /data-mee-tint="(#[0-9a-f]{6})@([0-9.]+)"/i;
+
+export function stationeryMarker(id: string, tint?: PaperTint | null): string {
   const safe = id.replace(/[^a-z0-9_]/gi, "");
-  return `<div class="mee-stationery" data-mee-paper="${safe}" contenteditable="false" style="display:none"></div>`;
+  const t =
+    tint && /^#[0-9a-f]{6}$/i.test(tint.color)
+      ? ` data-mee-tint="${tint.color}@${Math.max(0.05, Math.min(1, tint.strength)).toFixed(2)}"`
+      : "";
+  return `<div class="mee-stationery" data-mee-paper="${safe}"${t} contenteditable="false" style="display:none"></div>`;
 }
 
 /** The paper a document is written on, or null for plain paper. */
@@ -474,10 +491,37 @@ export function readStationery(html: string | null | undefined): string | null {
   return isStationeryId(id) ? id : null;
 }
 
+/** The tint saved on the document's paper, if any. */
+export function readPaperTint(html: string | null | undefined): PaperTint | null {
+  if (!html || html.indexOf("mee-stationery") === -1) return null;
+  MARKER_RE.lastIndex = 0;
+  const m = MARKER_RE.exec(html);
+  const t = m ? TINT_RE.exec(m[0]) : null;
+  return t ? { color: t[1].toUpperCase(), strength: Number(t[2]) || 0.45 } : null;
+}
+
 /** Puts exactly one marker for `id` at the top (or removes it for null). */
-export function withStationery(html: string, id: string | null): string {
+export function withStationery(html: string, id: string | null, tint?: PaperTint | null): string {
   const clean = (html || "").replace(MARKER_RE, "");
-  return id && isStationeryId(id) ? stationeryMarker(id) + clean : clean;
+  return id && isStationeryId(id) ? stationeryMarker(id, tint) + clean : clean;
+}
+
+/** The paper colour with the tint mixed in (max ~45% of the tint). */
+export function tintedPaper(paper: string, tint: PaperTint | null | undefined): string {
+  if (!tint) return paper;
+  const a = hexRgb(paper);
+  const b = hexRgb(tint.color);
+  if (!a || !b) return paper;
+  const k = Math.max(0.05, Math.min(1, tint.strength)) * 0.45;
+  const mix = a.map((v, i) => Math.round(v + (b[i] - v) * k));
+  return "#" + mix.map((v) => v.toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+
+function hexRgb(h: string): [number, number, number] | null {
+  const m = /^#?([0-9a-f]{6})$/i.exec(h.trim());
+  if (!m) return null;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
 /** Removes the marker (for formats that cannot carry a frame). */

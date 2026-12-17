@@ -19,7 +19,7 @@
 // engines use for the page (checked on derek's iPhone export); the page
 // size handed to expo-print is in points.
 
-import { STATIONERY_W, TEXT_INSET, stationeryColors, stationerySvg } from "./stationery";
+import { STATIONERY_W, TEXT_INSET, stationeryColors, stationerySvg, tintedPaper, type PaperTint } from "./stationery";
 
 export type SheetSpec = {
   /** Sheet size in 96-dpi CSS px. */
@@ -320,13 +320,16 @@ export function buildStationeryPrintHtml(opts: {
   fontFamily: string;
   fontSize: number;
   pageNumbers?: boolean;
+  /** Colour wash over the paper (Aa > Paper tint). */
+  tint?: PaperTint | null;
 }): string {
   const spec = sheetSpec(opts.pageSize);
-  const colors = opts.paperId
+  const base = opts.paperId
     ? stationeryColors(opts.paperId)
     : { paper: "#FFFFFF", ink: "#1C1C1A", accent: "#C9C7BE", deep: "#4D4B46" };
+  const colors = { ...base, paper: opts.paperId ? tintedPaper(base.paper, opts.tint) : base.paper };
   const frameUrl = opts.paperId
-    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stationerySvg(opts.paperId, { width: spec.w, height: spec.h }))}`
+    ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stationerySvg(opts.paperId, { width: spec.w, height: spec.h, tint: opts.tint }))}`
     : "";
   const coverK = spec.w / COVER_W;
   const coverH = Math.round(spec.h / coverK);

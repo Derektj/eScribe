@@ -63,6 +63,7 @@ import { PlannerControls } from "@/src/components/editor/planner-controls";
 import { PlannerComposerModal } from "@/src/components/editor/planner-composer-modal";
 import { SaveAsModal } from "@/src/components/editor/modals/save-as-modal";
 import { FileOpsDropdown, type FileFormat } from "@/src/components/editor/file-ops-dropdown";
+import { WritingPill, useWritingTools } from "@/src/components/editor/writing-tools";
 import { SelectionFormatter } from "@/src/components/editor/selection-formatter";
 import { TableModal } from "@/src/components/editor/modals/table-modal";
 import { ReadingThemesModal } from "@/src/components/editor/reading-themes-modal";
@@ -123,7 +124,10 @@ import {
 } from "@/src/components/editor/hooks/use-save-status-label";
 import { stripDocLegend } from "@/src/lib/editor-save-sanitizer";
 import {
+  readPaperTint,
   readStationery,
+  tintedPaper,
+  type PaperTint,
   stationeryColors,
   stripStationery,
   stationeryDataUrl,
@@ -188,6 +192,8 @@ const HEIGHT_WATCH_SCRIPT = `(() => {
 // must live in a real stylesheet: the editor's contentCSSText is
 // scoped inside .pell-content, but the chip sits outside it, so it was
 // rendering as raw run-together text.
+// A cover page at the top level (not the "continued" frame around a body).
+const COVER_RE = /<section[^>]*class="[^"]*\bmee-cover\b(?![^"]*mee-cover-frame)/i;
 const LEGEND_CSS = `.mee-doc-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:4px 10px 14px;padding:6px 10px;border-radius:12px;background:rgba(185,175,151,0.12);color:#7A6E55;font-family:-apple-system,system-ui,sans-serif;font-size:10px;letter-spacing:1px;font-weight:700;text-transform:uppercase;user-select:none;-webkit-user-select:none;pointer-events:none;line-height:1.5}.mee-doc-legend .mee-legend-label{color:#9B8E7A}.mee-doc-legend .mee-legend-pill{display:inline-block;padding:2px 8px;margin-right:6px;background:rgba(255,255,255,0.7);border-radius:999px;color:#5B4F38}@media print{.mee-doc-legend{display:none!important}}`;
 
 const NO_RAIL_MARKS: RailHeading[] = [];
@@ -345,6 +351,10 @@ export default function EditorScreen() {
   // null for plain paper. Kept in a ref too so every save carries it.
   const [stationeryId, setStationeryId] = useState<string | null>(null);
   const stationeryRef = useRef<string | null>(null);
+  // Aa > Paper tint: a colour wash over the paper, saved on its marker.
+  const tintRef = useRef<PaperTint | null>(null);
+  const [paperTint, setPaperTint] = useState<PaperTint | null>(null);
+  const [hasCover, setHasCover] = useState(false);
   const [showThemePicker, setShowThemePicker] = useState(false);
   const [showRotationMenu, setShowRotationMenu] = useState(false);
   const [showNumberingMenu, setShowNumberingMenu] = useState(false);
@@ -444,6 +454,9 @@ export default function EditorScreen() {
     const paper = readStationery(doc.content_html);
     stationeryRef.current = paper;
     setStationeryId(paper);
+    tintRef.current = readPaperTint(doc.content_html);
+    setPaperTint(tintRef.current);
+    setHasCover(COVER_RE.test(doc.content_html || ""));
     // Seed the section-jump snapshot so chips appear immediately for
     // docs that already contain eScribe section pills.
     setHtmlSnapshot(doc.content_html || "");
@@ -501,6 +514,7 @@ export default function EditorScreen() {
           content_html: withStationery(
             stripDocLegend(partial.content_html),
             stationeryRef.current,
+            tintRef.current,
           ),
         };
       }
@@ -601,6 +615,7 @@ export default function EditorScreen() {
       // Count words without the view-only chips (page settings, page
       // break markers, running headers).
       const text = htmlToText(stripDocLegend(finalHtml));
+      setHasCover(COVER_RE.test(finalHtml));
       setCharCount(text.length);
       setWordCount(text.trim() ? text.trim().split(/\s+/).length : 0);
       scheduleSave({ content_html: finalHtml, content_text: text });
@@ -636,6 +651,13 @@ export default function EditorScreen() {
     },
     [isWeb],
   );
+
+  // Aa > Writing: focus mode, word goal, sprints.
+  const writingTools = useWritingTools({
+    docId: String(id ?? ""),
+    words: wordCount,
+    runScript: runEditorScript,
+  });
 
   // Selection-scoped formatters wired to the left rail dropdowns.
   const applyFamilyToSelection = useCallback(
@@ -713,7 +735,7 @@ export default function EditorScreen() {
       const c = stationeryColors(id);
       cfg = JSON.stringify({
         id,
-        paper: c.paper,
+        paper: tintedPaper(c.paper, tintRef.current),
         desk: readingTheme === "dark" ? "#2B2825" : "#E4DFD6",
         // Text keeps its own colours; only the light-on-dark reading
         // theme is switched to dark ink so it can be read on paper.
@@ -738,10 +760,10 @@ export default function EditorScreen() {
     (id: string | null) => {
       stationeryRef.current = id;
       setStationeryId(id);
-      latestHtml.current = withStationery(latestHtml.current, id);
+      latestHtml.current = withStationery(latestHtml.current, id, tintRef.current);
       runEditorScript(
         `window.__meeSetPaperMarker && window.__meeSetPaperMarker(${JSON.stringify(
-          id ? stationeryMarker(id) : "",
+          id ? stationeryMarker(id, tintRef.current) : "",
         )}); true;`,
       );
       pushStationery();
@@ -751,11 +773,34 @@ export default function EditorScreen() {
     [runEditorScript, pushStationery, scheduleSave],
   );
 
+  // Paper tint washes the document's paper (every page, saved and
+  // exported). Old documents with an "Under" watermark get it too.
+  // Aa > Cover page > Remove: takes every cover page off the top.
+  const removeCoverPage = useCallback(() => {
+    runEditorScript(
+      `(function(){for(var i=0;i<4;i++){if(!document.querySelector('.pell-content > section.mee-cover:not(.mee-cover-frame)'))break;window.__meeRemoveCover&&window.__meeRemoveCover(0);}})(); true;`,
+    );
+    setHasCover(false);
+  }, [runEditorScript]);
+
   const applyPaperTint = useCallback(
     (color: string | null, strength?: number) => {
       runEditorScript(setPaperTintScript(color, strength ?? 0.45));
+      const tint = color ? { color: color.toUpperCase(), strength: strength ?? 0.45 } : null;
+      tintRef.current = tint;
+      setPaperTint(tint);
+      const id = stationeryRef.current;
+      if (!id) return;
+      latestHtml.current = withStationery(latestHtml.current, id, tint);
+      runEditorScript(
+        `window.__meeSetPaperMarker && window.__meeSetPaperMarker(${JSON.stringify(
+          stationeryMarker(id, tint),
+        )}); true;`,
+      );
+      pushStationery();
+      scheduleSave({ content_html: latestHtml.current });
     },
-    [runEditorScript],
+    [runEditorScript, pushStationery, scheduleSave],
   );
 
   const deleteCurrentTableRowOrCol = useCallback(
@@ -1035,6 +1080,7 @@ export default function EditorScreen() {
         fontFamily,
         fontSize,
         pageNumbers: prefs.pageNumbers,
+        tint: tintRef.current,
       }),
       pointsW: spec.pointsW,
       pointsH: spec.pointsH,
@@ -1667,7 +1713,7 @@ export default function EditorScreen() {
           if (!m) continue;
           const w = Math.max(40, Number(m[1]));
           const h = Math.max(40, Number(m[2]));
-          map[k] = stationeryDataUrl(id, w, h);
+          map[k] = stationeryDataUrl(id, w, h, tintRef.current);
         }
         try {
           editorRef.current?.injectJavascript?.(
@@ -2310,7 +2356,12 @@ export default function EditorScreen() {
             onApplyPaperTint={applyPaperTint}
             stationeryId={stationeryId}
             onApplyStationery={applyStationery}
+            hasCover={hasCover}
+            onRemoveCover={removeCoverPage}
+            paperTint={paperTint}
+            writing={writingTools}
           />
+          <WritingPill tools={writingTools} />
 
           {/* Zoom indicator — only visible once the paper has been scaled */}
           {pageScale !== 1 ? (

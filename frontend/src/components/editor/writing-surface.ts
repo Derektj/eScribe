@@ -313,6 +313,7 @@ html.mee-st .pell-content {
   padding: calc(var(--mee-frame-y) + 4px) var(--mee-pad-x) calc(var(--mee-frame-y) + 8px) !important;
 }
 html.mee-st.mee-st-ink .pell-content { color: var(--mee-st-ink) !important; }
+html.mee-st .pell-content::after { content: ""; display: block; height: var(--mee-tail, 0px); pointer-events: none; }
 html.mee-st .pell-content .mee-page-break-marker {
   margin: calc(var(--mee-frame-y) + 8px) calc(-1 * var(--mee-pad-x)) calc(var(--mee-frame-y) + 6px) !important;
   background: transparent !important;
@@ -817,6 +818,34 @@ export const SURFACE_SCRIPT = `(() => {
       }
     }
     window.__meeEnsureWritable = ensureWritable;
+
+    // ---- Focus mode (Aa > Writing) ----
+    // Every top-level block but the one holding the caret fades back.
+    // Done with a generated nth-child rule, so nothing in the document
+    // changes (nothing to strip on save).
+    var focusOn = false;
+    var focusStyle = null;
+    function focusTick() {
+      if (!focusStyle) {
+        focusStyle = document.createElement('style');
+        focusStyle.id = 'mee-focus';
+        document.head.appendChild(focusStyle);
+      }
+      if (!focusOn) { focusStyle.textContent = ''; return; }
+      var el = root();
+      var sel = window.getSelection && window.getSelection();
+      var idx = -1;
+      if (el && sel && sel.rangeCount) {
+        var n = sel.getRangeAt(0).startContainer;
+        while (n && n.parentNode && n.parentNode !== el) n = n.parentNode;
+        if (n && n.parentNode === el && n.nodeType === 1) idx = Array.prototype.indexOf.call(el.children, n) + 1;
+      }
+      focusStyle.textContent = '.pell-content > * { transition: opacity .28s ease; }' +
+        '.pell-content > :not(.mee-doc-legend):not(.mee-cover-tools):not(.mee-page-break-marker) { opacity: 0.26; }' +
+        (idx > 0 ? '.pell-content > :nth-child(' + idx + ') { opacity: 1 !important; }' : '');
+    }
+    window.__meeFocus = function (on) { focusOn = !!on; focusTick(); };
+    document.addEventListener('selectionchange', function () { if (focusOn) focusTick(); });
     document.addEventListener('input', function () { var el = root(); if (el) markBlank(el); }, true);
     document.addEventListener('click', function (e) {
       var el = root();
@@ -1007,6 +1036,16 @@ export const STATIONERY_SCRIPT = `(() => {
         L.appendChild(d);
       }
       var w = Math.round(r.width);
+      // The last sheet is always at least one whole page tall (a page
+      // after a cover, or a short last page, used to be a thin strip).
+      var lastSp = spans[spans.length - 1];
+      var tailNow = parseFloat(el.style.getPropertyValue('--mee-tail')) || 0;
+      var want = Math.max(0, Math.round(r.width * 1056 / 816 - (lastSp[1] - lastSp[0] - tailNow)));
+      if (Math.abs(want - tailNow) > 2) {
+        el.style.setProperty('--mee-tail', want + 'px');
+        queue();
+        return;
+      }
       var missing = [];
       spans.forEach(function (sp, i) {
         var d = L.children[i];
@@ -1039,7 +1078,7 @@ export const STATIONERY_SCRIPT = `(() => {
       (window.requestAnimationFrame || setTimeout)(layout);
     }
     window.__meeStationery = function (next) {
-      if (!next || !cfg || next.id !== cfg.id) {
+      if (!next || !cfg || next.id !== cfg.id || next.paper !== cfg.paper) {
         arts = {};
         asked = {};
         if (layer) Array.prototype.forEach.call(layer.children, function (d) { d.__meeKey = ''; d.style.backgroundImage = ''; });
