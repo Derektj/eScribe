@@ -8,6 +8,8 @@ import type { MGCControlState } from "@/src/games/mgc/console";
 
 type LandGameProps = {
   state: MGCControlState | null;
+  /** Land console owns HUD + controls (see ./hud/land-console). */
+  externalHud?: boolean;
 };
 
 export default function LandGame(props: LandGameProps & MissionProps) {

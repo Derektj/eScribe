@@ -14,6 +14,7 @@
 
 import { SpaceConsole } from "@/src/games/space/hud/space-console";
 import { SpaceLaunch } from "@/src/games/space/launch/launch-sequence";
+import { LandConsole } from "@/src/games/land/hud/land-console";
 import { go } from "@/src/games/salihub/nav";
 import Feather from "@react-native-vector-icons/feather";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -219,6 +220,32 @@ export default function SaliPlayScreen() {
             }
           />
         </SpaceConsole>
+      ) : game.slug === "land" ? (
+        <LandConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 12}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          onControlChange={setCtrl}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        >
+          <LandGame
+            state={ctrl}
+            mission={run.mission}
+            coordsLocked={run.coords}
+            onMissionEnd={onMissionEnd}
+            externalHud
+          />
+        </LandConsole>
       ) : (
         <MGCConsole
           key={`${gameSlug}-${run.key}`}

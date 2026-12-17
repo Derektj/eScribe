@@ -83,6 +83,15 @@ import {
   type TireKind,
 } from "./championship";
 import PitStopModal from "./pit-stop-modal";
+import {
+  gearFor,
+  kmhFor,
+  landEvent,
+  onLandAction,
+  publishLand,
+  readLandInput,
+  setLive,
+} from "./hud/bus";
 import StandingsOverlay from "./standings-overlay";
 import { feel } from "@/src/games/salihub/feel";
 import {
@@ -167,11 +176,23 @@ type GrudgeState = {
 
 type Props = MissionProps & {
   state: MGCControlState | null;
+  /** The Land console draws the HUD and owns the controls: hide the
+   *  in-game strip, view toggle and debug jump, start in the chase
+   *  camera, read wheel/pedals/boost from ./hud/bus and obey pause. */
+  externalHud?: boolean;
 };
+
+// Metres in one lap, for the checkpoint readout (10 s at full pace).
+const LAP_M = 900;
 
 const LAND_WIN = (r: string) => r.startsWith("Chequered flag");
 
-export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
+export default function LandCanvas({
+  state,
+  mission,
+  onMissionEnd,
+  externalHud = false,
+}: Props) {
   // Mission mode: one round of three levels (see salihub/missions).
   const [round] = useState(mission);
   const mgc = useMGC();
@@ -362,7 +383,22 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
 
   // UI state (re-render driver)
   const [, setTick] = useState(0);
-  const [exteriorView, setExteriorView] = useState(false);
+  const [exteriorView, setExteriorView] = useState(externalHud);
+  const exteriorRef = useRef(externalHud);
+  exteriorRef.current = exteriorView;
+  // Console HUD: pedal-driven throttle, gearbox, kerb + telemetry.
+  const pedalRef = useRef(0);
+  const gearRef = useRef(0);
+  const lastShiftRef = useRef(0);
+  const brakeStillRef = useRef(0);
+  const onKerbRef = useRef(false);
+  const lastPublishRef = useRef(0);
+  useEffect(() => {
+    if (!externalHud) return;
+    return onLandAction((a) => {
+      if (a === "camera") setExteriorView((v) => !v);
+    });
+  }, [externalHud]);
   const [brief, setBrief] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [, setFloorStuck] = useState(false);
@@ -477,6 +513,9 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
     setRecap(null);
     setLightsStage(0);
     lightsStageRef.current = 0;
+    pedalRef.current = 0;
+    gearRef.current = 0;
+    brakeStillRef.current = 0;
     mgcRef.current.setHud({ score: 0, lives: 3 });
     mgcRef.current.setLevel(1);
   }, [setLightsStage, engine]);
@@ -591,7 +630,8 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
       const dtMs = Math.min(64, t - last);
       const dt = dtMs / 1000;
       lastTimeRef.current = t;
-      if (!gameOverReason && !entranceHold.current && !briefingPendingRef.current) tickGame(dt);
+      const held = externalHud && !!stateRef.current?.paused;
+      if (!gameOverReason && !entranceHold.current && !briefingPendingRef.current && !held) tickGame(dt);
       setTick((n) => (n + 1) % 1_000_000);
       rafRef.current = requestAnimationFrame(loop);
     };
@@ -606,8 +646,8 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
   const tickGame = (dt: number) => {
     const n = levelRef.current;
     const spec = landLevel(n);
-    const s = stateRef.current;
-    if (!s) return;
+    const raw = stateRef.current;
+    if (!raw) return;
 
     // L12 pit-stop modal gate — if the pit UI is open, freeze every
     // simulation subsystem (rivals, laps, score, collisions) until
@@ -625,6 +665,21 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
     const inLights = n === 2 && lightsStageRef.current < 3;
     const noFloor = inPrep || inLights;
     const floor = landThrottleFloor(n);
+    // Console HUD: the Gas pedal winds the throttle up while held;
+    // lifting (or braking) lets it fall back to the level's floor,
+    // never below it once the race is on (the MGC floor rule).
+    const inp = externalHud ? readLandInput() : null;
+    let s = raw;
+    if (inp) {
+      const floorNow = noFloor ? 0 : floor;
+      let p = pedalRef.current;
+      if (inp.gas && !inp.brake) p = Math.min(1, p + dt * 1.1);
+      else if (inp.brake) p -= dt * 2.6;
+      else p -= dt * 0.7;
+      p = Math.max(floorNow, p);
+      pedalRef.current = p;
+      s = { ...raw, bank: inp.steer, throttle: p };
+    }
     let effectiveThrottle = s.throttle;
     if (!noFloor && effectiveThrottle < floor) {
       effectiveThrottle = floor;
@@ -640,19 +695,66 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
     }
 
     // Smooth speed toward target
-    const targetSpeed = inLights ? 0 : effectiveThrottle;
-    speedRef.current += (targetSpeed - speedRef.current) * dt * 1.8;
+    let targetSpeed = inLights ? 0 : effectiveThrottle;
+    let response = 1.8;
+    if (inp) {
+      // Boost: ERS deploy, a short burst past full throttle.
+      if (inp.boost && !inLights) {
+        targetSpeed += 0.25;
+        response = 2.6;
+      }
+      if (inp.brake) {
+        response = 4;
+        // Held at a standstill before the race: reverse gear.
+        if (noFloor && !inLights && Math.abs(speedRef.current) < 0.03) {
+          brakeStillRef.current += dt;
+        }
+        if (noFloor && !inLights && brakeStillRef.current > 0.35) {
+          targetSpeed = -0.12;
+          response = 1.4;
+        }
+      } else {
+        brakeStillRef.current = 0;
+        // Rolling backwards: the gas pedal brings it back first.
+        if (speedRef.current < 0) response = 3;
+      }
+    }
+    speedRef.current += (targetSpeed - speedRef.current) * dt * response;
     rpmRef.current = Math.max(
       0,
-      Math.min(1, speedRef.current * 0.9 + Math.abs(s.bank) * 0.1),
+      Math.min(1, Math.abs(speedRef.current) * 0.9 + Math.abs(s.bank) * 0.1),
     );
 
     // Steering — bank nudges carX, scaled by current tire grip
     // (L12 Championship). At default grip=1.0 behaviour is unchanged.
+    // With the console wheel a car that is barely rolling turns less.
+    const roll = inp
+      ? 0.35 + 0.65 * Math.min(1, Math.abs(speedRef.current) / 0.4)
+      : 1;
     carXRef.current = Math.max(
       0.08,
-      Math.min(0.92, carXRef.current + s.bank * 0.9 * steerGripRef.current * dt),
+      Math.min(0.92, carXRef.current + s.bank * 0.9 * steerGripRef.current * roll * dt),
     );
+    if (inp) {
+      // Gearbox (sound, shift lights, haptics). A shift needs 160 ms
+      // since the last one, so speed hovering at an edge can't chatter.
+      const g = gearFor(speedRef.current);
+      const now = ts();
+      if (g.gear !== gearRef.current && now - lastShiftRef.current > 160) {
+        const up = g.gear > gearRef.current;
+        if (g.gear > 1 && up) landEvent("upshift");
+        else if (!up && g.gear >= 1) landEvent("downshift");
+        gearRef.current = g.gear;
+        lastShiftRef.current = now;
+      }
+      setLive(speedRef.current, g.rpm, gearRef.current);
+      // Kerb: one bump each time the car rides onto the edge.
+      const onKerb = carXRef.current <= 0.085 || carXRef.current >= 0.915;
+      if (onKerb && !onKerbRef.current && Math.abs(speedRef.current) > 0.1) {
+        landEvent("kerb");
+      }
+      onKerbRef.current = onKerb;
+    }
 
     // Track scroll proportional to speed. One lap = BASE_LAP_SEC
     // scaled by (1 / max(0.3, speed)).
@@ -788,9 +890,55 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
       }
     }
 
+    if (inp) publishTelemetry(n, spec, inPrep, inLights);
+
     mgc.setHud({
       score: Math.max(0, Math.round(scoreRef.current)),
       lives: livesRef.current,
+    });
+  };
+
+  // Console HUD readouts, about ten times a second.
+  const publishTelemetry = (
+    n: number,
+    spec: ReturnType<typeof landLevel>,
+    inPrep: boolean,
+    inLights: boolean,
+  ) => {
+    const now = ts();
+    if (now - lastPublishRef.current < 100) return;
+    lastPublishRef.current = now;
+    const segTotal = segmentFinalLap(n);
+    const raceLaps = Math.min(segTotal, lapRef.current + lapAccumRef.current);
+    const prevEnd =
+      n <= 2 || spec.startsNewRace ? 0 : landLevel(n - 1).endLap;
+    let line = "Reach the checkpoint";
+    let dist: number | null = null;
+    let secs: number | null = null;
+    let progress = 0;
+    if (inPrep) {
+      line = "Roll to the grid";
+      secs = Math.max(0, Math.ceil(PREP_SEC - levelElapsedRef.current));
+      progress = levelElapsedRef.current / PREP_SEC;
+    } else if (n === 2) {
+      line = inLights ? "Lights out. Hold for green" : "Green. Go, go, go";
+      progress = lightsStageRef.current / 3;
+    } else {
+      dist = Math.max(10, Math.round(((1 - lapAccumRef.current) * LAP_M) / 10) * 10);
+      progress = (raceLaps - prevEnd) / Math.max(1, spec.endLap - prevEnd);
+    }
+    publishLand({
+      line,
+      dist,
+      secs,
+      lap: inPrep || inLights ? "" : `LAP ${Math.min(segTotal, lapRef.current + 1)} / ${segTotal}`,
+      progress: Math.max(0, Math.min(1, progress)),
+      kmh: kmhFor(speedRef.current),
+      fuel: n <= 1 ? 1 : 1 - 0.92 * Math.max(0, Math.min(1, raceLaps / segTotal)),
+      gear: gearRef.current,
+      reversing: speedRef.current < -0.01,
+      boostable: !inLights,
+      cockpit: !exteriorRef.current,
     });
   };
 
@@ -839,6 +987,7 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
       st.lapsInLevel += 1;
     });
     beeps.play("chime");
+    if (externalHud) landEvent("lap");
   };
 
   // ---- Level-specific scripted events ----
@@ -866,6 +1015,7 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
         if (stage === 3 && lightsStageRef.current < 3) {
           setLightsStage(3);
           beeps.play("launch");
+          if (externalHud) landEvent("green");
           setBrief("GREEN — GO!");
           // Race clock starts the instant the lights go green so the
           // total race time is meaningful even if the writer wipes
@@ -876,6 +1026,7 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
           setTimeout(() => setBrief(null), 1800);
         } else if (stage !== lightsStageRef.current) {
           setLightsStage(stage);
+          if (externalHud) landEvent("red");
         }
         break;
       }
@@ -1563,6 +1714,7 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
     livesRef.current -= 1;
     invulnUntilRef.current = ts() + INVULN_SEC * 1000;
     beeps.play("warn");
+    if (externalHud) landEvent("crash");
     if (livesRef.current <= 0) {
       void triggerGameOver(`Debrief: ${reason}`);
     } else {
@@ -1582,6 +1734,7 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
     levelRef.current = next;
     levelElapsedRef.current = 0;
     invulnUntilRef.current = ts() + INVULN_SEC * 1000;
+    if (externalHud) landEvent("level");
     // Clear carry-over rivals from the previous level so the first
     // post-transition frame can't collide with a stale L1/L2 spawn
     // right after the invuln window closes (iter 40 MEDIUM).
@@ -1815,6 +1968,12 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
     : 0;
   // Airborne lift of the player's car (0..~18px)
   const airLift = airborneRef.current * 22;
+  // Chase-cam car size: fixed in the old console; in the framed
+  // console window it scales with the window so it never crowds it.
+  const heroW = externalHud
+    ? Math.max(120, Math.min(220, box.w * 0.42, (box.h * 0.45 - 40) * (220 / 130)))
+    : 220;
+  const heroH = (heroW * 130) / 220;
 
   // Active dodge overlay progress (0..1 time remaining). Uses the
   // effective window (which may be shortened when a mirror-adjust
@@ -2118,14 +2277,19 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
           style={[
             styles.exteriorOverlay,
             {
-              left: carXRef.current * box.w - 110,
+              left: externalHud
+                ? Math.max(4, Math.min(box.w - heroW - 4, carXRef.current * box.w - heroW / 2))
+                : carXRef.current * box.w - heroW / 2,
               top: box.h * 0.55,
+              transform: externalHud
+                ? [{ rotate: `${readLandInput().steer * 5}deg` }]
+                : undefined,
             },
           ]}
         >
           <RacecarHero
-            width={220}
-            height={130}
+            width={heroW}
+            height={heroH}
             accent="#15803D"
             leftMirror={mirrorLeftRef.current}
             rightMirror={mirrorRightRef.current}
@@ -2195,7 +2359,7 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
           carries the same info with richer styling. In cockpit mode
           this strip would overlap the lap chip and BLIND SPOT badge
           at narrow landscape widths (iter 61 LOW fix). */}
-      {exteriorView ? (
+      {exteriorView && !externalHud ? (
         <View style={styles.hudStrip} pointerEvents="none" testID="land-hud-strip">
           <Text style={styles.hudItem}>
             {lapRef.current === 0
@@ -2256,7 +2420,7 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
 
       {/* View toggle — hidden once the debrief card takes over so
           it can't sit on top of REPLAY / EXIT. */}
-      {!gameOverReason ? (
+      {!gameOverReason && !externalHud ? (
         <Pressable
           style={styles.viewToggle}
           onPress={() => { feel("select"); setExteriorView((v) => !v); }}
@@ -2273,7 +2437,7 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
           (650ms) to jump to the next level, with the lap counter
           bumped to the entry lap so scripted lap-based events are
           immediately reachable. Hidden once the race is over. */}
-      {!gameOverReason && levelRef.current < LAND_LEVELS.length ? (
+      {!gameOverReason && !externalHud && levelRef.current < LAND_LEVELS.length ? (
         <Pressable
           style={styles.debugJump}
           onLongPress={() => advanceLevel(true)}
@@ -2391,7 +2555,7 @@ export default function LandCanvas({ state, mission, onMissionEnd }: Props) {
         }}
       />}
 
-      {briefingPending ? (
+      {briefingPending && !(externalHud && state?.paused) ? (
         <ThrottleFloorBrief
           slug="land"
           accent="#15803D"
