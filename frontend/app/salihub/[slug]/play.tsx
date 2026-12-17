@@ -15,6 +15,7 @@
 import { SpaceConsole } from "@/src/games/space/hud/space-console";
 import { SpaceLaunch } from "@/src/games/space/launch/launch-sequence";
 import { LandConsole } from "@/src/games/land/hud/land-console";
+import { RaceStart } from "@/src/games/land/launch/race-start";
 import { go } from "@/src/games/salihub/nav";
 import Feather from "@react-native-vector-icons/feather";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -385,6 +386,8 @@ export default function SaliPlayScreen() {
       ) : null}
       {game.slug === "space" ? (
         <SpaceLaunch key={`entrance-${run.key}`} accent={game.accent} />
+      ) : game.slug === "land" ? (
+        <RaceStart key={`entrance-${run.key}`} />
       ) : (
         <PlayEntrance
           key={`entrance-${run.key}`}

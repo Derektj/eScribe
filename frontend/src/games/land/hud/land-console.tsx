@@ -10,7 +10,7 @@
 //   top        pause · level + progress · checkpoint · score + lives
 //   left       F1 steering wheel (drag to turn, springs back)
 //              Tilt: a tilt gauge instead of the wheel
-//   centre     framed game window (nothing over the road except a
+//   centre     the race, full screen like Space (only a
 //              small speed / gear / fuel readout at its foot)
 //   right      Horn + Boost above, Brake + tall Gas pedal below
 //
@@ -624,8 +624,6 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
     const colH = H - padT - TB - GAP - padB;
     const LC = Math.round(Math.max(150, Math.min(250, H * 0.48)));
     const RC = Math.round(Math.max(146, Math.min(210, H * 0.41)));
-    const winL = padL + LC + GAP;
-    const winR = padR + RC + GAP;
     const winT = padT + TB + GAP;
     const wheelD = Math.round(Math.min(LC - 4, colH * 0.86, 220));
     const gasH = Math.round(Math.max(120, Math.min(colH * 0.6, 200)));
@@ -644,6 +642,37 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
     return (
       <MGCContext.Provider value={ctx}>
         <View style={styles.root}>
+          {/* ---- the race, full screen (HUD floats over it) */}
+          <View
+            style={StyleSheet.absoluteFill}
+          >
+            <View style={StyleSheet.absoluteFill}>{children}</View>
+            <Animated.View
+              pointerEvents="none"
+              style={[StyleSheet.absoluteFill, styles.hitEdge, { opacity: hit }]}
+            />
+            {showHud && !tele.cockpit ? (
+              <View pointerEvents="none" style={styles.readWrap}>
+                <View style={styles.read}>
+                  <Text allowFontScaling={false} style={[styles.readBig, ff(F.bold)]}>
+                    {Math.abs(tele.kmh)}
+                  </Text>
+                  <Text allowFontScaling={false} style={[styles.readUnit, ff(F.med)]}>
+                    km/h
+                  </Text>
+                  <View style={styles.readDot} />
+                  <Text allowFontScaling={false} style={[styles.readUnit, ff(F.semi)]}>
+                    {tele.reversing ? "R" : tele.gear <= 0 ? "N" : `G${tele.gear}`}
+                  </Text>
+                  <View style={styles.readDot} />
+                  <Text allowFontScaling={false} style={[styles.readUnit, ff(F.med)]}>
+                    Fuel {Math.round(tele.fuel * 100)}%
+                  </Text>
+                </View>
+              </View>
+            ) : null}
+          </View>
+
           {/* ---- top bar */}
           {showHud ? (
             <View
@@ -724,43 +753,6 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
               </View>
             </View>
           ) : null}
-
-          {/* ---- game window */}
-          <View
-            style={[
-              styles.window,
-              showHud
-                ? { left: winL, right: winR, top: winT, bottom: padB }
-                : StyleSheet.absoluteFill,
-              !showHud && { borderRadius: 0, borderWidth: 0 },
-            ]}
-          >
-            <View style={StyleSheet.absoluteFill}>{children}</View>
-            <Animated.View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, styles.hitEdge, { opacity: hit }]}
-            />
-            {showHud && !tele.cockpit ? (
-              <View pointerEvents="none" style={styles.readWrap}>
-                <View style={styles.read}>
-                  <Text allowFontScaling={false} style={[styles.readBig, ff(F.bold)]}>
-                    {Math.abs(tele.kmh)}
-                  </Text>
-                  <Text allowFontScaling={false} style={[styles.readUnit, ff(F.med)]}>
-                    km/h
-                  </Text>
-                  <View style={styles.readDot} />
-                  <Text allowFontScaling={false} style={[styles.readUnit, ff(F.semi)]}>
-                    {tele.reversing ? "R" : tele.gear <= 0 ? "N" : `G${tele.gear}`}
-                  </Text>
-                  <View style={styles.readDot} />
-                  <Text allowFontScaling={false} style={[styles.readUnit, ff(F.med)]}>
-                    Fuel {Math.round(tele.fuel * 100)}%
-                  </Text>
-                </View>
-              </View>
-            ) : null}
-          </View>
 
           {/* ---- left: wheel or tilt gauge */}
           {showHud ? (
@@ -1798,7 +1790,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: C.paper,
+    backgroundColor: "rgba(251,247,240,0.92)",
     borderWidth: 1,
     borderColor: C.line,
     alignItems: "center",
@@ -1809,7 +1801,7 @@ const styles = StyleSheet.create({
     height: 44,
     paddingHorizontal: 14,
     borderRadius: 14,
-    backgroundColor: C.paper,
+    backgroundColor: "rgba(251,247,240,0.92)",
     borderWidth: 1,
     borderColor: C.line,
     justifyContent: "center",
@@ -1844,7 +1836,7 @@ const styles = StyleSheet.create({
     height: 44,
     paddingHorizontal: 14,
     borderRadius: 14,
-    backgroundColor: C.paper,
+    backgroundColor: "rgba(251,247,240,0.92)",
     borderWidth: 1,
     borderColor: C.line,
     flexDirection: "row",
