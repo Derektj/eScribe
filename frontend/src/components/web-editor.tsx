@@ -111,7 +111,7 @@ export const WebEditor = forwardRef<WebEditorHandle, Props>(function WebEditor(
             padding-bottom: 55vh !important;
           }
           [data-testid="web-editor-surface"]::after {
-            content: "— SCROLL RUNWAY · KEYBOARD ROOM —";
+            content: "";
             display: block;
             margin: 32px -16px 0;
             padding: 36px 20px;

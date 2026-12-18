@@ -39,6 +39,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type LayoutChangeEvent,
   type StyleProp,
   type ViewStyle,
@@ -71,7 +72,8 @@ import { useBackground } from "@/src/lib/background";
 import { tierRank, useEntitlements } from "@/src/lib/entitlements";
 import { TIER_INFO, type Tier } from "@/src/lib/iap";
 import { useRestorePortraitOnFocus } from "@/src/lib/orientation";
-import { useTheme, type ThemeColors } from "@/src/theme";
+import { tierStyles, useTheme, type ThemeColors } from "@/src/theme";
+import { StepEyebrow } from "@/src/components/step-eyebrow";
 
 // ─── Constants ───────────────────────────────────────────────────────────
 
@@ -93,16 +95,6 @@ const NEXT_SORT: Record<SortMode, SortMode> = {
 const LETTERS = "abcdefghijklmnopqrstuvwxyz";
 // The MEE orange (same as the app-wide scroll bar), used on this page
 // instead of the per-version tint.
-const ORANGE = {
-  brand: "#EA580C",
-  onBrand: "#FFFFFF",
-  brandPrimary: "#EA580C",
-  onBrandPrimary: "#FFFFFF",
-  brandSecondary: "#F97316",
-  onBrandSecondary: "#FFFFFF",
-  brandTertiary: "#FFEDD5",
-  onBrandTertiary: "#9A3412",
-};
 // Fixed row heights (row + its bottom gap). The rail relies on them.
 const SECTION_H = 44;
 const CARD_H = 100;
@@ -241,9 +233,12 @@ function rowHeight(r: Row) {
 
 export default function DocumentsScreen() {
   useRestorePortraitOnFocus();
+  const { width: winW, height: winH } = useWindowDimensions();
+  // Short landscape phone: header scrolls with the list.
+  const compact = winW > winH && winH < 520;
   const { colors: themeColors } = useTheme();
   // This page always wears the app's orange, whatever the version tint.
-  const colors = useMemo<ThemeColors>(() => ({ ...themeColors, ...ORANGE }), [themeColors]);
+  const colors = useMemo<ThemeColors>(() => ({ ...themeColors }), [themeColors]);
   const styles = useMemo(() => stylesFor(colors), [colors]);
   const router = useRouter();
   const qc = useQueryClient();
@@ -698,7 +693,7 @@ export default function DocumentsScreen() {
       />
     ) : isLoading ? (
       <View style={{ paddingTop: 48, alignItems: "center" }}>
-        <ActivityIndicator color={colors.brandPrimary} />
+        <ActivityIndicator accessibilityLabel="Loading" color={colors.brandPrimary} />
       </View>
     ) : searching && docs.length > 0 ? (
       <EmptyState
@@ -790,11 +785,7 @@ export default function DocumentsScreen() {
     }
   };
 
-  return (
-    <View style={[styles.container, { backgroundColor: bg, paddingTop: insets.top }]}>
-      <AppHeader />
-
-      {/* ── Fixed top: title, search, switch ── */}
+  const topBlock = (
       <View style={styles.top}>
         {selectionMode ? (
           <Animated.View entering={FadeIn.duration(180)} style={styles.selectionBar} testID="documents-selection-bar">
@@ -823,7 +814,7 @@ export default function DocumentsScreen() {
               testID="documents-bulk-delete"
             >
               {bulkBusy ? (
-                <ActivityIndicator size="small" color="#fff" />
+                <ActivityIndicator accessibilityLabel="Loading" size="small" color="#fff" />
               ) : (
                 <>
                   <Feather name="trash-2" size={14} color="#fff" />
@@ -836,6 +827,7 @@ export default function DocumentsScreen() {
           <>
             <View style={styles.titleRow}>
               <View style={{ flex: 1 }}>
+                <StepEyebrow step={1} label="Documents" />
                 <Text style={styles.pageTitle}>Your library</Text>
                 <Text style={styles.pageSub} numberOfLines={1}>
                   {docs.length} {docs.length === 1 ? "document" : "documents"} · {compactNumber(totalWords)} words
@@ -883,6 +875,16 @@ export default function DocumentsScreen() {
           ]}
         />
       </View>
+  );
+
+  return (
+    <View style={[styles.container, { backgroundColor: bg, paddingTop: insets.top }]}>
+      <AppHeader />
+
+      {/* ── Top: title, search, switch. Fixed on tall screens; on short
+           landscape phones it scrolls away with the list so the documents
+           get the whole height. ── */}
+      {compact ? null : topBlock}
 
       {/* ── List + slim rail ── */}
       <View style={styles.listWrap}>
@@ -899,7 +901,16 @@ export default function DocumentsScreen() {
           keyboardDismissMode="on-drag"
           onLayout={(e: LayoutChangeEvent) => setViewportH(e.nativeEvent.layout.height)}
           onContentSizeChange={(_w: number, h: number) => setContentH(h)}
-          ListHeaderComponent={listHeader}
+          ListHeaderComponent={
+            compact ? (
+              <>
+                {topBlock}
+                {listHeader}
+              </>
+            ) : (
+              listHeader
+            )
+          }
           ListEmptyComponent={emptyState}
           contentContainerStyle={styles.listContent}
           style={styles.list}
@@ -912,6 +923,8 @@ export default function DocumentsScreen() {
         />
         <EditorScrollRail
           scrollRef={listRef}
+          showTicks={false}
+          alwaysVisible
           scrollY={scrollY}
           viewportH={viewportH}
           contentH={contentH}
@@ -1122,6 +1135,7 @@ function Segmented<K extends string>({
       style={[localStyles.seg, { backgroundColor: colors.surfaceTertiary }]}
       onLayout={(e) => setW(e.nativeEvent.layout.width)}
       testID="documents-filter-chips"
+      accessibilityRole="tablist"
     >
       {segW > 0 ? (
         <Animated.View style={[localStyles.segPill, { width: segW }, pill]}>
@@ -1252,7 +1266,7 @@ function QuickTile({
   testID?: string;
 }) {
   return (
-    <Squish onPress={onPress} style={{ flex: 1 }} testID={testID} accessibilityLabel={title}>
+    <Squish onPress={onPress} style={{ flex: 1 }} testID={testID}>
       <View style={[localStyles.tile, { borderColor: colors.border }]}>
         <View
           style={[
@@ -1832,7 +1846,7 @@ const SHADOW = {
   elevation: 2,
 };
 
-const localStyles = StyleSheet.create({
+const localStyles = tierStyles(() => ({
   newBtn: {
     width: 48,
     height: 48,
@@ -2095,4 +2109,4 @@ const localStyles = StyleSheet.create({
   menuItem: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 8, height: 54, borderRadius: 14 },
   menuIcon: { width: 34, height: 34, borderRadius: 11, alignItems: "center", justifyContent: "center" },
   menuText: { fontSize: 15.5, fontWeight: "600" },
-});
+}));

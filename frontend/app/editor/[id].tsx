@@ -26,7 +26,13 @@ import { useT } from "@/src/i18n";
 import { api } from "@/src/lib/api";
 import { useBackground } from "@/src/lib/background";
 import { exportDocument, htmlToText, ExportFormat } from "@/src/lib/exporters";
-import { renderPrintableHtml } from "@/src/lib/print-renderer";
+import { composePubBody, renderPrintableHtml } from "@/src/lib/print-renderer";
+import {
+  buildStationeryPrintHtml,
+  sheetSpec,
+  stationeryContentCss,
+  stationeryPaginateScript,
+} from "@/src/lib/stationery-print";
 import { markdownToHtml, looksLikeMarkdown, plainTextToHtml } from "@/src/lib/markdown";
 import { SnippetComposer } from "@/src/components/snippet-composer";
 import { DistractionTimer } from "@/src/components/distraction-timer";
@@ -40,6 +46,13 @@ import {
   type ReadingTheme,
 } from "@/src/components/editor/editor-constants";
 import { useEditorStyles } from "@/src/components/editor/editor-styles";
+import {
+  STATIONERY_SCRIPT,
+  SURFACE_SCRIPT,
+  surfaceVarsScript,
+  WRITING_SURFACE_CSS,
+} from "@/src/components/editor/writing-surface";
+import type { TableOp } from "@/src/components/editor/toolbars/editor-format-dock";
 import { FontPickerModal } from "@/src/components/editor/font-picker-modal";
 import { NumberingMenu, RotationMenu } from "@/src/components/editor/command-menus";
 import { HandwritingModal } from "@/src/components/editor/handwriting-modal";
@@ -50,6 +63,7 @@ import { PlannerControls } from "@/src/components/editor/planner-controls";
 import { PlannerComposerModal } from "@/src/components/editor/planner-composer-modal";
 import { SaveAsModal } from "@/src/components/editor/modals/save-as-modal";
 import { FileOpsDropdown, type FileFormat } from "@/src/components/editor/file-ops-dropdown";
+import { WritingPill, useWritingTools } from "@/src/components/editor/writing-tools";
 import { SelectionFormatter } from "@/src/components/editor/selection-formatter";
 import { TableModal } from "@/src/components/editor/modals/table-modal";
 import { ReadingThemesModal } from "@/src/components/editor/reading-themes-modal";
@@ -109,9 +123,20 @@ import {
   useSaveStatusLabel,
 } from "@/src/components/editor/hooks/use-save-status-label";
 import { stripDocLegend } from "@/src/lib/editor-save-sanitizer";
+import {
+  readPaperTint,
+  readStationery,
+  tintedPaper,
+  type PaperTint,
+  stationeryColors,
+  stripStationery,
+  stationeryDataUrl,
+  stationeryMarker,
+  withStationery,
+} from "@/src/lib/stationery";
 import { useCustomFonts } from "@/src/lib/custom-fonts";
 import { storage } from "@/src/utils/storage";
-import { useTheme } from "@/src/theme";
+import { mee, useTheme } from "@/src/theme";
 import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
 
 // Strips the non-printing doc-state legend chip AND page-break markers
@@ -167,7 +192,15 @@ const HEIGHT_WATCH_SCRIPT = `(() => {
 // must live in a real stylesheet: the editor's contentCSSText is
 // scoped inside .pell-content, but the chip sits outside it, so it was
 // rendering as raw run-together text.
+// A cover page at the top level (not the "continued" frame around a body).
+const COVER_RE = /<section[^>]*class="[^"]*\bmee-cover\b(?![^"]*mee-cover-frame)/i;
 const LEGEND_CSS = `.mee-doc-legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;margin:4px 10px 14px;padding:6px 10px;border-radius:12px;background:rgba(185,175,151,0.12);color:#7A6E55;font-family:-apple-system,system-ui,sans-serif;font-size:10px;letter-spacing:1px;font-weight:700;text-transform:uppercase;user-select:none;-webkit-user-select:none;pointer-events:none;line-height:1.5}.mee-doc-legend .mee-legend-label{color:#9B8E7A}.mee-doc-legend .mee-legend-pill{display:inline-block;padding:2px 8px;margin-right:6px;background:rgba(255,255,255,0.7);border-radius:999px;color:#5B4F38}@media print{.mee-doc-legend{display:none!important}}`;
+
+const NO_RAIL_MARKS: RailHeading[] = [];
+const NO_RAIL_PAGES: number[] = [];
+
+// Companion colour for table headers and code tints inside the page.
+const SURFACE_SECOND = "#1F5E5B";
 
 // Darken / lighten a #RRGGBB colour by `amt` (-1..1) for the desk
 // behind the paper, so every reading theme gets a matching backdrop.
@@ -192,6 +225,9 @@ export default function EditorScreen() {
   const insets = useSafeAreaInsets();
   const qc = useQueryClient();
   const { width, height: windowH } = useWindowDimensions();
+  // A phone on its side: only ~390pt of height. While writing there,
+  // the header folds away so the page isn't squeezed into a slot.
+  const compactLandscape = width > windowH && windowH < 520;
   const prefs = useWriterPrefs();
   const { fonts: customFonts } = useCustomFonts();
 
@@ -203,16 +239,39 @@ export default function EditorScreen() {
 
   // ----- Keyboard + scroll plumbing for the redesigned editor -----
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const keyboardVisibleRef = useRef(false);
   useEffect(() => {
     const showEvt = Platform.OS === "ios" ? "keyboardWillShow" : "keyboardDidShow";
     const hideEvt = Platform.OS === "ios" ? "keyboardWillHide" : "keyboardDidHide";
-    const a = Keyboard.addListener(showEvt, () => setKeyboardVisible(true));
-    const b = Keyboard.addListener(hideEvt, () => setKeyboardVisible(false));
+    const a = Keyboard.addListener(showEvt, () => {
+      keyboardVisibleRef.current = true;
+      setKeyboardVisible(true);
+      // Once the keyboard has finished rising (and the page has
+      // shrunk), ask the page where the caret is so we can lift it
+      // clear of the keyboard.
+      setTimeout(() => {
+        try {
+          editorRef.current?.injectJavascript?.("window.__meeCaretNudge && window.__meeCaretNudge(); true;");
+        } catch {}
+        keepCaretVisibleRef.current?.(true);
+      }, Platform.OS === "ios" ? 380 : 220);
+    });
+    const b = Keyboard.addListener(hideEvt, () => {
+      keyboardVisibleRef.current = false;
+      setKeyboardVisible(false);
+    });
     return () => {
       a.remove();
       b.remove();
     };
   }, []);
+  // Latest caret position inside the page (WebView px) and whether it
+  // sits in a table, as reported by SURFACE_SCRIPT.
+  const caretRef = useRef<{ top: number; bottom: number } | null>(null);
+  const [caretInTable, setCaretInTable] = useState(false);
+  // True while the caret is in the page (not the title field).
+  const [pageFocused, setPageFocused] = useState(false);
+  const keepCaretVisibleRef = useRef<((force?: boolean) => void) | null>(null);
   // The editor is a WebView: RN's Keyboard.dismiss() alone does not
   // blur it, so we blur the contenteditable too.
   const dismissKeyboard = useCallback(() => {
@@ -239,10 +298,11 @@ export default function EditorScreen() {
     scrollY.value = e.contentOffset.y;
   });
   const [viewportH, setViewportH] = useState(0);
+  const viewportHRef = useRef(0);
   const [contentH, setContentH] = useState(0);
   const paperYRef = useRef(0);
-  const [railHeadings, setRailHeadings] = useState<RailHeading[]>([]);
-  const [railPages, setRailPages] = useState<number[]>([]);
+  const [, setRailHeadings] = useState<RailHeading[]>([]);
+  const [, setRailPages] = useState<number[]>([]);
 
   // Internal sentinel — kept untranslated so the "untitled" check in
   // canExportOrPrint() keeps working across languages. The visible
@@ -287,6 +347,14 @@ export default function EditorScreen() {
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const [showFontPicker, setShowFontPicker] = useState(false);
   const [readingTheme, setReadingTheme] = useState<ReadingTheme>("paper");
+  // The paper this document is written on (a monogram paper id), or
+  // null for plain paper. Kept in a ref too so every save carries it.
+  const [stationeryId, setStationeryId] = useState<string | null>(null);
+  const stationeryRef = useRef<string | null>(null);
+  // Aa > Paper tint: a colour wash over the paper, saved on its marker.
+  const tintRef = useRef<PaperTint | null>(null);
+  const [paperTint, setPaperTint] = useState<PaperTint | null>(null);
+  const [hasCover, setHasCover] = useState(false);
   const [showThemePicker, setShowThemePicker] = useState(false);
   const [showRotationMenu, setShowRotationMenu] = useState(false);
   const [showNumberingMenu, setShowNumberingMenu] = useState(false);
@@ -383,6 +451,12 @@ export default function EditorScreen() {
     setFontFamily(doc.font_family);
     setFontSize(doc.font_size);
     latestHtml.current = doc.content_html || "";
+    const paper = readStationery(doc.content_html);
+    stationeryRef.current = paper;
+    setStationeryId(paper);
+    tintRef.current = readPaperTint(doc.content_html);
+    setPaperTint(tintRef.current);
+    setHasCover(COVER_RE.test(doc.content_html || ""));
     // Seed the section-jump snapshot so chips appear immediately for
     // docs that already contain eScribe section pills.
     setHtmlSnapshot(doc.content_html || "");
@@ -435,7 +509,13 @@ export default function EditorScreen() {
       if (partial.content_html !== undefined) {
         partial = {
           ...partial,
-          content_html: stripDocLegend(partial.content_html),
+          // The paper marker rides along with every save, even if the
+          // writer selected everything and deleted it with the text.
+          content_html: withStationery(
+            stripDocLegend(partial.content_html),
+            stationeryRef.current,
+            tintRef.current,
+          ),
         };
       }
       if (saveTimer.current) clearTimeout(saveTimer.current);
@@ -535,6 +615,7 @@ export default function EditorScreen() {
       // Count words without the view-only chips (page settings, page
       // break markers, running headers).
       const text = htmlToText(stripDocLegend(finalHtml));
+      setHasCover(COVER_RE.test(finalHtml));
       setCharCount(text.length);
       setWordCount(text.trim() ? text.trim().split(/\s+/).length : 0);
       scheduleSave({ content_html: finalHtml, content_text: text });
@@ -570,6 +651,13 @@ export default function EditorScreen() {
     },
     [isWeb],
   );
+
+  // Aa > Writing: focus mode, word goal, sprints.
+  const writingTools = useWritingTools({
+    docId: String(id ?? ""),
+    words: wordCount,
+    runScript: runEditorScript,
+  });
 
   // Selection-scoped formatters wired to the left rail dropdowns.
   const applyFamilyToSelection = useCallback(
@@ -636,11 +724,83 @@ export default function EditorScreen() {
   // brand colour, or clears any existing tint if `color` is null.
   // `strength` is a 0–1 opacity for the overlay (defaults to 0.45).
   // Backed by `setPaperTintScript`.
+  // Draw the document's paper behind every page of the editor (or take
+  // it away). Paper colours win over the reading theme so the text
+  // always reads like ink on that stationery.
+  const pushStationery = useCallback(() => {
+    if (isWeb) return;
+    const id = stationeryRef.current;
+    let cfg = "null";
+    if (id) {
+      const c = stationeryColors(id);
+      cfg = JSON.stringify({
+        id,
+        paper: tintedPaper(c.paper, tintRef.current),
+        desk: readingTheme === "dark" ? "#2B2825" : "#E4DFD6",
+        // Text keeps its own colours; only the light-on-dark reading
+        // theme is switched to dark ink so it can be read on paper.
+        ink: readingTheme === "dark" ? "#1F1B18" : null,
+      });
+    }
+    try {
+      editorRef.current?.injectJavascript?.(
+        `window.__meeStationery && window.__meeStationery(${cfg}); true;`,
+      );
+    } catch {}
+  }, [isWeb, readingTheme]);
+
+  useEffect(() => {
+    if (!doc) return;
+    const h = setTimeout(pushStationery, 300);
+    return () => clearTimeout(h);
+  }, [doc, stationeryId, pushStationery]);
+
+  // Put the whole document on a paper (or back on plain paper).
+  const applyStationery = useCallback(
+    (id: string | null) => {
+      stationeryRef.current = id;
+      setStationeryId(id);
+      latestHtml.current = withStationery(latestHtml.current, id, tintRef.current);
+      runEditorScript(
+        `window.__meeSetPaperMarker && window.__meeSetPaperMarker(${JSON.stringify(
+          id ? stationeryMarker(id, tintRef.current) : "",
+        )}); true;`,
+      );
+      pushStationery();
+      setTimeout(() => repaginateRef.current?.(), 200);
+      scheduleSave({ content_html: latestHtml.current });
+    },
+    [runEditorScript, pushStationery, scheduleSave],
+  );
+
+  // Paper tint washes the document's paper (every page, saved and
+  // exported). Old documents with an "Under" watermark get it too.
+  // Aa > Cover page > Remove: takes every cover page off the top.
+  const removeCoverPage = useCallback(() => {
+    runEditorScript(
+      `(function(){for(var i=0;i<4;i++){if(!document.querySelector('.pell-content > section.mee-cover:not(.mee-cover-frame)'))break;window.__meeRemoveCover&&window.__meeRemoveCover(0);}})(); true;`,
+    );
+    setHasCover(false);
+  }, [runEditorScript]);
+
   const applyPaperTint = useCallback(
     (color: string | null, strength?: number) => {
       runEditorScript(setPaperTintScript(color, strength ?? 0.45));
+      const tint = color ? { color: color.toUpperCase(), strength: strength ?? 0.45 } : null;
+      tintRef.current = tint;
+      setPaperTint(tint);
+      const id = stationeryRef.current;
+      if (!id) return;
+      latestHtml.current = withStationery(latestHtml.current, id, tint);
+      runEditorScript(
+        `window.__meeSetPaperMarker && window.__meeSetPaperMarker(${JSON.stringify(
+          stationeryMarker(id, tint),
+        )}); true;`,
+      );
+      pushStationery();
+      scheduleSave({ content_html: latestHtml.current });
     },
-    [runEditorScript],
+    [runEditorScript, pushStationery, scheduleSave],
   );
 
   const deleteCurrentTableRowOrCol = useCallback(
@@ -864,6 +1024,69 @@ export default function EditorScreen() {
     return false;
   };
 
+  // Documents on stationery print as framed sheets laid out in the
+  // editor (see stationery-print.ts). Returns null for plain paper,
+  // on web, or if the page could not be laid out in time.
+  const pageWaiters = useRef(new Map<string, (d: any) => void>());
+  const buildStationeryPrint = async (
+    bodyHtml: string,
+    docTitle: string,
+  ): Promise<{ html: string; pointsW: number; pointsH: number } | null> => {
+    const paperId = stationeryRef.current;
+    // Documents with a cover page use this path too, so the cover gets a
+    // whole page of its own in every export.
+    const hasCover = /<section[^>]*class="[^"]*\bmee-cover\b(?![^"]*mee-cover-frame)/i.test(bodyHtml);
+    if ((!paperId && !hasCover) || isWeb) return null;
+    const spec = sheetSpec(prefs.pageSize);
+    const c = paperId
+      ? stationeryColors(paperId)
+      : { paper: "#FFFFFF", ink: "#1C1C1A", accent: "#C9C7BE", deep: "#4D4B46" };
+    const css = stationeryContentCss({
+      fontFamily,
+      fontSize,
+      ink: "#1C1C1A",
+      deep: c.deep,
+      accent: c.accent,
+      contentH: spec.contentH,
+    });
+    const req = `st${Date.now()}`;
+    const body = composePubBody(stripStationery(bodyHtml));
+    const result = await new Promise<any>((resolve) => {
+      const timer = setTimeout(() => {
+        pageWaiters.current.delete(req);
+        resolve(null);
+      }, 12000);
+      pageWaiters.current.set(req, (d) => {
+        clearTimeout(timer);
+        resolve(d);
+      });
+      runEditorScript(
+        stationeryPaginateScript({
+          req,
+          html: body,
+          css,
+          contentW: spec.contentW,
+          contentH: spec.contentH,
+        }),
+      );
+    });
+    if (!result || !Array.isArray(result.pages) || result.pages.length === 0) return null;
+    return {
+      html: buildStationeryPrintHtml({
+        paperId,
+        pages: result.pages,
+        pageSize: prefs.pageSize,
+        title: docTitle,
+        fontFamily,
+        fontSize,
+        pageNumbers: prefs.pageNumbers,
+        tint: tintRef.current,
+      }),
+      pointsW: spec.pointsW,
+      pointsH: spec.pointsH,
+    };
+  };
+
   const runExport = async (
     format: ExportFormat,
     mode: "save" | "export",
@@ -882,8 +1105,13 @@ export default function EditorScreen() {
     try {
       // Flush pending save before export.
       if (saveTimer.current) clearTimeout(saveTimer.current);
+      const prebuilt =
+        format === "pdf" || format === "html"
+          ? await buildStationeryPrint(stripDocLegend(latestHtml.current), title)
+          : null;
       const uri = await exportDocument({
         title,
+        prebuilt: prebuilt ?? undefined,
         html: stripDocLegend(latestHtml.current),
         fontFamily,
         fontSize,
@@ -974,6 +1202,11 @@ export default function EditorScreen() {
       const bodyHtml = repeatTitle
         ? `<div class="mee-title-header">${safeTitle}</div>${cleanHtml}`
         : cleanHtml;
+      const framed = await buildStationeryPrint(bodyHtml, safeTitle);
+      if (framed) {
+        await Print.printAsync({ html: framed.html, width: framed.pointsW, height: framed.pointsH });
+        return;
+      }
       const html = renderPrintableHtml({
         html: bodyHtml,
         title: safeTitle,
@@ -1229,11 +1462,24 @@ export default function EditorScreen() {
             } catch (e) { console.log(e); }
           })();`,
         );
+        editorRef.current?.injectJavascript?.(
+          surfaceVarsScript({
+            ink: t.text,
+            muted: t.muted,
+            paper: t.bg,
+            desk: shade(t.bg, theme === "dark" ? -0.35 : -0.045),
+            accent: colors.brandPrimary,
+            second: SURFACE_SECOND,
+            fontSizePx: scaledSize,
+            lineHeight: prefs.lineSpacing,
+            dark: theme === "dark",
+          }),
+        );
       } catch {
         // WebView unavailable (web preview) — non-fatal.
       }
     },
-    [fontSize, prefs.lineSpacing],
+    [fontSize, prefs.lineSpacing, colors.brandPrimary],
   );
 
   const onPickReadingTheme = async (theme: ReadingTheme) => {
@@ -1457,6 +1703,67 @@ export default function EditorScreen() {
   const onEditorMessage = useCallback(
     (msg: { type?: string; data?: any }) => {
       if (!msg?.type) return;
+      if (msg.type === "MEE_SHEET_SIZES") {
+        const id = String(msg.data?.id ?? "");
+        const keys: string[] = Array.isArray(msg.data?.keys) ? msg.data.keys : [];
+        if (!id || id !== stationeryRef.current || keys.length === 0) return;
+        const map: Record<string, string> = {};
+        for (const k of keys.slice(0, 40)) {
+          const m = /^(\d+)x(\d+)$/.exec(k);
+          if (!m) continue;
+          const w = Math.max(40, Number(m[1]));
+          const h = Math.max(40, Number(m[2]));
+          map[k] = stationeryDataUrl(id, w, h, tintRef.current);
+        }
+        try {
+          editorRef.current?.injectJavascript?.(
+            `window.__meeSheetArt && window.__meeSheetArt(${JSON.stringify(id)}, ${JSON.stringify(map)}); true;`,
+          );
+        } catch {}
+        return;
+      }
+      if (msg.type === "MEE_ST_PAGES") {
+        const req = String(msg.data?.req ?? "");
+        const done = pageWaiters.current.get(req);
+        if (done) {
+          pageWaiters.current.delete(req);
+          done(msg.data);
+        }
+        return;
+      }
+      if (msg.type === "MEE_CARET") {
+        const top = Number(msg.data?.top ?? -1);
+        const bottom = Number(msg.data?.bottom ?? -1);
+        caretRef.current = top >= 0 ? { top, bottom } : null;
+        setPageFocused(top >= 0);
+        setCaretInTable(!!msg.data?.inTable);
+        keepCaretVisibleRef.current?.();
+        return;
+      }
+      if (msg.type === "MEE_REMOVE_COVER") {
+        const index = Number(msg.data?.index ?? -1);
+        const kind = String(msg.data?.kind ?? "cover page");
+        if (index < 0) return;
+        Alert.alert(
+          kind === "paper" ? "Remove this paper?" : "Remove the cover page?",
+          "The rest of your document stays as it is. You can undo with the undo button.",
+          [
+            { text: "Keep it", style: "cancel" },
+            {
+              text: "Remove",
+              style: "destructive",
+              onPress: () => {
+                try {
+                  editorRef.current?.injectJavascript?.(
+                    `window.__meeRemoveCover && window.__meeRemoveCover(${index}); true;`,
+                  );
+                } catch {}
+              },
+            },
+          ],
+        );
+        return;
+      }
       if (msg.type === "MEE_SCROLL_TO") {
         const y = Number(msg.data?.y ?? 0);
         const target = Math.max(0, paperYRef.current + y * pageScaleRef.current - 90);
@@ -1472,6 +1779,49 @@ export default function EditorScreen() {
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
+
+  // Keep the line being typed comfortably above the keyboard (and
+  // below the top bar). The page is a WebView that can't scroll itself,
+  // so the outer ScrollView follows the caret: when it drifts into the
+  // bottom quarter of what's visible, glide it back up to about 60%.
+  const keepCaretVisible = useCallback(
+    (force?: boolean) => {
+      const caret = caretRef.current;
+      const vh = viewportHRef.current;
+      if (!caret || !vh || isWeb) return;
+      if (!keyboardVisibleRef.current && !force) return;
+      // 14 = the paper card's top padding above the WebView.
+      const base = paperYRef.current + 14;
+      const s = pageScaleRef.current;
+      const top = base + caret.top * s;
+      const bottom = base + caret.bottom * s;
+      const viewTop = scrollY.value;
+      const viewBottom = viewTop + vh;
+      let target: number | null = null;
+      if (bottom > viewBottom - Math.max(56, vh * 0.22)) {
+        target = bottom - vh * 0.6;
+      } else if (top < viewTop + 24) {
+        target = top - Math.min(140, vh * 0.25);
+      }
+      if (target === null) return;
+      (scrollRef.current as any)?.scrollTo?.({ y: Math.max(0, target), animated: true });
+    },
+    [isWeb, scrollRef, scrollY],
+  );
+  useEffect(() => {
+    keepCaretVisibleRef.current = keepCaretVisible;
+  }, [keepCaretVisible]);
+
+  const runTableOp = useCallback(
+    (op: TableOp) => {
+      try {
+        editorRef.current?.injectJavascript?.(
+          `window.__meeTable && window.__meeTable(${JSON.stringify(op)}); true;`,
+        );
+      } catch {}
+    },
     [],
   );
 
@@ -1561,10 +1911,14 @@ export default function EditorScreen() {
     setShowTableModal(false);
     const r = Math.max(1, Math.min(rows, 8));
     const c = Math.max(1, Math.min(cols, 6));
+    // Inline borders/tint stay so exports and prints keep the grid;
+    // the editor's own stylesheet handles fit and spacing on screen.
     const cell = (tag: "th" | "td", content: string) =>
-      `<${tag} style="border:1px solid #C9C7BE;padding:6px 8px;min-width:60px;">${content}</${tag}>`;
-    let html = `<table style="border-collapse:collapse;margin:8px 0;"><thead><tr>`;
-    for (let j = 0; j < c; j++) html += cell("th", `Header ${j + 1}`);
+      tag === "th"
+        ? `<th style="border:1px solid #D6D0C4;padding:6px 8px;background:#F2EEE7;text-align:left;">${content}</th>`
+        : `<td style="border:1px solid #D6D0C4;padding:6px 8px;">${content}</td>`;
+    let html = `<table style="border-collapse:collapse;width:100%;margin:8px 0;"><thead><tr>`;
+    for (let j = 0; j < c; j++) html += cell("th", `Column ${j + 1}`);
     html += `</tr></thead><tbody>`;
     for (let i = 0; i < r - 1; i++) {
       html += "<tr>";
@@ -1590,81 +1944,12 @@ export default function EditorScreen() {
     }, 300);
   };
 
-  // Custom initial CSS for the editor body — paper look with the chosen font.
-  const initialCss = useMemo(
-    () => `
-      @import url("${googleFontCssUrl(fontFamily)}");
-      html, body { background: #FDFCF8; }
-      body {
-        font-family: "${fontFamily}", -apple-system, Georgia, serif;
-        font-size: ${fontSize}px;
-        color: #1C1C1A;
-        line-height: ${prefs.lineSpacing};
-        padding: 12px 4px 60px;
-        /* Scroll-pad: half a viewport of cross-hatched runway below
-           the written content so the keyboard can rise without
-           hiding the last line. The ::after pseudo-element is the
-           visible marker; the real scroll height comes from the
-           padding-bottom reserved on the body. */
-        padding-bottom: 55vh;
-      }
-      body::after {
-        content: "— SCROLL RUNWAY · KEYBOARD ROOM —";
-        display: block;
-        margin: 32px -4px 0;
-        padding: 36px 20px;
-        min-height: 48vh;
-        text-align: center;
-        font-family: -apple-system, system-ui, sans-serif;
-        font-size: 10px;
-        letter-spacing: 2px;
-        font-weight: 800;
-        color: rgba(0,0,0,0.32);
-        background:
-          repeating-linear-gradient(
-            45deg,
-            transparent 0,
-            transparent 12px,
-            rgba(0,0,0,0.045) 12px,
-            rgba(0,0,0,0.045) 13px
-          );
-        border-top: 1px dashed rgba(0,0,0,0.18);
-        pointer-events: none;
-      }
-      h1, h2, h3 { color: #1C1C1A; margin: 0.6em 0 0.3em; }
-      h1 { font-size: 1.9em; }
-      h2 { font-size: 1.5em; }
-      h3 { font-size: 1.2em; }
-      p { margin: 0.4em 0; }
-      blockquote {
-        border-left: 3px solid #C9C7BE;
-        padding-left: 12px;
-        color: #4D4B46;
-        margin: 0.4em 0;
-      }
-      ul, ol { padding-left: 24px; }
-
-      /* Cover sections — DON'T cap them to a full screen; let them
-         shrink to their actual content height so the body doesn't
-         get pushed into dead space. The old 100vh (full viewport) is
-         neutralised; the natural padding + content height is what you
-         see in the editor. Print/export still honour page-break-after
-         for a real page break. */
-      section.mee-cover,
-      section.mee-cover-frame,
-      section.mee-cover-option {
-        min-height: 0 !important;
-      }
-
-      /* Pagination visuals (page break dividers, width lock, running
-         header, per-page footnote blocks, density scopes, legend chip)
-         live in the editor-paginator module so they can evolve
-         without touching this file. */
-      ${PAGINATOR_CSS}
-    `,
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [], // Only apply once at mount; live changes go via injectJavascript above.
-  );
+  // The page's stylesheet. It goes to pell as `cssText` (a real
+  // top-level <style>): `contentCSSText` is pasted inside a
+  // `.pell-content { }` block, where body/@import rules never applied.
+  // Theme colours and sizes arrive later as CSS variables
+  // (applyReadingTheme); the font via applyFontToSurface.
+  const surfaceCss = WRITING_SURFACE_CSS + PAGINATOR_CSS;
 
   // Memoised toggle list for the More menu (VIEW section). Declared BEFORE
   // the early-return below so React's hook-order stays stable between the
@@ -1675,16 +1960,8 @@ export default function EditorScreen() {
       { key: "toolbar", label: t("editor.moreMenu.toolbar"), hint: t("editor.moreMenu.toolbarHint"), value: showToolbar, set: setShowToolbar },
       { key: "font", label: t("editor.moreMenu.fontPill"), hint: t("editor.moreMenu.fontPillHint"), value: showFontSelectorPill, set: setShowFontSelectorPill },
       { key: "guides", label: t("editor.moreMenu.guides"), hint: t("editor.moreMenu.guidesHint"), value: showGuides, set: setShowGuides },
-      {
-        key: "width-lock",
-        label: "Page width lock",
-        hint:
-          "Clamp the editor to the physical page width so lines wrap exactly as they will in print.",
-        value: prefs.pageWidthLock,
-        set: prefs.setPageWidthLock,
-      },
     ],
-    [t, showWordCount, showToolbar, showFontSelectorPill, showGuides, prefs.pageWidthLock, prefs.setPageWidthLock],
+    [t, showWordCount, showToolbar, showFontSelectorPill, showGuides],
   );
 
   // Translated "Saved · Xs ago" label — the hook owns the 5s timer
@@ -1720,7 +1997,14 @@ export default function EditorScreen() {
               <Animated.View
                 style={[
                   styles.editorPaper,
-                  !isWeb && [styles.paperCard, { backgroundColor: themeSpec.bg }],
+                  !isWeb && [
+                    styles.paperCard,
+                    {
+                      backgroundColor: stationeryId
+                        ? readingTheme === "dark" ? "#2B2825" : "#E4DFD6"
+                        : themeSpec.bg,
+                    },
+                  ],
                   paperAnimatedStyle,
                 ]}
                 onLayout={(e) => {
@@ -1786,13 +2070,28 @@ export default function EditorScreen() {
                       try {
                         editorRef.current?.injectJavascript?.(HEIGHT_WATCH_SCRIPT);
                       } catch {}
+                      try {
+                        editorRef.current?.injectJavascript?.(SURFACE_SCRIPT);
+                      } catch {}
+                      try {
+                        editorRef.current?.injectJavascript?.(STATIONERY_SCRIPT);
+                      } catch {}
+                      applyReadingTheme(readingTheme);
+                      pushStationery();
                     }}
                     editorStyle={{
                       backgroundColor: themeSpec.bg,
                       color: themeSpec.text,
-                      placeholderColor: "#827F76",
-                      contentCSSText: initialCss,
+                      placeholderColor: themeSpec.muted,
+                      caretColor: colors.brandPrimary,
+                      cssText: surfaceCss,
                     }}
+                    // Real paragraphs (not bare <div>s) so spacing,
+                    // export and headings behave; phone-keyboard
+                    // comforts a writing app needs.
+                    defaultParagraphSeparator="p"
+                    autoCapitalize="sentences"
+                    autoCorrect={true}
                     style={styles.richEditor}
                   />
                 )}
@@ -1801,14 +2100,28 @@ export default function EditorScreen() {
   );
 
   return (
-    <View style={[styles.container, { backgroundColor: appBg, paddingTop: insets.top }]}>
+    <View
+      style={[
+        styles.container,
+        {
+          backgroundColor: appBg,
+          paddingTop: insets.top,
+          // Landscape notch / rounded corners.
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
+      ]}
+    >
       {/* Transient toast — surfaces the file path after Save-as / Export. */}
       <Toast
         message={toastMsg}
         onDismiss={() => setToastMsg(null)}
         topInset={insets.top}
       />
-      {/* Header: tapping any empty part of it also closes the keyboard. */}
+      {/* Header: tapping any empty part of it also closes the keyboard.
+          Folds away while writing on a phone held sideways. */}
+      {compactLandscape && keyboardVisible && pageFocused ? null : (
+      <Animated.View entering={FadeIn.duration(180)}>
       <Pressable onPress={dismissKeyboard} accessible={false}>
         <EditorTopBar
           title={title}
@@ -1847,6 +2160,8 @@ export default function EditorScreen() {
           />
         ) : null}
       </Pressable>
+      </Animated.View>
+      )}
 
       {showFindReplace && !READING_THEMES[readingTheme].hideChrome ? (
         <View style={styles.findBar} testID="editor-find-bar">
@@ -1898,7 +2213,9 @@ export default function EditorScreen() {
       ) : null}
 
       <KeyboardAvoidingView
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
+        // Android draws edge to edge (SDK 58), so the window no longer
+        // shrinks for the keyboard: pad on both platforms.
+        behavior="padding"
         style={{ flex: 1 }}
         keyboardVerticalOffset={0}
       >
@@ -1961,7 +2278,13 @@ export default function EditorScreen() {
         />
         <View
           style={{ flex: 1, position: "relative" }}
-          onLayout={(e) => setViewportH(e.nativeEvent.layout.height)}
+          onLayout={(e) => {
+            viewportHRef.current = e.nativeEvent.layout.height;
+            setViewportH(e.nativeEvent.layout.height);
+            // The page area shrinks when the keyboard or table bar
+            // appears: re-check that the caret is still in view.
+            keepCaretVisibleRef.current?.();
+          }}
         >
           {isWeb ? (
           <ScrollView
@@ -2011,10 +2334,11 @@ export default function EditorScreen() {
               scrollY={scrollY}
               viewportH={viewportH}
               contentH={contentH}
-              headings={railHeadings}
-              pageBreaks={railPages}
+              // A clean rail: no tick lines across it (derek, 16 Dec).
+              headings={NO_RAIL_MARKS}
+              pageBreaks={NO_RAIL_PAGES}
               ink={READING_THEMES[readingTheme].text}
-              accent="#EA580C"
+              accent={mee.orange}
             />
           ) : null}
 
@@ -2030,7 +2354,14 @@ export default function EditorScreen() {
             onImportTemplate={importTemplateAt}
             onImportHtml={importRawHtmlAt}
             onApplyPaperTint={applyPaperTint}
+            stationeryId={stationeryId}
+            onApplyStationery={applyStationery}
+            hasCover={hasCover}
+            onRemoveCover={removeCoverPage}
+            paperTint={paperTint}
+            writing={writingTools}
           />
+          <WritingPill tools={writingTools} />
 
           {/* Zoom indicator — only visible once the paper has been scaled */}
           {pageScale !== 1 ? (
@@ -2112,6 +2443,8 @@ export default function EditorScreen() {
             <EditorFormatDock
               editorRef={editorRef}
               keyboardVisible={keyboardVisible}
+              tableActive={caretInTable}
+              onTableAction={runTableOp}
               onHideKeyboard={dismissKeyboard}
               onInsertTable={() => openAfterKeyboard(openTableGuarded)}
               tableLocked={!ent.has("tables")}

@@ -12,8 +12,9 @@
 
 import Feather from "@react-native-vector-icons/feather";
 import { useQuery } from "@tanstack/react-query";
+import { useLocalSearchParams } from "expo-router";
 import { useBottomTabBarHeight } from "expo-router/build/react-navigation/bottom-tabs";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -28,6 +29,24 @@ import {
   View,
 } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
+import {
+  Gesture,
+  GestureDetector,
+  GestureHandlerRootView,
+} from "react-native-gesture-handler";
+import Animated, {
+  runOnJS,
+  useAnimatedRef,
+  useAnimatedScrollHandler,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from "react-native-reanimated";
+import {
+  EditorScrollRail,
+  type RailHeading,
+} from "@/src/components/editor/editor-scroll-rail";
 import { TIER_INFO, type Tier } from "@/src/lib/iap";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -62,9 +81,9 @@ import {
   type CoverConfig,
   type CoverOrientation,
 } from "@/src/lib/writer-prefs";
-import { makeStyles, spacing, useTheme } from "@/src/theme";
+import { makeStyles, mee, spacing, tierStyles, useTheme } from "@/src/theme";
 import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
-import { AppFlatList as FlatList } from "@/src/components/app-flat-list";
+import { StepEyebrow } from "@/src/components/step-eyebrow";
 
 // react-native-webview isn't available on the react-native-web build,
 // so we import it lazily and only render it on native. On web we fall
@@ -99,11 +118,9 @@ type CoverListItem = {
 // removed: every cover is still one tap away (swatch → preview →
 // Customise opens the same editor as before).
 
-const C_ORANGE = "#EA580C";
 const C_INK = "#1C1917";
 const C_MUTED = "#78716C";
 const C_CARD = "#FFFFFF";
-const C_TINT = "#FFEDD5";
 const C_SHADOW = {
   shadowColor: "#7C2D12",
   shadowOpacity: 0.07,
@@ -158,7 +175,7 @@ const CoverThumb = memo(function CoverThumb({ id }: { id: string }) {
   if (!html) {
     return (
       <View style={cs.thumbLoading}>
-        <ActivityIndicator color={C_ORANGE} />
+        <ActivityIndicator accessibilityLabel="Loading" color={mee.orange} />
       </View>
     );
   }
@@ -220,7 +237,7 @@ function KindCard({
 
       <View style={{ flex: 1, minWidth: 0 }}>
         <View style={cs.kindTop}>
-          <Feather name={kind.icon as any} size={14} color={C_ORANGE} />
+          <Feather name={kind.icon as any} size={14} color={mee.orange} />
           <Text style={cs.kindName} numberOfLines={1}>
             {kind.name}
           </Text>
@@ -249,6 +266,8 @@ function KindCard({
                 hitSlop={4}
                 style={[cs.swatch, on && cs.swatchOn]}
                 testID={`cover-style-${s.id}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
                 accessibilityLabel={`${kind.name} ${styleLabel(s)}`}
               >
                 <View style={[cs.swatchFill, { backgroundColor: sw.bg }]}>
@@ -286,10 +305,10 @@ function KindCard({
           <Feather
             name="sliders"
             size={13}
-            color={shown.id === chosenId ? C_ORANGE : "#fff"}
+            color={shown.id === chosenId ? mee.orange : "#fff"}
           />
           <Text
-            style={[cs.useText, shown.id === chosenId && { color: C_ORANGE }]}
+            style={[cs.useText, shown.id === chosenId && { color: mee.orange }]}
           >
             {shown.id === chosenId ? "Edit this cover" : "Customise & use"}
           </Text>
@@ -372,10 +391,51 @@ export default function CoverOptionsScreen() {
 
   const contentW = Math.min(winW - insets.left - insets.right, 760);
 
+  // Thin scroll rail (same as Documents / Fonts / Drive), with a tick per kind.
+  const listRef = useAnimatedRef<Animated.FlatList<CoverKind>>();
+  const scrollY = useSharedValue(0);
+  const onScroll = useAnimatedScrollHandler({
+    onScroll: (e) => {
+      scrollY.value = e.contentOffset.y;
+    },
+  });
+  const [viewportH, setViewportH] = useState(0);
+  const [contentH, setContentH] = useState(0);
+  const [headerH, setHeaderH] = useState(0);
+  const [cardH, setCardH] = useState<Record<string, number>>({});
+
+  // Drive's Cover shortcut lands here with ?focus=current: open the
+  // cover in use straight in its editor, or jump to the styles when
+  // there is none yet. k changes per tap so repeat taps work.
+  const params = useLocalSearchParams<{ focus?: string; k?: string }>();
+  const handledFocus = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (params.focus !== "current" || !params.k || isLoading) return;
+    if (handledFocus.current === params.k) return;
+    handledFocus.current = params.k;
+    setKindFilter("all");
+    if (selectedCover) {
+      openEditor(selectedCover.id);
+    } else if (photoCover) {
+      setStudioOpen(true);
+    } else if (headerH > 0) {
+      listRef.current?.scrollToOffset({ offset: headerH - 8, animated: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.focus, params.k, isLoading, headerH]);
+  const railHeadings = useMemo<RailHeading[]>(() => {
+    let y = headerH;
+    return shownKinds.map((k) => {
+      const h = { y, level: 1, text: k.name };
+      y += (cardH[k.key] ?? 200) + 12;
+      return h;
+    });
+  }, [shownKinds, cardH, headerH]);
+
   const header = (
-    <View>
+    <View onLayout={(e) => setHeaderH(e.nativeEvent.layout.height)}>
       <View style={cs.hero}>
-        <Text style={cs.eyebrow}>STEP 4 · OPTIONAL</Text>
+        <StepEyebrow step={4} label="Optional" />
         <Text style={cs.title}>Covers</Text>
         <Text style={[cs.lede, short && { display: "none" }]}>
           A title page for the front of your next document. Every cover is free
@@ -386,7 +446,7 @@ export default function CoverOptionsScreen() {
       {/* Your cover: what's in use, with edit / remove / skip */}
       <View style={cs.current}>
         <LinearGradient
-          colors={["#FB923C", "#EA580C", "#C2410C"]}
+          colors={[mee.orangeLight, mee.orange, mee.orangeDeep]}
           locations={[0, 0.6, 1]}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
@@ -416,7 +476,7 @@ export default function CoverOptionsScreen() {
             style={cs.currentBtn}
             testID="cover-current-edit"
           >
-            <Feather name="sliders" size={14} color={C_ORANGE} />
+            <Feather name="sliders" size={14} color={mee.orange} />
             <Text style={cs.currentBtnText}>Edit</Text>
           </Pressable>
         ) : null}
@@ -448,7 +508,7 @@ export default function CoverOptionsScreen() {
             <Feather
               name={prefs.coverStepDone ? "check-circle" : "skip-forward"}
               size={14}
-              color={C_ORANGE}
+              color={mee.orange}
             />
             <Text style={cs.currentBtnText}>
               {prefs.coverStepDone ? "Done" : "Skip"}
@@ -477,7 +537,7 @@ export default function CoverOptionsScreen() {
             Turn any photo into a full-page cover with your title.
           </Text>
         </View>
-        <Feather name="arrow-right" size={18} color="#FDBA74" />
+        <Feather name="arrow-right" size={18} color={mee.orangeGlow} />
       </Pressable>
 
       {/* Kind filter */}
@@ -524,32 +584,62 @@ export default function CoverOptionsScreen() {
 
       {isLoading ? (
         <View style={cs.center}>
-          <ActivityIndicator color={C_ORANGE} />
+          <ActivityIndicator accessibilityLabel="Loading" color={mee.orange} />
         </View>
       ) : (
-        <FlatList
-          data={shownKinds}
-          keyExtractor={(k) => k.key}
-          renderItem={({ item }) => (
-            <KindCard
-              kind={item}
-              chosenId={prefs.coverOptionId}
-              onOpen={openEditor}
-            />
-          )}
-          extraData={prefs.coverOptionId}
-          style={{ alignSelf: "center", width: contentW }}
-          contentContainerStyle={{
-            paddingBottom: 24 + tabBarHeight + bottomChrome,
-          }}
-          ListHeaderComponent={header}
-          ListEmptyComponent={
-            <View style={cs.center}>
-              <Text style={cs.lede}>No cover options available right now.</Text>
-            </View>
-          }
-          testID="cover-options-list"
-        />
+        <View style={{ flex: 1 }}>
+          <Animated.FlatList
+            ref={listRef}
+            onScroll={onScroll}
+            scrollEventThrottle={16}
+            showsVerticalScrollIndicator={false}
+            onLayout={(e) => setViewportH(e.nativeEvent.layout.height)}
+            onContentSizeChange={(_w: number, h: number) => setContentH(h)}
+            data={shownKinds}
+            keyExtractor={(k) => k.key}
+            renderItem={({ item }) => (
+              <View
+                onLayout={(e) => {
+                  const h = e.nativeEvent.layout.height;
+                  setCardH((m) =>
+                    m[item.key] === h ? m : { ...m, [item.key]: h },
+                  );
+                }}
+              >
+                <KindCard
+                  kind={item}
+                  chosenId={prefs.coverOptionId}
+                  onOpen={openEditor}
+                />
+              </View>
+            )}
+            extraData={prefs.coverOptionId}
+            style={{ alignSelf: "center", width: contentW }}
+            contentContainerStyle={{
+              paddingBottom: 24 + tabBarHeight + bottomChrome,
+            }}
+            ListHeaderComponent={header}
+            ListEmptyComponent={
+              <View style={cs.center}>
+                <Text style={cs.lede}>
+                  No cover options available right now.
+                </Text>
+              </View>
+            }
+            testID="cover-options-list"
+          />
+          <EditorScrollRail
+            scrollRef={listRef}
+            showTicks={false}
+            alwaysVisible
+            scrollY={scrollY}
+            viewportH={viewportH}
+            contentH={contentH}
+            headings={railHeadings}
+            pageBreaks={[]}
+            accent={mee.orange}
+          />
+        </View>
       )}
 
       <CoverEditor
@@ -567,7 +657,7 @@ export default function CoverOptionsScreen() {
   );
 }
 
-const cs = StyleSheet.create({
+const cs = tierStyles(() => ({
   container: { flex: 1 },
   center: { padding: 40, alignItems: "center", justifyContent: "center" },
   hero: {
@@ -575,12 +665,6 @@ const cs = StyleSheet.create({
     paddingRight: 28,
     paddingTop: 14,
     paddingBottom: 12,
-  },
-  eyebrow: {
-    color: C_ORANGE,
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 2,
   },
   title: {
     color: C_INK,
@@ -592,8 +676,7 @@ const cs = StyleSheet.create({
   lede: { color: C_MUTED, fontSize: 14, lineHeight: 20, marginTop: 4 },
 
   current: {
-    marginLeft: 20,
-    marginRight: 28,
+    marginHorizontal: 20,
     borderRadius: 22,
     overflow: "hidden",
     flexDirection: "row",
@@ -602,7 +685,7 @@ const cs = StyleSheet.create({
     paddingVertical: 14,
     paddingLeft: 16,
     paddingRight: 12,
-    shadowColor: C_ORANGE,
+    shadowColor: mee.orange,
     shadowOpacity: 0.3,
     shadowRadius: 14,
     shadowOffset: { width: 0, height: 6 },
@@ -634,7 +717,7 @@ const cs = StyleSheet.create({
     borderRadius: 18,
     backgroundColor: "#fff",
   },
-  currentBtnText: { color: C_ORANGE, fontSize: 13, fontWeight: "800" },
+  currentBtnText: { color: mee.orange, fontSize: 13, fontWeight: "800" },
   currentBtnGhost: {
     width: 36,
     height: 36,
@@ -647,8 +730,7 @@ const cs = StyleSheet.create({
   },
 
   studio: {
-    marginLeft: 20,
-    marginRight: 28,
+    marginHorizontal: 20,
     marginTop: 12,
     borderRadius: 18,
     flexDirection: "row",
@@ -663,12 +745,12 @@ const cs = StyleSheet.create({
     borderRadius: 13,
     alignItems: "center",
     justifyContent: "center",
-    backgroundColor: C_ORANGE,
+    backgroundColor: mee.orange,
   },
   studioTitle: { color: "#fff", fontSize: 15, fontWeight: "800" },
   studioHint: { color: "rgba(255,255,255,0.65)", fontSize: 12, marginTop: 2 },
   newBadge: {
-    backgroundColor: "#FDBA74",
+    backgroundColor: mee.orangeGlow,
     borderRadius: 6,
     paddingHorizontal: 5,
     paddingVertical: 1,
@@ -696,7 +778,7 @@ const cs = StyleSheet.create({
   chipText: { color: C_INK, fontSize: 13, fontWeight: "700" },
   chipTextOn: { color: "#fff" },
   chipCount: { color: C_MUTED, fontSize: 12, fontWeight: "700" },
-  chipCountOn: { color: "#FDBA74" },
+  chipCountOn: { color: mee.orangeGlow },
   sectionLabel: {
     color: C_MUTED,
     fontSize: 10.5,
@@ -708,8 +790,7 @@ const cs = StyleSheet.create({
   },
 
   kind: {
-    marginLeft: 20,
-    marginRight: 28,
+    marginHorizontal: 20,
     marginBottom: 12,
     padding: 12,
     gap: 14,
@@ -720,7 +801,7 @@ const cs = StyleSheet.create({
     borderColor: "rgba(28,25,23,0.05)",
     ...C_SHADOW,
   },
-  kindInUse: { borderColor: C_ORANGE, backgroundColor: "#FFFBF7" },
+  kindInUse: { borderColor: mee.orange, backgroundColor: mee.orangeWash },
   thumb: {
     width: THUMB_W,
     height: THUMB_H,
@@ -737,7 +818,7 @@ const cs = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 3,
-    backgroundColor: C_ORANGE,
+    backgroundColor: mee.orange,
     borderRadius: 8,
     paddingHorizontal: 6,
     paddingVertical: 2,
@@ -759,7 +840,7 @@ const cs = StyleSheet.create({
     borderWidth: 2,
     borderColor: "transparent",
   },
-  swatchOn: { borderColor: C_ORANGE },
+  swatchOn: { borderColor: mee.orange },
   swatchFill: {
     flex: 1,
     borderRadius: 12,
@@ -777,7 +858,7 @@ const cs = StyleSheet.create({
     width: 14,
     height: 14,
     borderRadius: 7,
-    backgroundColor: C_ORANGE,
+    backgroundColor: mee.orange,
     alignItems: "center",
     justifyContent: "center",
     borderWidth: 1.5,
@@ -793,11 +874,11 @@ const cs = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 6,
-    backgroundColor: C_ORANGE,
+    backgroundColor: mee.orange,
   },
-  useBtnGhost: { backgroundColor: C_TINT },
+  useBtnGhost: { backgroundColor: mee.orangeTint },
   useText: { color: "#fff", fontSize: 13, fontWeight: "800" },
-});
+}));
 
 // ---------------------------------------------------------------------
 // Cover editor modal — the customisation panel.
@@ -818,6 +899,29 @@ function CoverEditor({
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const prefs = useWriterPrefs();
+
+  // Swipe down on the header / handle to close, like a native sheet.
+  const dragY = useSharedValue(0);
+  useEffect(() => {
+    if (visible) dragY.value = 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visible]);
+  const dragStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: dragY.value }],
+  }));
+  const pan = Gesture.Pan()
+    .activeOffsetY(6)
+    .onUpdate((e) => {
+      dragY.value = Math.max(0, e.translationY);
+    })
+    .onEnd((e) => {
+      if (dragY.value > 110 || e.velocityY > 900) {
+        dragY.value = withTiming(900, { duration: 180 });
+        runOnJS(onClose)();
+      } else {
+        dragY.value = withSpring(0, { damping: 18, stiffness: 220 });
+      }
+    });
 
   const { data: full } = useQuery({
     queryKey: ["template", coverId],
@@ -979,345 +1083,394 @@ function CoverEditor({
       animationType="slide"
       onRequestClose={onClose}
     >
-      <Pressable style={styles.editorBackdrop} onPress={onClose}>
-        <Pressable
-          style={[
-            styles.editorSheet,
-            { paddingBottom: Math.max(insets.bottom, spacing.lg) },
-          ]}
-          onPress={() => {}}
-        >
-          <View style={styles.editorHead}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.editorEyebrow}>COVER OPTION</Text>
-              <Text style={styles.editorTitle}>
-                {cover?.name ?? "Customise"}
-              </Text>
-            </View>
-            <TouchableOpacity
-              onPress={resetConfig}
-              hitSlop={12}
-              style={styles.headResetBtn}
-              testID="cover-editor-reset"
-            >
-              <Feather name="rotate-ccw" size={13} color={colors.muted} />
-              <Text style={styles.headResetText}>Reset</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              onPress={onClose}
-              hitSlop={12}
-              style={{ marginLeft: 12 }}
-            >
-              <Feather name="x" size={22} color={colors.onSurface} />
-            </TouchableOpacity>
-          </View>
-
-          <KeyboardAwareScrollView
-            style={{ flexGrow: 1, flexShrink: 1 }}
-            contentContainerStyle={{ paddingBottom: spacing.lg }}
-            keyboardShouldPersistTaps="handled"
-            // Push the focused input ~24pt above the keyboard so the
-            // writer can still see the label + a line of breathing room
-            // while typing.
-            bottomOffset={24}
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <Pressable style={styles.editorBackdrop} onPress={onClose}>
+          <Animated.View
+            style={[{ maxHeight: "94%", width: "100%" }, dragStyle]}
           >
-            {/* Preview */}
-            <View style={styles.previewFrame}>
-              {previewHtml && WebViewImpl ? (
-                <WebViewImpl
-                  originWhitelist={["*"]}
-                  source={{ html: previewHtml }}
-                  style={styles.preview}
-                  scrollEnabled={false}
-                />
-              ) : previewHtml ? (
-                <WebPreview config={config} coverName={cover?.name ?? ""} />
-              ) : (
-                <View style={styles.previewLoading}>
-                  <ActivityIndicator color={colors.brandPrimary} />
+            <Pressable
+              style={[
+                styles.editorSheet,
+                {
+                  maxHeight: "100%",
+                  paddingBottom: Math.max(insets.bottom, spacing.lg),
+                },
+              ]}
+              onPress={() => {}}
+            >
+              <GestureDetector gesture={pan}>
+                <View testID="cover-editor-grab">
+                  <View style={styles.editorHandle} />
+                  <View style={styles.editorHead}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.editorEyebrow}>COVER OPTION</Text>
+                      <Text style={styles.editorTitle}>
+                        {cover?.name ?? "Customise"}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={resetConfig}
+                      hitSlop={12}
+                      style={styles.headResetBtn}
+                      testID="cover-editor-reset"
+                    >
+                      <Feather
+                        name="rotate-ccw"
+                        size={13}
+                        color={colors.muted}
+                      />
+                      <Text style={styles.headResetText}>Reset</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={onClose}
+                      hitSlop={12}
+                      style={{ marginLeft: 12 }}
+                    >
+                      <Feather name="x" size={22} color={colors.onSurface} />
+                    </TouchableOpacity>
+                  </View>
                 </View>
-              )}
-            </View>
+              </GestureDetector>
 
-            {/* Orientation */}
-            <Text style={styles.groupLabel}>ORIENTATION</Text>
-            {coverRepeatsOnEveryPage(coverId) ? (
-              <View style={styles.repeatBanner} testID="cover-repeat-banner">
-                <Feather name="layers" size={12} color={colors.brandPrimary} />
-                <Text style={styles.repeatBannerText}>
-                  This cover&apos;s palette repeats as a subtle frame on every
-                  page — perfect for résumés and cover letters.
-                </Text>
-              </View>
-            ) : null}
-            <View style={styles.segmentRow}>
-              {(["portrait", "landscape"] as CoverOrientation[]).map((o) => {
-                const active = config.orientation === o;
-                return (
-                  <TouchableOpacity
-                    key={o}
-                    style={[styles.segment, active && styles.segmentActive]}
-                    onPress={() => setOrientation(o)}
-                    testID={`cover-orient-${o}`}
+              <KeyboardAwareScrollView
+                style={{ flexGrow: 1, flexShrink: 1 }}
+                contentContainerStyle={{ paddingBottom: spacing.lg }}
+                keyboardShouldPersistTaps="handled"
+                // Push the focused input ~24pt above the keyboard so the
+                // writer can still see the label + a line of breathing room
+                // while typing.
+                bottomOffset={24}
+              >
+                {/* Preview */}
+                <View style={styles.previewFrame}>
+                  {previewHtml && WebViewImpl ? (
+                    <WebViewImpl
+                      originWhitelist={["*"]}
+                      source={{ html: previewHtml }}
+                      style={styles.preview}
+                      scrollEnabled={false}
+                    />
+                  ) : previewHtml ? (
+                    <WebPreview config={config} coverName={cover?.name ?? ""} />
+                  ) : (
+                    <View style={styles.previewLoading}>
+                      <ActivityIndicator accessibilityLabel="Loading" color={colors.brandPrimary} />
+                    </View>
+                  )}
+                </View>
+
+                {/* Orientation */}
+                <Text style={styles.groupLabel}>ORIENTATION</Text>
+                {coverRepeatsOnEveryPage(coverId) ? (
+                  <View
+                    style={styles.repeatBanner}
+                    testID="cover-repeat-banner"
                   >
                     <Feather
-                      name={o === "portrait" ? "smartphone" : "tablet"}
-                      size={14}
-                      color={active ? colors.onBrandPrimary : colors.onSurface}
-                      style={
-                        o === "landscape"
-                          ? { transform: [{ rotate: "-90deg" }] }
-                          : undefined
-                      }
+                      name="layers"
+                      size={12}
+                      color={colors.brandPrimary}
                     />
-                    <Text
-                      style={[
-                        styles.segmentText,
-                        active && styles.segmentTextActive,
-                      ]}
-                    >
-                      {o === "portrait" ? "Portrait" : "Landscape"}
+                    <Text style={styles.repeatBannerText}>
+                      This cover&apos;s palette repeats as a subtle frame on
+                      every page — perfect for résumés and cover letters.
                     </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
+                  </View>
+                ) : null}
+                <View style={styles.segmentRow}>
+                  {(["portrait", "landscape"] as CoverOrientation[]).map(
+                    (o) => {
+                      const active = config.orientation === o;
+                      return (
+                        <TouchableOpacity
+                          key={o}
+                          style={[
+                            styles.segment,
+                            active && styles.segmentActive,
+                          ]}
+                          onPress={() => setOrientation(o)}
+                          testID={`cover-orient-${o}`}
+                        >
+                          <Feather
+                            name={o === "portrait" ? "smartphone" : "tablet"}
+                            size={14}
+                            color={
+                              active ? colors.onBrandPrimary : colors.onSurface
+                            }
+                            style={
+                              o === "landscape"
+                                ? { transform: [{ rotate: "-90deg" }] }
+                                : undefined
+                            }
+                          />
+                          <Text
+                            style={[
+                              styles.segmentText,
+                              active && styles.segmentTextActive,
+                            ]}
+                          >
+                            {o === "portrait" ? "Portrait" : "Landscape"}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    },
+                  )}
+                </View>
 
-            {/* Palette */}
-            <Text style={styles.groupLabel}>PALETTE</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ paddingHorizontal: spacing.xl }}
-            >
-              {/* All colours: first, so it is seen without scrolling. */}
-              <MoreColoursTile
-                open={gridOpen}
-                active={hasCustomColours}
-                onPress={() => setGridOpen((o) => !o)}
-              />
-              {COVER_PALETTES.map((p) => {
-                const active = activePaletteKey === p.key;
-                return (
-                  <TouchableOpacity
-                    key={p.key}
-                    style={[styles.swatch, active && styles.swatchActive]}
-                    onPress={() => applyPalette(p)}
-                    testID={`cover-palette-${p.key}`}
-                  >
-                    <View style={[styles.swatchDot, { backgroundColor: p.bg }]}>
-                      <View
-                        style={[styles.swatchInk, { backgroundColor: p.ink }]}
-                      />
-                      <View
+                {/* Palette */}
+                <Text style={styles.groupLabel}>PALETTE</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: spacing.xl }}
+                >
+                  {/* All colours: first, so it is seen without scrolling. */}
+                  <MoreColoursTile
+                    open={gridOpen}
+                    active={hasCustomColours}
+                    onPress={() => setGridOpen((o) => !o)}
+                  />
+                  {COVER_PALETTES.map((p) => {
+                    const active = activePaletteKey === p.key;
+                    return (
+                      <TouchableOpacity
+                        key={p.key}
+                        style={[styles.swatch, active && styles.swatchActive]}
+                        onPress={() => applyPalette(p)}
+                        testID={`cover-palette-${p.key}`}
+                      >
+                        <View
+                          style={[styles.swatchDot, { backgroundColor: p.bg }]}
+                        >
+                          <View
+                            style={[
+                              styles.swatchInk,
+                              { backgroundColor: p.ink },
+                            ]}
+                          />
+                          <View
+                            style={[
+                              styles.swatchAccent,
+                              { backgroundColor: p.accent },
+                            ]}
+                          />
+                        </View>
+                        <Text style={styles.swatchLabel} numberOfLines={1}>
+                          {p.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
+                {gridOpen ? (
+                  <CoverColourGrid
+                    colours={{
+                      bg: config.bg,
+                      ink: config.ink,
+                      accent: config.accent,
+                      muted: config.muted,
+                    }}
+                    base={baseColours}
+                    onChange={(next) =>
+                      setConfig((prev) => ({ ...prev, ...next }))
+                    }
+                  />
+                ) : null}
+
+                {/* Font */}
+                <Text style={styles.groupLabel}>COVER FONT</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={{ paddingHorizontal: spacing.xl }}
+                >
+                  {COVER_FONTS.map((f) => {
+                    const active = config.fontFamily === f;
+                    return (
+                      <TouchableOpacity
+                        key={f}
                         style={[
-                          styles.swatchAccent,
-                          { backgroundColor: p.accent },
+                          styles.fontChip,
+                          active && styles.fontChipActive,
                         ]}
-                      />
-                    </View>
-                    <Text style={styles.swatchLabel} numberOfLines={1}>
-                      {p.label}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-            {gridOpen ? (
-              <CoverColourGrid
-                colours={{
-                  bg: config.bg,
-                  ink: config.ink,
-                  accent: config.accent,
-                  muted: config.muted,
-                }}
-                base={baseColours}
-                onChange={(next) => setConfig((prev) => ({ ...prev, ...next }))}
-              />
-            ) : null}
-
-            {/* Font */}
-            <Text style={styles.groupLabel}>COVER FONT</Text>
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ paddingHorizontal: spacing.xl }}
-            >
-              {COVER_FONTS.map((f) => {
-                const active = config.fontFamily === f;
-                return (
-                  <TouchableOpacity
-                    key={f}
-                    style={[styles.fontChip, active && styles.fontChipActive]}
-                    onPress={() => applyFont(f)}
-                    testID={`cover-font-${f}`}
-                  >
-                    {/* Chip label rendered server-side in the actual
+                        onPress={() => applyFont(f)}
+                        testID={`cover-font-${f}`}
+                      >
+                        {/* Chip label rendered server-side in the actual
                         font so writers can SEE each option — not a
                         bland system-font label. */}
-                    <FontPreviewImage
-                      family={f}
-                      text={f}
-                      width={120}
-                      height={24}
-                      fontSize={16}
-                      fg={active ? colors.onBrandPrimary : colors.onSurface}
-                      bg={
-                        active ? colors.brandPrimary : colors.surfaceSecondary
-                      }
-                    />
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
+                        <FontPreviewImage
+                          family={f}
+                          text={f}
+                          width={120}
+                          height={24}
+                          fontSize={16}
+                          fg={active ? colors.onBrandPrimary : colors.onSurface}
+                          bg={
+                            active
+                              ? colors.brandPrimary
+                              : colors.surfaceSecondary
+                          }
+                        />
+                      </TouchableOpacity>
+                    );
+                  })}
+                </ScrollView>
 
-            {/* Text overrides */}
-            <Text style={styles.groupLabel}>TEXT</Text>
-            <View style={{ paddingHorizontal: spacing.xl }}>
-              {placeholders.map((p) => (
-                <View key={p} style={styles.fieldWrap}>
-                  <Text style={styles.fieldLabel} numberOfLines={1}>
-                    {p.replace(/^\[/, "").replace(/\]$/, "")}
-                  </Text>
-                  <TextInput
-                    style={styles.field}
-                    value={config.overrides[p] ?? ""}
-                    onChangeText={(v) => applyOverride(p, v)}
-                    placeholder={p}
-                    placeholderTextColor={colors.muted}
-                    testID={`cover-field-${p}`}
-                  />
+                {/* Text overrides */}
+                <Text style={styles.groupLabel}>TEXT</Text>
+                <View style={{ paddingHorizontal: spacing.xl }}>
+                  {placeholders.map((p) => (
+                    <View key={p} style={styles.fieldWrap}>
+                      <Text style={styles.fieldLabel} numberOfLines={1}>
+                        {p.replace(/^\[/, "").replace(/\]$/, "")}
+                      </Text>
+                      <TextInput
+                        style={styles.field}
+                        value={config.overrides[p] ?? ""}
+                        onChangeText={(v) => applyOverride(p, v)}
+                        placeholder={p}
+                        placeholderTextColor={colors.muted}
+                        testID={`cover-field-${p}`}
+                      />
+                    </View>
+                  ))}
+                  {placeholders.length === 0 ? (
+                    <Text style={styles.subtitle}>
+                      No editable text fields on this cover.
+                    </Text>
+                  ) : null}
                 </View>
-              ))}
-              {placeholders.length === 0 ? (
-                <Text style={styles.subtitle}>
-                  No editable text fields on this cover.
-                </Text>
-              ) : null}
-            </View>
 
-            {/* Presets */}
-            <View style={styles.presetHeadRow}>
-              <Text style={styles.groupLabelInline}>PRESETS</Text>
-              {savingPreset ? null : (
+                {/* Presets */}
+                <View style={styles.presetHeadRow}>
+                  <Text style={styles.groupLabelInline}>PRESETS</Text>
+                  {savingPreset ? null : (
+                    <TouchableOpacity
+                      onPress={() => setSavingPreset(true)}
+                      style={styles.savePresetBtn}
+                      testID="cover-preset-open-save"
+                    >
+                      <Feather
+                        name="studio"
+                        size={12}
+                        color={colors.brandPrimary}
+                      />
+                      <Text style={styles.savePresetText}>Save current</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+                {savingPreset ? (
+                  <View style={styles.savePresetRow}>
+                    <TextInput
+                      style={[styles.field, { flex: 1 }]}
+                      value={presetName}
+                      onChangeText={setPresetName}
+                      placeholder="Preset name"
+                      placeholderTextColor={colors.muted}
+                      autoFocus
+                      testID="cover-preset-name"
+                      onSubmitEditing={commitPreset}
+                      returnKeyType="done"
+                    />
+                    <TouchableOpacity
+                      style={styles.presetSaveBtn}
+                      onPress={commitPreset}
+                      testID="cover-preset-save"
+                    >
+                      <Feather
+                        name="check"
+                        size={14}
+                        color={colors.onBrandPrimary}
+                      />
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={styles.presetCancelBtn}
+                      onPress={() => {
+                        setSavingPreset(false);
+                        setPresetName("");
+                      }}
+                      testID="cover-preset-cancel"
+                    >
+                      <Feather name="x" size={14} color={colors.muted} />
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
+                {presets.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ paddingHorizontal: spacing.xl }}
+                  >
+                    {presets.map((p) => (
+                      <View key={p.id} style={styles.presetChip}>
+                        <TouchableOpacity
+                          onPress={() => applyPreset(p)}
+                          style={styles.presetChipTapArea}
+                          testID={`cover-preset-apply-${p.id}`}
+                        >
+                          <View
+                            style={[
+                              styles.presetDot,
+                              {
+                                backgroundColor:
+                                  p.config.bg || colors.surfaceSecondary,
+                                borderColor: p.config.accent || colors.border,
+                              },
+                            ]}
+                          />
+                          <Text style={styles.presetChipText} numberOfLines={1}>
+                            {p.name}
+                          </Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => removePreset(p)}
+                          hitSlop={8}
+                          testID={`cover-preset-delete-${p.id}`}
+                        >
+                          <Feather name="x" size={11} color={colors.muted} />
+                        </TouchableOpacity>
+                      </View>
+                    ))}
+                  </ScrollView>
+                ) : !savingPreset ? (
+                  <Text
+                    style={[
+                      styles.subtitle,
+                      { paddingHorizontal: spacing.xl, marginTop: 4 },
+                    ]}
+                  >
+                    Save your favourite palette+font combos here for one-tap
+                    reuse.
+                  </Text>
+                ) : null}
+              </KeyboardAwareScrollView>
+
+              <View style={styles.editorFoot}>
                 <TouchableOpacity
-                  onPress={() => setSavingPreset(true)}
-                  style={styles.savePresetBtn}
-                  testID="cover-preset-open-save"
+                  style={styles.footCancel}
+                  onPress={onClose}
+                  testID="cover-editor-cancel"
                 >
-                  <Feather
-                    name="studio"
-                    size={12}
-                    color={colors.brandPrimary}
-                  />
-                  <Text style={styles.savePresetText}>Save current</Text>
+                  <Text style={styles.footCancelText}>Cancel</Text>
                 </TouchableOpacity>
-              )}
-            </View>
-            {savingPreset ? (
-              <View style={styles.savePresetRow}>
-                <TextInput
-                  style={[styles.field, { flex: 1 }]}
-                  value={presetName}
-                  onChangeText={setPresetName}
-                  placeholder="Preset name"
-                  placeholderTextColor={colors.muted}
-                  autoFocus
-                  testID="cover-preset-name"
-                  onSubmitEditing={commitPreset}
-                  returnKeyType="done"
-                />
                 <TouchableOpacity
-                  style={styles.presetSaveBtn}
-                  onPress={commitPreset}
-                  testID="cover-preset-save"
+                  style={styles.footSave}
+                  onPress={save}
+                  testID="cover-editor-save"
                 >
                   <Feather
                     name="check"
                     size={14}
                     color={colors.onBrandPrimary}
                   />
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.presetCancelBtn}
-                  onPress={() => {
-                    setSavingPreset(false);
-                    setPresetName("");
-                  }}
-                  testID="cover-preset-cancel"
-                >
-                  <Feather name="x" size={14} color={colors.muted} />
+                  <Text style={styles.footSaveText}>Use this cover</Text>
                 </TouchableOpacity>
               </View>
-            ) : null}
-            {presets.length > 0 ? (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ paddingHorizontal: spacing.xl }}
-              >
-                {presets.map((p) => (
-                  <View key={p.id} style={styles.presetChip}>
-                    <TouchableOpacity
-                      onPress={() => applyPreset(p)}
-                      style={styles.presetChipTapArea}
-                      testID={`cover-preset-apply-${p.id}`}
-                    >
-                      <View
-                        style={[
-                          styles.presetDot,
-                          {
-                            backgroundColor:
-                              p.config.bg || colors.surfaceSecondary,
-                            borderColor: p.config.accent || colors.border,
-                          },
-                        ]}
-                      />
-                      <Text style={styles.presetChipText} numberOfLines={1}>
-                        {p.name}
-                      </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={() => removePreset(p)}
-                      hitSlop={8}
-                      testID={`cover-preset-delete-${p.id}`}
-                    >
-                      <Feather name="x" size={11} color={colors.muted} />
-                    </TouchableOpacity>
-                  </View>
-                ))}
-              </ScrollView>
-            ) : !savingPreset ? (
-              <Text
-                style={[
-                  styles.subtitle,
-                  { paddingHorizontal: spacing.xl, marginTop: 4 },
-                ]}
-              >
-                Save your favourite palette+font combos here for one-tap reuse.
-              </Text>
-            ) : null}
-          </KeyboardAwareScrollView>
-
-          <View style={styles.editorFoot}>
-            <TouchableOpacity
-              style={styles.footCancel}
-              onPress={onClose}
-              testID="cover-editor-cancel"
-            >
-              <Text style={styles.footCancelText}>Cancel</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.footSave}
-              onPress={save}
-              testID="cover-editor-save"
-            >
-              <Feather name="check" size={14} color={colors.onBrandPrimary} />
-              <Text style={styles.footSaveText}>Use this cover</Text>
-            </TouchableOpacity>
-          </View>
+            </Pressable>
+          </Animated.View>
         </Pressable>
-      </Pressable>
+      </GestureHandlerRootView>
     </Modal>
   );
 }
@@ -1637,6 +1790,14 @@ const useStyles = makeStyles((colors) => ({
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.5)",
     justifyContent: "flex-end",
+  },
+  editorHandle: {
+    alignSelf: "center",
+    width: 40,
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: "rgba(0,0,0,0.18)",
+    marginBottom: 10,
   },
   editorSheet: {
     maxHeight: "94%",

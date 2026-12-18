@@ -491,6 +491,7 @@ body {
 }
 h1, h2, h3 { color: #1C1C1A; }
 h1 { font-size: ${opts.fontSize * 2.0}px; margin: 0.5em 0 0.4em; }
+h1.mee-free-title { font-size: ${opts.fontSize * 2.15}px; font-weight: 800; letter-spacing: -0.02em; }
 h2 { font-size: ${opts.fontSize * 1.6}px; margin: 0.5em 0 0.4em; }
 h3 { font-size: ${opts.fontSize * 1.3}px; margin: 0.5em 0 0.4em; }
 p { margin: 0.5em 0; }

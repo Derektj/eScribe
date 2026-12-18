@@ -3,7 +3,7 @@
   "main": "expo-router/entry",
   "version": "1.0.0",
   "scripts": {
-    "preinstall": "./scripts/cmd-guard.js --preinstall",
+    "preinstall": "node ./scripts/cmd-guard.js --preinstall",
     "start": "expo start",
     "reset-project": "node ./scripts/reset-project.js",
     "android": "expo start --android",
@@ -20,7 +20,6 @@
     "@tanstack/react-query": "5.102.8",
     "date-fns": "4.1.0",
     "dayjs": "1.11.13",
-    "dictionary-de": "3.0.0",
     "dictionary-es": "4.0.0",
     "dictionary-fr": "3.0.0",
     "dictionary-pt": "4.0.0",

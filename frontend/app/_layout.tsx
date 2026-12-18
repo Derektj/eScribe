@@ -15,9 +15,10 @@ import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 
-import { BootSplash } from "@/src/components/boot-splash";
+import { BootSplash, shouldSkipBootSplash } from "@/src/components/boot-splash";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { NavHistoryTracker } from "@/src/components/nav-history-tracker";
+import { SwipeBack } from "@/src/components/swipe-back";
 import { useAutoLock } from "@/src/lib/auto-lock";
 import { BackgroundProvider } from "@/src/lib/background";
 import { ensureCustomFontsLoaded } from "@/src/lib/custom-fonts";
@@ -25,6 +26,7 @@ import { hydrateActiveLocale } from "@/src/lib/i18n-bootstrap";
 import { initIAP } from "@/src/lib/iap";
 import { UpdatesStore } from "@/src/lib/updates-store";
 import { WriterPrefsProvider } from "@/src/lib/writer-prefs";
+import { AccentProvider } from "@/src/theme";
 import { queryClient } from "@/src/query-client";
 
 LogBox.ignoreAllLogs(true);
@@ -149,7 +151,7 @@ async function pollForOtaUpdate() {
 }
 
 export default function RootLayout() {
-  const [splashDone, setSplashDone] = useState(false);
+  const [splashDone, setSplashDone] = useState(shouldSkipBootSplash);
   useAutoLock();
 
   useEffect(() => {
@@ -169,12 +171,39 @@ export default function RootLayout() {
       <GestureHandlerRootView style={{ flex: 1 }}>
         <SafeAreaProvider>
           <QueryClientProvider client={queryClient}>
+            <AccentProvider>
             <BackgroundProvider>
               <WriterPrefsProvider>
                 <KeyboardProvider>
                   <StatusBar barStyle="dark-content" />
                   <View style={{ flex: 1 }}>
-                    <Stack screenOptions={{ headerShown: false }} />
+                    <Stack
+                      screenOptions={{
+                        headerShown: false,
+                        // Swipe right to leave any page. On iPhone/iPad the
+                        // swipe works from anywhere on the page, not just
+                        // the thin left edge (Android: see SwipeBack).
+                        gestureEnabled: true,
+                        fullScreenGestureEnabled: true,
+                      }}
+                    >
+                      {/* The editor page has drawing, text selection and
+                          a scroll rail, so its swipe starts from a wider
+                          left edge instead of anywhere. */}
+                      <Stack.Screen
+                        name="editor/[id]"
+                        options={{
+                          fullScreenGestureEnabled: false,
+                          gestureResponseDistance: { start: 48 },
+                        }}
+                      />
+                      {/* In a game the screen belongs to the game. */}
+                      <Stack.Screen
+                        name="salihub/[slug]/play"
+                        options={{ fullScreenGestureEnabled: false }}
+                      />
+                    </Stack>
+                    <SwipeBack />
                     <NavHistoryTracker />
                     {!splashDone ? (
                       <BootSplash onDone={() => setSplashDone(true)} />
@@ -183,6 +212,7 @@ export default function RootLayout() {
                 </KeyboardProvider>
               </WriterPrefsProvider>
             </BackgroundProvider>
+            </AccentProvider>
           </QueryClientProvider>
         </SafeAreaProvider>
       </GestureHandlerRootView>

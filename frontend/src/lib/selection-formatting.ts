@@ -438,62 +438,59 @@ export function insertHtmlScript(
     }
 
     // -----------------------------------------------------------------
-    // "Above" / "Below" = insert as a visually-boxed new page
+    // "Above" / "Below"
     //
-    // The container has a sticky dash-chip at the top so writers
-    // immediately read the insertion as "this is a page", not
-    // "I lost my formatting". A print page-break-before|after CSS
-    // rule also lands the break at the PDF layer.
+    // A COVER becomes the document's cover page, exactly like a cover
+    // picked on the Covers tab: a top-level section.mee-cover at the very
+    // top (replacing any cover already there), so the editor's coverFit
+    // sizes it to the page and the paper sheets leave it plain. It used
+    // to land inside a dashed 900px box, squashed and cropped.
+    //
+    // A BODY is added as ordinary blocks with a real page break, before
+    // (above) or after (below) the paragraph holding the caret.
     // -----------------------------------------------------------------
-    var pageBreak =
-      where === "above"
-        ? "page-break-after:always;break-after:page;"
-        : "page-break-before:always;break-before:page;";
-    var page = document.createElement("div");
-    page.className = "mee-page-insert";
-    page.style.cssText = [
-      "position:relative",
-      "min-height:900px",
-      "margin:28px 0",
-      "padding:48px 40px 40px 40px",
-      "background:#ffffff",
-      "border:2px dashed rgba(0,0,0,0.22)",
-      "border-radius:6px",
-      "box-shadow:0 4px 14px rgba(0,0,0,0.08)",
-      pageBreak,
-    ].join(";");
-    // Page-break ribbon
-    var ribbon = document.createElement("div");
-    ribbon.setAttribute("contenteditable", "false");
-    ribbon.className = "mee-page-ribbon";
-    ribbon.textContent =
-      where === "above" ? "— PRIOR PAGE —" : "— NEXT PAGE —";
-    ribbon.style.cssText = [
-      "position:absolute",
-      "top:-12px",
-      "left:50%",
-      "transform:translateX(-50%)",
-      "padding:3px 14px",
-      "font-family:-apple-system, system-ui, sans-serif",
-      "font-size:10px",
-      "letter-spacing:2px",
-      "font-weight:800",
-      "color:#555",
-      "background:#ffffff",
-      "border:1px solid rgba(0,0,0,0.22)",
-      "border-radius:999px",
-      "pointer-events:none",
-      "z-index:3",
-    ].join(";");
-    page.appendChild(ribbon);
-    // Inner content host so the ribbon doesn't float over the writer's
-    // first line.
-    var inner = document.createElement("div");
-    inner.innerHTML = html;
-    page.appendChild(inner);
+    var holder = document.createElement("div");
+    holder.innerHTML = html.replace(/min-height\\s*:\\s*100vh/gi, "min-height:820px");
+    var LOCKED = /(^|\\s)(mee-stationery|mee-doc-legend|mee-cover-tools|mee-running-header|mee-page-break-marker)(\\s|$)/;
+    function isLocked(n) { return n && n.nodeType === 1 && LOCKED.test(n.className || ""); }
+    var coverEl = null;
+    for (var i = 0; i < holder.children.length; i++) {
+      var c0 = holder.children[i];
+      if (c0.matches && c0.matches("section.mee-cover:not(.mee-cover-frame)")) { coverEl = c0; break; }
+    }
+    if (coverEl) {
+      // Drop the old cover page (and its chip) if the document has one.
+      Array.prototype.slice.call(editable.children).forEach(function (n) {
+        if (n.matches && n.matches("section.mee-cover:not(.mee-cover-frame)")) {
+          var t = n.previousElementSibling;
+          if (t && t.classList.contains("mee-cover-tools")) t.parentNode.removeChild(t);
+          n.parentNode.removeChild(n);
+        }
+      });
+      var st = coverEl.getAttribute("style") || "";
+      if (!/page-break-after/i.test(st)) coverEl.setAttribute("style", st + (st && !/;\\s*$/.test(st) ? ";" : "") + "page-break-after:always;");
+      // After the hidden paper marker / page-settings chip, before text.
+      var first = editable.firstChild;
+      while (first && (isLocked(first) || (first.nodeType === 3 && !first.nodeValue.trim()))) first = first.nextSibling;
+      // Anything else that came with the cover (a body) follows it.
+      var frag0 = document.createDocumentFragment();
+      while (holder.firstChild) frag0.appendChild(holder.firstChild);
+      if (first) editable.insertBefore(frag0, first); else editable.appendChild(frag0);
+      // Always somewhere to type after the cover.
+      var after = coverEl.nextSibling;
+      while (after && after.nodeType === 3 && !after.nodeValue.trim()) after = after.nextSibling;
+      if (!after) {
+        var p0 = document.createElement("p");
+        p0.appendChild(document.createElement("br"));
+        editable.appendChild(p0);
+      }
+      if (window.__meeFit) { try { window.__meeFit(); } catch (e2) {} }
+      editable.dispatchEvent(new Event("input", { bubbles: true }));
+      return;
+    }
 
-    // Find the direct child of \`editable\` that contains the caret so
-    // the new page lands outside the current paragraph, not mid-text.
+    // Find the direct child of \`editable\` that holds the caret so the
+    // new page lands outside the current paragraph, not mid-text.
     var anchorBlock = null;
     var sel = window.getSelection && window.getSelection();
     if (sel && sel.rangeCount) {
@@ -501,28 +498,31 @@ export function insertHtmlScript(
       while (node && node !== editable && node.parentNode !== editable) {
         node = node.parentNode;
       }
-      if (node && node.parentNode === editable) anchorBlock = node;
+      if (node && node.parentNode === editable && !isLocked(node)) anchorBlock = node;
     }
-
-    if (!anchorBlock) {
-      // No caret inside editable — default to end for "below", start
-      // for "above" so the user still sees the insertion land.
-      if (where === "above") {
-        if (editable.firstChild) editable.insertBefore(page, editable.firstChild);
-        else editable.appendChild(page);
-      } else {
-        editable.appendChild(page);
+    var brk = document.createElement("div");
+    brk.setAttribute("style", "page-break-after:always;");
+    var frag = document.createDocumentFragment();
+    if (where === "below") frag.appendChild(brk);
+    var firstNew = null;
+    while (holder.firstChild) {
+      if (!firstNew && holder.firstChild.nodeType === 1) firstNew = holder.firstChild;
+      frag.appendChild(holder.firstChild);
+    }
+    if (where === "above") frag.appendChild(brk);
+    if (where === "above") {
+      var target = anchorBlock;
+      if (!target) {
+        target = editable.firstChild;
+        while (target && (isLocked(target) || (target.matches && target.matches("section.mee-cover")) || (target.nodeType === 3 && !target.nodeValue.trim()))) target = target.nextSibling;
       }
-    } else if (where === "above") {
-      editable.insertBefore(page, anchorBlock);
+      if (target) editable.insertBefore(frag, target); else editable.appendChild(frag);
+    } else if (anchorBlock && anchorBlock.nextSibling) {
+      editable.insertBefore(frag, anchorBlock.nextSibling);
     } else {
-      if (anchorBlock.nextSibling) {
-        editable.insertBefore(page, anchorBlock.nextSibling);
-      } else {
-        editable.appendChild(page);
-      }
+      editable.appendChild(frag);
     }
-
+    if (firstNew && firstNew.scrollIntoView) { try { firstNew.scrollIntoView({ block: "start" }); } catch (e4) {} }
     editable.dispatchEvent(new Event("input", { bubbles: true }));
   `);
 }
@@ -599,6 +599,8 @@ export const PAPER_TINT_SWATCHES: {
   color: string;
   label: string;
 }[] = [
+  { key: "mee",       color: "#D2642D", label: "MEE orange" },
+  { key: "lagoon",    color: "#1F5E5B", label: "Lagoon" },
   { key: "sepia",     color: "#d4a574", label: "Sepia" },
   { key: "indigo",    color: "#6366f1", label: "Indigo" },
   { key: "navy",      color: "#1e3a8a", label: "Navy" },

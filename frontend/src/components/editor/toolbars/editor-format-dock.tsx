@@ -8,6 +8,8 @@
 // Buttons that match the formatting under the caret are highlighted
 // (we subscribe to pell's selection-change feed via registerToolbar).
 // The "hide keyboard" button only shows while the keyboard is up.
+// When the caret is inside a table, a table bar slides in above the
+// dock with add/remove row and column, delete table and "exit table".
 
 import Feather from "@react-native-vector-icons/feather";
 import * as Haptics from "expo-haptics";
@@ -25,9 +27,22 @@ type Btn = {
   render: (color: string) => ReactNode;
 };
 
+export type TableOp =
+  | "rowAbove"
+  | "rowBelow"
+  | "colLeft"
+  | "colRight"
+  | "delRow"
+  | "delCol"
+  | "delTable"
+  | "exit";
+
 interface Props {
   editorRef: RefObject<RichEditor | null>;
   keyboardVisible: boolean;
+  /** True while the caret is inside a table cell. */
+  tableActive?: boolean;
+  onTableAction?: (op: TableOp) => void;
   onHideKeyboard: () => void;
   onInsertTable: () => void;
   tableLocked: boolean;
@@ -41,6 +56,8 @@ const tap = () => {
 function EditorFormatDockBase({
   editorRef,
   keyboardVisible,
+  tableActive = false,
+  onTableAction,
   onHideKeyboard,
   onInsertTable,
   tableLocked,
@@ -86,6 +103,12 @@ function EditorFormatDockBase({
 
   const groups: Btn[][] = [
     [
+      { action: "__caret:left", label: "Move cursor left (hold for a word)", render: ico("chevron-left") },
+      { action: "__caret:right", label: "Move cursor right (hold for a word)", render: ico("chevron-right") },
+      { action: "__caret:selectWord", label: "Select word (tap again for the next word)", render: txt("Word", { fontSize: 12, fontWeight: "800" }) },
+      { action: "__caret:deleteWord", label: "Delete the word before the cursor", render: ico("delete") },
+    ],
+    [
       { action: actions.undo, label: "Undo", render: ico("corner-up-left") },
       { action: actions.redo, label: "Redo", render: ico("corner-up-right") },
     ],
@@ -96,6 +119,7 @@ function EditorFormatDockBase({
       { action: actions.setStrikethrough, label: "Strikethrough", render: txt("S", { textDecorationLine: "line-through" }) },
     ],
     [
+      { action: actions.setParagraph, label: "Body text", render: txt("¶", { fontSize: 18, fontWeight: "700" }) },
       { action: actions.heading1, label: "Heading 1", render: txt("H1", { fontSize: 13, fontWeight: "800" }) },
       { action: actions.heading2, label: "Heading 2", render: txt("H2", { fontSize: 13, fontWeight: "800" }) },
       { action: actions.heading3, label: "Heading 3", render: txt("H3", { fontSize: 13, fontWeight: "800" }) },
@@ -130,8 +154,17 @@ function EditorFormatDockBase({
     ],
   ];
 
+  const caret = (op: string) => {
+    const ed: any = editorRef.current;
+    ed?.injectJavascript?.(`window.__meeCaret && window.__meeCaret(${JSON.stringify(op)}); true;`);
+  };
+
   const press = (action: string) => {
     tap();
+    if (action.startsWith("__caret:")) {
+      caret(action.slice(8));
+      return;
+    }
     if (action === "__table") {
       onInsertTable();
       return;
@@ -142,8 +175,73 @@ function EditorFormatDockBase({
     ed.sendAction?.(action, "result");
   };
 
+  const tableTools: { op: TableOp; label: string; icon: string; text: string; danger?: boolean }[] = [
+    { op: "rowBelow", label: "Add row below", icon: "plus", text: "Row" },
+    { op: "colRight", label: "Add column to the right", icon: "plus", text: "Column" },
+    { op: "delRow", label: "Delete row", icon: "minus", text: "Row" },
+    { op: "delCol", label: "Delete column", icon: "minus", text: "Column" },
+    { op: "delTable", label: "Delete table", icon: "trash-2", text: "Table", danger: true },
+  ];
+
   return (
     <View style={[styles.outer, { paddingBottom: keyboardVisible ? 6 : Math.max(bottomInset, 8) }]}>
+      {tableActive && onTableAction ? (
+        <Animated.View
+          entering={FadeIn.duration(160)}
+          exiting={FadeOut.duration(120)}
+          style={styles.tableBar}
+          testID="editor-table-bar"
+        >
+          <View style={styles.tableTag}>
+            <Feather name="grid" size={13} color={colors.onBrandPrimary} />
+          </View>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            contentContainerStyle={styles.tableScroll}
+          >
+            {tableTools.map((tt) => (
+              <Pressable
+                key={tt.op}
+                onPress={() => {
+                  tap();
+                  onTableAction(tt.op);
+                }}
+                accessibilityLabel={tt.label}
+                testID={`table-${tt.op}`}
+                style={({ pressed }) => [styles.tableBtn, pressed && styles.pressed]}
+              >
+                <Feather
+                  name={tt.icon as any}
+                  size={13}
+                  color={tt.danger ? colors.error : colors.onSurface}
+                />
+                <Text
+                  style={[
+                    styles.tableBtnText,
+                    tt.danger && { color: colors.error },
+                  ]}
+                >
+                  {tt.text}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+          <Pressable
+            onPress={() => {
+              tap();
+              onTableAction("exit");
+            }}
+            accessibilityLabel="Continue writing below the table"
+            testID="table-exit"
+            style={({ pressed }) => [styles.tableDone, pressed && styles.pressed]}
+          >
+            <Text style={styles.tableDoneText}>Below</Text>
+            <Feather name="corner-down-left" size={13} color={colors.onBrandPrimary} />
+          </Pressable>
+        </Animated.View>
+      ) : null}
       <View style={styles.dock} testID="editor-format-dock">
         {keyboardVisible ? (
           <Animated.View entering={FadeIn.duration(160)} exiting={FadeOut.duration(120)}>
@@ -167,8 +265,8 @@ function EditorFormatDockBase({
             keyboardShouldPersistTaps="always"
             contentContainerStyle={styles.scroll}
           >
-            {groups.map((g, gi) => (
-              <View key={gi} style={styles.group}>
+            {(keyboardVisible ? groups : groups.slice(1)).map((g) => (
+              <View key={g[0].action} style={styles.group}>
                 {g.map((b) => {
                   const on = isOn(b.action);
                   const color = on ? colors.onBrandPrimary : colors.onSurfaceSecondary;
@@ -176,6 +274,16 @@ function EditorFormatDockBase({
                     <Pressable
                       key={b.action}
                       onPress={() => press(b.action)}
+                      // Hold an arrow to jump a whole word at a time.
+                      onLongPress={
+                        b.action === "__caret:left" || b.action === "__caret:right"
+                          ? () => {
+                              tap();
+                              caret(b.action === "__caret:left" ? "wordLeft" : "wordRight");
+                            }
+                          : undefined
+                      }
+                      delayLongPress={320}
                       accessibilityLabel={b.label}
                       testID={`dock-${b.action}`}
                       style={({ pressed }) => [
@@ -212,7 +320,9 @@ function EditorFormatDockBase({
 }
 
 const useStyles = makeStyles((colors) => ({
-  outer: { paddingHorizontal: 10, paddingTop: 6 },
+  // Centred and capped on wide screens (iPad, phone on its side) so
+  // the dock sits under the page instead of stretching edge to edge.
+  outer: { paddingHorizontal: 10, paddingTop: 6, width: "100%", maxWidth: 780, alignSelf: "center" },
   dock: {
     flexDirection: "row",
     alignItems: "center",
@@ -256,6 +366,51 @@ const useStyles = makeStyles((colors) => ({
     alignItems: "center",
     justifyContent: "center",
   },
+  tableBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 6,
+    padding: 4,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
+    shadowColor: "#2B1A10",
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 5,
+  },
+  tableTag: {
+    width: 30,
+    height: 30,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: colors.brandPrimary,
+  },
+  tableScroll: { gap: 4, alignItems: "center", paddingRight: 4 },
+  tableBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: 11,
+    backgroundColor: colors.surfaceSecondary,
+  },
+  tableBtnText: { color: colors.onSurface, fontSize: 12.5, fontWeight: "600" },
+  tableDone: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    height: 32,
+    paddingHorizontal: 11,
+    borderRadius: 11,
+    backgroundColor: colors.brandPrimary,
+  },
+  tableDoneText: { color: colors.onBrandPrimary, fontSize: 12.5, fontWeight: "700" },
   lock: {
     position: "absolute",
     top: 3,

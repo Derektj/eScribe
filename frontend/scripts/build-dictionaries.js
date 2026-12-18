@@ -19,7 +19,8 @@ const LANGS = [
   { code: "fr", pkg: "dictionary-fr" },
   { code: "es", pkg: "dictionary-es" },
   { code: "pt", pkg: "dictionary-pt" },
-  { code: "de", pkg: "dictionary-de" },
+  // German is built by scripts/build-de-dictionary.py from a CC0 list
+  // (dictionary-de is GPL-only, which clashes with App Store distribution).
   { code: "ru", pkg: "dictionary-ru" },
 ];
 

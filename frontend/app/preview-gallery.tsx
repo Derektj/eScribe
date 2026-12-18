@@ -9,19 +9,18 @@
 // (covers) or 5-8 (monograms). Variant 1 is the hand-authored
 // original, highlighted with an "ORIGINAL" chip.
 //
-// Thumbnails are chromium-rendered PNGs served by the backend at
-// `/api/templates/{id}/thumbnail.png` — the Preview Gallery is the
-// place where writers see what each slot will actually look like.
+// Thumbnails are drawn on the phone (TemplateThumb): papers from their
+// SVG, covers from their own HTML. The old server PNGs needed Chromium on
+// the backend and stayed blank on Windows. Tier blocks only start drawing
+// once they scroll near the screen, so the page opens fast.
 //
 // Tap any slot → full-size preview modal.
 
 import Feather from "@react-native-vector-icons/feather";
-import Constants from "expo-constants";
 import { useQuery } from "@tanstack/react-query";
 import { Stack, router, useLocalSearchParams } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import {
-  Image,
   Modal,
   Pressable,
   ScrollView,
@@ -33,25 +32,16 @@ import {
 } from "react-native";
 
 import { AppHeader } from "@/src/components/app-header";
+import { TemplateThumb } from "@/src/components/template-thumb";
 import { api } from "@/src/lib/api";
-import { useTheme, spacing } from "@/src/theme";
+import { mee, useTheme, spacing } from "@/src/theme";
 
 type GalleryItem = Awaited<ReturnType<typeof api.listTemplatesGallery>>[number];
 
 const COLS = 4;
 const CELL_GAP = 10;
 
-const BACKEND_URL =
-  (Constants.expoConfig?.extra?.EXPO_BACKEND_URL as string | undefined) ??
-  (process.env.EXPO_PUBLIC_BACKEND_URL as string | undefined) ??
-  "";
-
-function thumbUrl(id: string): string {
-  const base = BACKEND_URL.replace(/\/+$/, "");
-  return base
-    ? `${base}/api/templates/${id}/thumbnail.png`
-    : `/api/templates/${id}/thumbnail.png`;
-}
+// Brand orange on every version (derek, 15 Dec).
 
 const COVER_THEME_ORDER = [
   { key: "book",       label: "Book" },
@@ -103,9 +93,33 @@ function tierColor(colors: ReturnType<typeof useTheme>["colors"], tier: string |
 }
 
 export default function PreviewGalleryScreen() {
-  const { colors } = useTheme();
+  const { colors: themeColors } = useTheme();
+  const colors = useMemo(
+    () => ({ ...themeColors, brandPrimary: mee.orange, onBrand: "#FFFFFF", brandTertiary: mee.orangeTint }),
+    [themeColors],
+  );
   const styles = makeStyles(colors);
-  const { width } = useWindowDimensions();
+  const { width, height: screenH } = useWindowDimensions();
+  // Lazy drawing: a tier block starts drawing once it comes within a
+  // screen of the viewport, and stays drawn after that.
+  const [scrollY, setScrollY] = useState(0);
+  const blockY = useRef<Record<string, { y: number; h: number }>>({});
+  const [seen, setSeen] = useState<Record<string, true>>({});
+  const markSeen = useCallback(
+    (y: number) => {
+      const top = y - screenH * 0.5;
+      const bottom = y + screenH * 2;
+      const add: Record<string, true> = {};
+      for (const [k, b] of Object.entries(blockY.current)) {
+        if (b.y + b.h >= top && b.y <= bottom) add[k] = true;
+      }
+      setSeen((prev) => {
+        const missing = Object.keys(add).filter((k) => !prev[k]);
+        return missing.length ? { ...prev, ...add } : prev;
+      });
+    },
+    [screenH],
+  );
   const params = useLocalSearchParams<{ focus?: string; from?: string }>();
   const focus = (params?.focus ?? "").toString().trim().toLowerCase() || null;
   const from = (params?.from ?? "").toString().trim().toLowerCase() || null;
@@ -194,7 +208,7 @@ export default function PreviewGalleryScreen() {
   const cellW = Math.floor((availW - CELL_GAP * (COLS - 1)) / COLS);
   const cellH = Math.floor(cellW * 1.32);
 
-  const renderCell = (item: GalleryItem) => {
+  const renderCell = (item: GalleryItem, live: boolean) => {
     const shipped = !item.pending_design;
     const themeLabel = themeLabelFor(item.theme);
     return (
@@ -204,13 +218,13 @@ export default function PreviewGalleryScreen() {
         onPress={() => setSelected(item)}
         testID={`preview-gallery-cell-${item.id}`}
       >
-        <View style={[styles.thumb, { width: cellW, height: cellH }]}>
-          <Image
-            source={{ uri: thumbUrl(item.id) }}
-            style={{ width: cellW, height: cellH }}
-            resizeMode="contain"
-          />
-        </View>
+        <TemplateThumb
+          id={item.id}
+          width={cellW - (shipped ? 4 : 2)}
+          height={cellH}
+          live={live}
+          spinner={mee.orange}
+        />
         <View style={styles.cellMeta}>
           <View style={styles.cellRow}>
             <Text style={styles.cellTheme} numberOfLines={1}>
@@ -359,12 +373,31 @@ export default function PreviewGalleryScreen() {
         </TouchableOpacity>
       ) : null}
 
-      <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator>
+      <ScrollView
+        contentContainerStyle={styles.scroll}
+        showsVerticalScrollIndicator
+        scrollEventThrottle={120}
+        onScroll={(e) => {
+          const y = e.nativeEvent.contentOffset.y;
+          if (Math.abs(y - scrollY) > 80) {
+            setScrollY(y);
+            markSeen(y);
+          }
+        }}
+      >
         {grouped.map((g) => {
           const isReserved = g.key === "extant" || g.key === "terra";
           const tintColor = tierColor(colors, g.key);
           return (
-            <View key={g.key} style={styles.themeBlock}>
+            <View
+              key={`${activeType}-${g.key}`}
+              style={styles.themeBlock}
+              onLayout={(e) => {
+                const { y, height: h } = e.nativeEvent.layout;
+                blockY.current[g.key] = { y, h };
+                markSeen(scrollY);
+              }}
+            >
               <View
                 style={[
                   styles.tierHeader,
@@ -392,7 +425,7 @@ export default function PreviewGalleryScreen() {
                 ) : null}
               </View>
               <View style={styles.gridRow}>
-                {g.items.map(renderCell)}
+                {g.items.map((it) => renderCell(it, !!seen[g.key]))}
               </View>
             </View>
           );
@@ -423,10 +456,13 @@ export default function PreviewGalleryScreen() {
             </View>
             {selected ? (
               <View style={styles.modalThumbWrap}>
-                <Image
-                  source={{ uri: thumbUrl(selected.id) }}
-                  style={{ width: 360, height: 468 }}
-                  resizeMode="contain"
+                <TemplateThumb
+                  key={selected.id}
+                  id={selected.id}
+                  width={Math.min(300, width - 80)}
+                  height={Math.round(Math.min(300, width - 80) * 1.3)}
+                  spinner={mee.orange}
+                  style={styles.modalThumb}
                 />
               </View>
             ) : null}
@@ -602,7 +638,7 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
     themeCount: { fontSize: 11, fontWeight: "600", color: colors.muted, letterSpacing: 2, textTransform: "uppercase" },
     gridRow: { flexDirection: "row", flexWrap: "wrap", gap: CELL_GAP },
     cell: {
-      backgroundColor: colors.surface, borderRadius: 8,
+      backgroundColor: colors.surface, borderRadius: 10,
       borderWidth: 1, borderColor: colors.border, overflow: "hidden",
       opacity: 0.85,
     },
@@ -637,7 +673,14 @@ function makeStyles(colors: ReturnType<typeof useTheme>["colors"]) {
     },
     modalTitle: { color: colors.onSurface, fontSize: 16, fontWeight: "800" },
     modalSubtitle: { color: colors.muted, fontSize: 12, marginTop: 2 },
-    modalThumbWrap: { alignItems: "center", backgroundColor: "#FFFFFF", paddingVertical: spacing.md },
+    modalThumbWrap: { alignItems: "center", backgroundColor: colors.surfaceSecondary, paddingVertical: spacing.md },
+    modalThumb: {
+      borderRadius: 6,
+      shadowColor: "#000",
+      shadowOpacity: 0.15,
+      shadowRadius: 12,
+      shadowOffset: { width: 0, height: 6 },
+    },
     modalMeta: { padding: spacing.md },
     modalPending: { color: colors.muted, fontSize: 13, fontStyle: "italic" },
     modalShipped: { color: colors.onSurface, fontSize: 13, fontWeight: "700" },

@@ -3,7 +3,7 @@
 //
 // Dec 2026 redesign (calm first page). Top to bottom:
 //   • Title row: "Drive", one line on what this page is for, and a "?"
-//     button that replays the guided tour.
+//     button that replays the "How MEE works" guide.
 //   • Sliding switch: Templates | My files | Paper. The monogram papers
 //     and your own imported templates get their own space instead of
 //     being stacked under the template list.
@@ -14,7 +14,7 @@
 //     type chips with counts; tidy cards grouped by type with the slim
 //     orange scroll rail.
 //   • A dark "Start writing" dock that always says what you'll get.
-//   • A five-card guided tour on first visit.
+//   • The five-card "How MEE works" guide on first visit (app-guide.tsx).
 //
 // Kept from before: background prefetch of the picked template, cover
 // and paper; instant editor open; "Reading your file…" / "Building your
@@ -27,11 +27,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as Haptics from "expo-haptics";
 import { LinearGradient } from "expo-linear-gradient";
 import { useFocusEffect, useRouter } from "expo-router";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -46,6 +45,8 @@ import {
 import Animated, {
   FadeIn,
   FadeInDown,
+  runOnJS,
+  useAnimatedReaction,
   useAnimatedRef,
   useAnimatedScrollHandler,
   useAnimatedStyle,
@@ -55,6 +56,17 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/src/components/app-header";
+import {
+  CATEGORY_BAR_H,
+  CategoryBar,
+  categoryIcon,
+} from "@/src/components/drive/category-bar";
+import { GoDock, GO_BUBBLE, useGoDockState } from "@/src/components/drive/go-dock";
+import {
+  NextDocSheet,
+  type SheetTemplate,
+} from "@/src/components/drive/next-doc-sheet";
+import { SaliHubBanner } from "@/src/components/drive/salihub-banner";
 import {
   EditorScrollRail,
   type RailHeading,
@@ -82,25 +94,25 @@ import {
 } from "@/src/lib/user-templates";
 import { useWriterPrefs } from "@/src/lib/writer-prefs";
 import { storage } from "@/src/utils/storage";
-import { useTheme, type ThemeColors } from "@/src/theme";
+import * as themeModule from "@/src/theme";
+import { mee, tierStyles, useTheme, type ThemeColors } from "@/src/theme";
+import { PAPER_H, PAPER_W, PaperArt } from "@/src/components/paper-art";
+import { isStationeryId, withStationery } from "@/src/lib/stationery";
+import { AppGuide, GUIDE_SEEN_KEY } from "@/src/components/app-guide";
+import { StepEyebrow } from "@/src/components/step-eyebrow";
 
 // ─── Constants ───────────────────────────────────────────────────────────
 
 type Tab = "templates" | "mine" | "paper";
+const FREE_DOC_HTML = '<h1 class="mee-free-title"><br></h1><p><br></p>';
 type TemplateItem = Awaited<ReturnType<typeof api.listTemplates>>[number];
 
 // The MEE orange, same as Documents and Fonts.
-const ORANGE = {
-  brand: "#EA580C",
-  onBrand: "#FFFFFF",
-  brandPrimary: "#EA580C",
-  onBrandPrimary: "#FFFFFF",
-  brandSecondary: "#F97316",
-  onBrandSecondary: "#FFFFFF",
-  brandTertiary: "#FFEDD5",
-  onBrandTertiary: "#9A3412",
-};
 const INK = "#1C1917";
+// The app's third colour (teal "lagoon") from the shared theme tokens,
+// with the same value as a fallback until every branch has the tokens.
+const LAGOON: string =
+  (themeModule as { mee?: { lagoon?: string } }).mee?.lagoon ?? "#1F5E5B";
 const CARD_BG = "#FFFFFF";
 const SIDE = 20;
 // Fixed row heights (row + its bottom gap). The rail relies on them.
@@ -109,7 +121,8 @@ const TPL_H = 96;
 const DOCK_H = 72;
 const MAX_W = 760;
 
-const TOUR_KEY = "drive.tour.seen.v1";
+// First-run "How MEE works" guide (replaced the Drive-only tour, 17 Dec).
+const TOUR_KEY = GUIDE_SEEN_KEY;
 
 // Templates only change when the backend is redeployed, so keep them
 // cached instead of re-downloading on every visit or plan change.
@@ -137,7 +150,6 @@ function tap() {
   if (Platform.OS !== "web") Haptics.selectionAsync().catch(() => {});
 }
 
-const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 type Row =
   | { kind: "section"; key: string; label: string; count: number }
@@ -148,7 +160,7 @@ type Row =
 export default function DriveScreen() {
   const { colors: themeColors } = useTheme();
   const colors = useMemo<ThemeColors>(
-    () => ({ ...themeColors, ...ORANGE }),
+    () => ({ ...themeColors }),
     [themeColors],
   );
   const styles = useMemo(() => stylesFor(colors), [colors]);
@@ -171,12 +183,15 @@ export default function DriveScreen() {
   const [selectionMode, setSelectionMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [tourOpen, setTourOpen] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [pageSize, setPageSize] = useState({ w: 0, h: 0 });
+  const goDock = useGoDockState();
 
   // Landscape templates rotate the phone; put it back upright when the
   // writer returns here.
   useRestorePortraitOnFocus();
 
-  // First visit: show the guided tour once.
+  // First visit: show the "How MEE works" guide once.
   useEffect(() => {
     let alive = true;
     storage.getItem<boolean>(TOUR_KEY, false).then((seen) => {
@@ -312,14 +327,14 @@ export default function DriveScreen() {
     }
     return order.map((name) => ({ name, count: counts[name] }));
   }, [available]);
-  const activeCat = categories.some((c) => c.name === cat) ? cat : "all";
 
   const { rows, railHeadings } = useMemo(() => {
     const out: Row[] = [];
     const heads: { offset: number; text: string }[] = [];
     let y = 0;
-    const groups =
-      activeCat === "all" ? categories.map((c) => c.name) : [activeCat];
+    // The list always holds every group; chips scroll to a group
+    // instead of filtering (filtering threw the writer back to the top).
+    const groups = categories.map((c) => c.name);
     for (const g of groups) {
       const list = available.filter((tp) => (tp.category || "Other") === g);
       if (!list.length) continue;
@@ -342,7 +357,7 @@ export default function DriveScreen() {
       }
     }
     return { rows: out, railHeadings: heads };
-  }, [available, categories, activeCat, letterFor]);
+  }, [available, categories, letterFor]);
 
   const rail = useMemo<RailHeading[]>(
     () =>
@@ -353,6 +368,81 @@ export default function DriveScreen() {
       })),
     [railHeadings, headerH],
   );
+
+  // ── Category bar: scroll to a group, stick on top, follow the reader ──
+  const [chipsY, setChipsY] = useState(0);
+  const [stuck, setStuck] = useState(false);
+  const catItems = useMemo(
+    () => [
+      { key: "all", label: "All", count: available.length },
+      ...categories.map((c) => ({ key: c.name, label: c.name, count: c.count })),
+    ],
+    [available.length, categories],
+  );
+  const groupKeys = useMemo(() => railHeadings.map((h) => h.text), [railHeadings]);
+  // Where each group heading sits in the list (from its top).
+  const groupTops = useMemo(
+    () => railHeadings.map((h) => headerH + h.offset),
+    [railHeadings, headerH],
+  );
+  const spyLock = useRef(0);
+  const onSpy = useCallback((idx: number) => {
+    if (Date.now() < spyLock.current) return;
+    setCat(idx < 0 ? "all" : (groupKeys[idx] ?? "all"));
+  }, [groupKeys]);
+  useAnimatedReaction(
+    () => {
+      const y = scrollY.value + CATEGORY_BAR_H + 6;
+      let idx = -1;
+      for (let i = 0; i < groupTops.length; i++) {
+        if (groupTops[i] <= y) idx = i;
+      }
+      return idx;
+    },
+    (idx, prev) => {
+      if (idx !== prev) runOnJS(onSpy)(idx);
+    },
+    [groupTops, onSpy],
+  );
+  useAnimatedReaction(
+    () => chipsY > 0 && scrollY.value >= chipsY,
+    (now, prev) => {
+      if (now !== prev) runOnJS(setStuck)(now);
+    },
+    [chipsY],
+  );
+  const pickCat = useCallback(
+    (key: string) => {
+      tap();
+      setCat(key);
+      // Hold the highlight on the picked chip while the list glides.
+      spyLock.current = Date.now() + 650;
+      const i = groupKeys.indexOf(key);
+      const target =
+        key === "all" || i < 0
+          ? chipsY
+          : (groupTops[i] ?? 0) - CATEGORY_BAR_H;
+      listRef.current?.scrollToOffset({
+        offset: Math.max(0, target),
+        animated: true,
+      });
+    },
+    [groupKeys, groupTops, chipsY, listRef],
+  );
+  const catBar = (testID: string) => (
+    <CategoryBar
+      items={catItems}
+      active={cat}
+      onPick={pickCat}
+      colors={colors}
+      testID={testID}
+    />
+  );
+  // Room at the end so the last group can still scroll up to the bar.
+  const lastGroupH = useMemo(() => {
+    const last = categories[categories.length - 1];
+    return last ? SECTION_H + last.count * TPL_H : 0;
+  }, [categories]);
 
   // One-time migration: a cover saved as the template moves to the
   // cover slot.
@@ -388,15 +478,103 @@ export default function DriveScreen() {
       ? `My template · ${selectedUserTpl.wordCount} words`
       : "Blank page";
 
+  // Everything the "next document" sheet can switch to.
+  const sheetTemplates = useMemo<SheetTemplate[]>(() => {
+    const out: SheetTemplate[] = [];
+    if (!available.some((tp) => tp.id === "freestyle")) {
+      out.push({
+        id: "freestyle",
+        name: "Freestyle",
+        icon: "edit-3",
+        meta: "Blank page",
+      });
+    }
+    for (const u of userTemplates) {
+      out.push({
+        id: `user:${u.id}`,
+        name: u.name,
+        icon: "file-text",
+        meta: "My template",
+      });
+    }
+    for (const tp of available) {
+      out.push({
+        id: tp.id,
+        name: tp.name,
+        icon: tp.icon || "file",
+        meta: `${tp.category || "Other"}${tp.orientation === "landscape" ? " · Landscape" : ""}`,
+      });
+    }
+    return out;
+  }, [available, userTemplates]);
+
   // ── Actions ──
   const openVersions = useCallback(() => {
     router.push("/versions?firstRun=0" as any);
   }, [router]);
 
+  // Cover, Paper, Font and Spacing open the exact spot they describe.
+  // From the sheet, wait for it to slide away first (iOS drops a
+  // navigation that starts while a Modal is still closing).
+  const fromSheet = useCallback(
+    (fn: () => void) => {
+      tap();
+      if (!sheetOpen) {
+        fn();
+        return;
+      }
+      setSheetOpen(false);
+      setTimeout(fn, 420);
+    },
+    [sheetOpen],
+  );
+  const openCover = useCallback(
+    () =>
+      fromSheet(() =>
+        router.navigate({
+          pathname: "/(tabs)/cover-options",
+          params: { focus: "current", k: String(Date.now()) },
+        } as any),
+      ),
+    [fromSheet, router],
+  );
+  const openFont = useCallback(
+    () =>
+      fromSheet(() =>
+        router.navigate({
+          pathname: "/(tabs)/fonts",
+          params: { view: "fonts", k: String(Date.now()) },
+        } as any),
+      ),
+    [fromSheet, router],
+  );
+  const openSpacing = useCallback(
+    () =>
+      fromSheet(() =>
+        router.navigate({
+          pathname: "/(tabs)/fonts",
+          params: { view: "page", focus: "density", k: String(Date.now()) },
+        } as any),
+      ),
+    [fromSheet, router],
+  );
+  const openPaper = useCallback(
+    () => fromSheet(() => setTab("paper")),
+    [fromSheet],
+  );
+  const openSheet = useCallback(() => {
+    tap();
+    setSheetOpen(true);
+  }, []);
+
   const pickTemplate = useCallback(
     (id: string) => {
       tap();
-      prefs.setTemplateId(id);
+      // Tapping the picked template again un-picks it (back to a free,
+      // blank document).
+      prefs.setTemplateId(
+        prefs.templateId === id && id !== "freestyle" ? "freestyle" : id,
+      );
     },
     [prefs],
   );
@@ -448,6 +626,12 @@ export default function DriveScreen() {
           }
         }
       }
+      // Free document: open on a bold title line and a body line (the
+      // editor shows "Title" / "Start writing…" hints on them) instead of
+      // an empty box that, on paper, had nowhere to put the caret.
+      if (!html.trim() && !prefs.templateId.startsWith("user:")) {
+        html = FREE_DOC_HTML;
+      }
       // Cover first (a "coverart_" id is a Cover Art Studio photo cover
       // whose HTML lives in the cover config).
       if (prefs.coverOptionId && prefs.coverOptionId !== tplIdUsed) {
@@ -475,32 +659,15 @@ export default function DriveScreen() {
           // Cover failed: keep the body.
         }
       }
-      // Monogram paper sits between the cover and the body.
+      // The picked paper becomes the document's own stationery: it
+      // frames every page in the editor and in exports (a hidden
+      // marker at the top of the HTML remembers it).
       if (
-        prefs.monogramPaperId &&
+        isStationeryId(prefs.monogramPaperId) &&
         prefs.monogramPaperId !== prefs.coverOptionId &&
         prefs.monogramPaperId !== tplIdUsed
       ) {
-        try {
-          const mono = await qc.fetchQuery(
-            templateQuery(prefs.monogramPaperId),
-          );
-          if (mono.html && mono.html.trim() !== "") {
-            const tamed = mono.html.replace(
-              /min-height\s*:\s*100vh/gi,
-              "min-height:820px",
-            );
-            const lastDivider = html.lastIndexOf("</section>");
-            if (lastDivider >= 0 && prefs.coverOptionId) {
-              const after = lastDivider + "</section>".length;
-              html = html.slice(0, after) + tamed + html.slice(after);
-            } else {
-              html = tamed + html;
-            }
-          }
-        } catch {
-          // Paper failed: proceed without it.
-        }
+        html = withStationery(html, prefs.monogramPaperId);
       }
       const contentText = html
         ? html
@@ -519,6 +686,10 @@ export default function DriveScreen() {
     },
     onSuccess: async ({ doc, orientationName }) => {
       setBusyMsg(null);
+      // A cover belongs to the document it was picked for. Clearing it
+      // here stops it sneaking onto the top of every later document
+      // (a Meeting Agenda opening with a book cover).
+      if (prefs.coverOptionId) void prefs.setCoverOptionId("");
       if (orientationName) await promptRotateForLandscape(orientationName);
       openCreatedDoc(doc);
     },
@@ -716,12 +887,21 @@ export default function DriveScreen() {
     ({ item }: { item: Row }) => {
       if (item.kind === "section") {
         return (
-          <View style={styles.section}>
+          <View style={styles.section} accessibilityRole="header">
+            <View style={styles.sectionIcon}>
+              <Feather
+                name={categoryIcon(item.label) as any}
+                size={13}
+                color={colors.brandPrimary}
+              />
+            </View>
             <Text style={styles.sectionText} numberOfLines={1}>
-              {item.label.toUpperCase()}
+              {item.label}
             </Text>
+            <View style={styles.sectionCountPill}>
+              <Text style={styles.sectionCount}>{item.count}</Text>
+            </View>
             <View style={styles.sectionLine} />
-            <Text style={styles.sectionCount}>{item.count}</Text>
           </View>
         );
       }
@@ -742,7 +922,8 @@ export default function DriveScreen() {
   const sidePad = { paddingLeft: insets.left, paddingRight: insets.right };
   const tierName = TIER_INFO[ent.effectiveTier].name;
   const dockH = short ? 56 : DOCK_H;
-  const bottomPad = dockH + 24;
+  // Tucked into the play button, the dock no longer covers the list end.
+  const bottomPad = goDock.mini ? GO_BUBBLE + 20 : dockH + 24;
 
   const listHeader = (
     <View
@@ -760,12 +941,16 @@ export default function DriveScreen() {
         font={`${prefs.fontFamily} · ${prefs.fontSize} pt`}
         density={DENSITY_LABEL[prefs.density]}
         compact={contentW < 360}
-        onCover={() => router.push("/(tabs)/cover-options" as any)}
-        onPaper={() => {
-          tap();
-          setTab("paper");
-        }}
-        onFont={() => router.push("/(tabs)/fonts" as any)}
+        onChange={openSheet}
+        onCover={openCover}
+        onPaper={openPaper}
+        onFont={openFont}
+        onSpacing={openSpacing}
+      />
+
+      <SaliHubBanner
+        accent={LAGOON}
+        onPress={() => router.push("/salihub" as any)}
       />
 
       <ScrollView
@@ -789,15 +974,6 @@ export default function DriveScreen() {
           testID="home-import-pill"
         />
         <Shortcut
-          icon="target"
-          title="SaliHub"
-          hint="Mini games for breaks"
-          colors={colors}
-          dark
-          onPress={() => router.push("/salihub" as any)}
-          testID="home-salihub-pill"
-        />
-        <Shortcut
           icon="layers"
           title="Version"
           hint={`${tierVersion(ent.effectiveTier).replace(/^v/i, "")} ${tierName} · plans`}
@@ -808,7 +984,7 @@ export default function DriveScreen() {
         <Shortcut
           icon="help-circle"
           title="How it works"
-          hint="A quick tour"
+          hint="Getting around"
           colors={colors}
           onPress={openTour}
           testID="home-tour-pill"
@@ -816,48 +992,13 @@ export default function DriveScreen() {
       </ScrollView>
 
       {categories.length > 1 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.catRow}
-          style={{ flexGrow: 0 }}
-          testID="home-category-chips"
+        <View
+          onLayout={(e: LayoutChangeEvent) =>
+            setChipsY(e.nativeEvent.layout.y)
+          }
         >
-          {[{ name: "all", count: available.length }, ...categories].map(
-            (c) => {
-              const on = activeCat === c.name;
-              return (
-                <Pressable
-                  key={c.name}
-                  onPress={() => {
-                    tap();
-                    setCat(c.name);
-                    listRef.current?.scrollToOffset({
-                      offset: 0,
-                      animated: false,
-                    });
-                  }}
-                  style={({ pressed }) => [
-                    styles.cat,
-                    on && styles.catOn,
-                    pressed &&
-                      !on && { backgroundColor: colors.surfaceTertiary },
-                  ]}
-                  testID={`home-category-${c.name}`}
-                  accessibilityRole="tab"
-                  accessibilityState={{ selected: on }}
-                >
-                  <Text style={[styles.catText, on && styles.catTextOn]}>
-                    {c.name === "all" ? "All" : c.name}
-                  </Text>
-                  <Text style={[styles.catCount, on && styles.catCountOn]}>
-                    {c.count}
-                  </Text>
-                </Pressable>
-              );
-            },
-          )}
-        </ScrollView>
+          {catBar("home-category-chips")}
+        </View>
       ) : null}
     </View>
   );
@@ -918,6 +1059,10 @@ export default function DriveScreen() {
         styles.container,
         { backgroundColor: bg, paddingTop: insets.top },
       ]}
+      onLayout={(e: LayoutChangeEvent) => {
+        const { width: w, height: h } = e.nativeEvent.layout;
+        setPageSize((p) => (p.w === w && p.h === h ? p : { w, h }));
+      }}
     >
       <View style={sidePad}>
         <AppHeader />
@@ -964,7 +1109,7 @@ export default function DriveScreen() {
                 onPress={openTour}
                 to={0.9}
                 testID="home-tour-button"
-                accessibilityLabel="Show the guided tour"
+                accessibilityLabel="How MEE works"
               >
                 <Feather
                   name="help-circle"
@@ -977,7 +1122,7 @@ export default function DriveScreen() {
             <View style={styles.top}>
               <View style={styles.titleRow}>
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.eyebrow}>START HERE</Text>
+                  <StepEyebrow start />
                   <Text style={styles.pageTitle}>Drive</Text>
                 </View>
                 <Squish
@@ -985,7 +1130,7 @@ export default function DriveScreen() {
                   onPress={openTour}
                   to={0.9}
                   testID="home-tour-button"
-                  accessibilityLabel="Show the guided tour"
+                  accessibilityLabel="How MEE works"
                 >
                   <Feather
                     name="help-circle"
@@ -1055,11 +1200,26 @@ export default function DriveScreen() {
                 }
                 ListEmptyComponent={emptyState}
                 ListFooterComponent={listFooter}
-                contentContainerStyle={{ paddingBottom: bottomPad }}
+                contentContainerStyle={{
+                  paddingBottom: Math.max(
+                    bottomPad,
+                    viewportH - lastGroupH - CATEGORY_BAR_H,
+                  ),
+                }}
                 testID="home-templates-list"
               />
+              {stuck && categories.length > 1 && !isLoading && !failed ? (
+                <Animated.View
+                  entering={FadeIn.duration(140)}
+                  style={[styles.stickyBar, { backgroundColor: bg }]}
+                >
+                  {catBar("home-category-chips-sticky")}
+                </Animated.View>
+              ) : null}
               <EditorScrollRail
                 scrollRef={listRef}
+                showTicks={false}
+                alwaysVisible
                 scrollY={scrollY}
                 viewportH={viewportH}
                 contentH={contentH}
@@ -1128,8 +1288,8 @@ export default function DriveScreen() {
 
       {/* ── Start writing dock ── */}
       {!isLoading && !failed ? (
-        <View
-          style={[
+        <GoDock
+          wrapStyle={[
             styles.dockWrap,
             sidePad,
             short && {
@@ -1137,7 +1297,20 @@ export default function DriveScreen() {
               paddingRight: insets.right + SIDE + 28,
             },
           ]}
-          pointerEvents="box-none"
+          area={pageSize}
+          bounds={{
+            top: insets.top + 64,
+            bottom: 14,
+            left: insets.left + 12,
+            right: insets.right + 30,
+          }}
+          mini={goDock.mini}
+          spot={goDock.spot}
+          onSave={goDock.save}
+          busy={busy || createDoc.isPending}
+          onGo={launchGo}
+          gradient={[colors.brandSecondary, colors.brandPrimary]}
+          label={templateName}
         >
           <View
             style={[
@@ -1197,8 +1370,10 @@ export default function DriveScreen() {
                 </>
               )}
             </Squish>
+            {/* Grip: hints that the dock can be swiped away. */}
+            <View style={styles.dockGrip} pointerEvents="none" />
           </View>
-        </View>
+        </GoDock>
       ) : null}
 
       {busyMsg ? (
@@ -1213,7 +1388,26 @@ export default function DriveScreen() {
         </View>
       ) : null}
 
-      <DriveTour visible={tourOpen} colors={colors} onClose={closeTour} />
+      <NextDocSheet
+        visible={sheetOpen}
+        onClose={() => setSheetOpen(false)}
+        colors={colors}
+        accent={LAGOON}
+        templates={sheetTemplates}
+        selectedId={prefs.templateId}
+        onPickTemplate={pickTemplate}
+        coverName={coverName}
+        paperName={paperTpl ? paperTpl.name.replace(/^Monogram · /, "") : ""}
+        onCover={openCover}
+        onPaper={openPaper}
+        onFont={openFont}
+        onStart={() => {
+          setSheetOpen(false);
+          setTimeout(() => void launchGo(), 420);
+        }}
+      />
+
+      <AppGuide visible={tourOpen} onClose={closeTour} />
     </View>
   );
 }
@@ -1299,6 +1493,7 @@ function Segmented<K extends string>({
       style={[local.seg, { backgroundColor: colors.surfaceTertiary }]}
       onLayout={(e) => setW(e.nativeEvent.layout.width)}
       testID="home-tab-switch"
+      accessibilityRole="tablist"
     >
       {segW > 0 ? (
         <Animated.View style={[local.segPill, { width: segW }, pill]}>
@@ -1371,9 +1566,11 @@ function NextDocCard({
   font,
   density,
   compact,
+  onChange,
   onCover,
   onPaper,
   onFont,
+  onSpacing,
 }: {
   colors: ThemeColors;
   templateName: string;
@@ -1384,14 +1581,16 @@ function NextDocCard({
   font: string;
   density: string;
   compact: boolean;
+  onChange: () => void;
   onCover: () => void;
   onPaper: () => void;
   onFont: () => void;
+  onSpacing: () => void;
 }) {
   return (
     <Animated.View entering={FadeInDown.duration(380)} style={local.heroWrap}>
       <LinearGradient
-        colors={[colors.brandSecondary, colors.brandPrimary, "#C2410C"]}
+        colors={[colors.brandSecondary, colors.brandPrimary, mee.orangeDeep]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[local.hero, { shadowColor: colors.brandPrimary }]}
@@ -1407,12 +1606,25 @@ function NextDocCard({
             <Feather name="star" size={10} color="#fff" />
             <Text style={local.heroBadgeText}>YOUR NEXT DOCUMENT</Text>
           </View>
-          <Text style={local.heroHint} numberOfLines={1}>
-            Tap to change
-          </Text>
+          <Squish
+            style={local.heroChange}
+            onPress={onChange}
+            to={0.92}
+            testID="home-next-doc-change"
+            accessibilityLabel="Change template and settings"
+          >
+            <Feather name="sliders" size={12} color="#fff" />
+            <Text style={local.heroChangeText}>Change</Text>
+          </Squish>
         </View>
 
-        <View style={local.paper} testID="home-composition-recap">
+        <Squish
+          style={local.paper}
+          onPress={onChange}
+          to={0.97}
+          testID="home-composition-recap"
+          accessibilityLabel={`Template: ${templateName}, ${templateMeta}. Change template and settings`}
+        >
           <View
             style={[local.paperIcon, { backgroundColor: colors.brandTertiary }]}
           >
@@ -1431,11 +1643,15 @@ function NextDocCard({
             </Text>
           </View>
           <View
-            style={[local.paperStep, { backgroundColor: colors.brandPrimary }]}
+            style={[local.paperStep, { backgroundColor: colors.brandTertiary }]}
           >
-            <Feather name="check" size={12} color="#fff" />
+            <Feather
+              name="chevron-right"
+              size={15}
+              color={colors.brandPrimary}
+            />
           </View>
-        </View>
+        </Squish>
 
         <View style={local.heroChips}>
           <HeroChip
@@ -1463,7 +1679,7 @@ function NextDocCard({
             icon="align-justify"
             label="Spacing"
             value={density}
-            onPress={onFont}
+            onPress={onSpacing}
           />
         </View>
       </LinearGradient>
@@ -1550,7 +1766,7 @@ function Shortcut({
         <Feather
           name={icon as any}
           size={16}
-          color={dark ? "#FDBA74" : colors.brandPrimary}
+          color={dark ? mee.orangeGlow : colors.brandPrimary}
         />
       </View>
       <Text
@@ -1931,7 +2147,7 @@ function PaperPanel({
                 onPress={() => onPick(mp.id)}
                 style={[
                   local.paperTile,
-                  { width: tileW, height: Math.min(tileW, 96) },
+                  { width: tileW },
                   {
                     borderColor: on ? colors.brandPrimary : "rgba(0,0,0,0.05)",
                   },
@@ -1940,23 +2156,13 @@ function PaperPanel({
                 testID={`home-monogram-${mp.id}`}
                 accessibilityLabel={`${mp.name}${on ? " (selected)" : ""}`}
               >
-                <View
-                  style={[
-                    local.paperTileIcon,
-                    {
-                      backgroundColor: on
-                        ? colors.brandPrimary
-                        : colors.brandTertiary,
-                    },
-                  ]}
-                >
-                  <Feather
-                    name={(mp.icon as any) ?? "droplet"}
-                    size={16}
-                    color={on ? "#fff" : colors.brandPrimary}
-                  />
-                </View>
-                <Text style={local.paperTileName} numberOfLines={2}>
+                <PaperArt
+                  id={mp.id}
+                  width={tileW - 12}
+                  height={Math.round(((tileW - 12) * PAPER_H) / PAPER_W)}
+                  style={local.paperThumb}
+                />
+                <Text style={local.paperTileName} numberOfLines={1}>
                   {mp.name.replace(/^Monogram · /, "")}
                 </Text>
                 {on ? (
@@ -1979,36 +2185,8 @@ function PaperPanel({
   );
 }
 
-// react-native-webview has no web build; load it on native only.
-let WebViewImpl: any = null;
-if (Platform.OS !== "web") {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    WebViewImpl = require("react-native-webview").WebView;
-  } catch {
-    WebViewImpl = null;
-  }
-}
-
-const PAGE_W = 816; // letter @ 96dpi, same page size the papers are drawn for
-const PAGE_H = 1056;
 const PREVIEW_W = 104;
-const PREVIEW_H = Math.round((PREVIEW_W * PAGE_H) / PAGE_W);
-
-/** Draws a paper at full page size, scaled down, with grey "text" lines
- *  so it reads as a page you'd write on. */
-function paperPageHtml(paperHtml: string) {
-  const lines = Array.from({ length: 14 })
-    .map(
-      (_, i) =>
-        `<div style="height:18px;margin:0 0 22px;border-radius:9px;background:rgba(0,0,0,0.13);width:${i % 4 === 3 ? 55 : 92 - (i % 3) * 6}%"></div>`,
-    )
-    .join("");
-  const k = (PREVIEW_W / PAGE_W).toFixed(4);
-  // Scale with CSS (not the viewport tag) so the WebView on iOS and the
-  // iframe on web draw it the same way.
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"><style>html,body{margin:0;padding:0;width:${PREVIEW_W}px;height:${PREVIEW_H}px;overflow:hidden;background:#fff}.wrap{position:relative;width:${PAGE_W}px;height:${PAGE_H}px;overflow:hidden;transform:scale(${k});transform-origin:0 0}.wrap>section{min-height:${PAGE_H}px!important;height:${PAGE_H}px;box-sizing:border-box}.lines{position:absolute;left:96px;right:96px;top:150px}.title{height:40px;width:50%;border-radius:12px;background:rgba(0,0,0,0.22);margin-bottom:46px}</style></head><body><div class="wrap">${paperHtml}<div class="lines"><div class="title"></div>${lines}</div></div></body></html>`;
-}
+const PREVIEW_H = Math.round((PREVIEW_W * PAPER_H) / PAPER_W);
 
 function cleanPaperBlurb(d: string | undefined) {
   return (d ?? "")
@@ -2027,11 +2205,6 @@ function PaperPreview({
   paper: TemplateItem | null;
   onClear?: () => void;
 }) {
-  const { data } = useQuery({
-    ...templateQuery(paper?.id ?? ""),
-    enabled: !!paper && isFetchableTemplateId(paper.id),
-  });
-  const html = paper && data?.html ? paperPageHtml(data.html) : null;
   const name = paper ? paper.name.replace(/^Monogram · /, "") : "Plain paper";
   const blurb = paper
     ? cleanPaperBlurb(paper.description) ||
@@ -2044,35 +2217,22 @@ function PaperPreview({
       testID="home-paper-preview"
     >
       <View style={local.ppPage}>
-        {html && WebViewImpl ? (
-          <WebViewImpl
-            key={paper?.id}
-            originWhitelist={["*"]}
-            source={{ html }}
-            style={{
-              width: PREVIEW_W,
-              height: PREVIEW_H,
-              backgroundColor: "#fff",
-            }}
-            scrollEnabled={false}
-            pointerEvents="none"
-            showsVerticalScrollIndicator={false}
-            showsHorizontalScrollIndicator={false}
-          />
-        ) : html && Platform.OS === "web" ? (
-          <iframe
-            key={paper?.id}
-            srcDoc={html}
-            title={name}
-            width={PREVIEW_W}
-            height={PREVIEW_H}
-            style={
-              { border: 0, display: "block", pointerEvents: "none" } as any
-            }
-          />
-        ) : paper ? (
-          <View style={local.ppLoading}>
-            <ActivityIndicator color={colors.brandPrimary} />
+        {paper ? (
+          <View>
+            <PaperArt id={paper.id} width={PREVIEW_W} height={PREVIEW_H} />
+            {/* Grey "text" so it reads as a page you write on. */}
+            <View style={local.ppOverlay} pointerEvents="none">
+              {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+                <View
+                  key={i}
+                  style={[
+                    local.ppLine,
+                    { width: i === 0 ? "50%" : i % 4 === 3 ? "58%" : "92%" },
+                    i === 0 && { height: 5, marginBottom: 6 },
+                  ]}
+                />
+              ))}
+            </View>
           </View>
         ) : (
           <View style={local.ppPlain}>
@@ -2126,166 +2286,6 @@ function PaperPreview({
   );
 }
 
-// ─── Guided tour ─────────────────────────────────────────────────────────
-
-const TOUR: { icon: string; step?: string; title: string; body: string }[] = [
-  {
-    icon: "navigation",
-    title: "Welcome to Drive",
-    body: "This is where every new document starts. Three moves: pick a template, make it yours, start writing.",
-  },
-  {
-    icon: "grid",
-    step: "1",
-    title: "Pick a template",
-    body: "Tap any card and it gets an orange tick. Use the chips (Agility & Plans, Business & Office…) to narrow the list. Freestyle is a blank page.",
-  },
-  {
-    icon: "sliders",
-    step: "2",
-    title: "Make it yours (optional)",
-    body: "The orange card shows your mix. Tap Cover, Paper, Font or Spacing to change them. The tabs at the bottom do the same: Environment for backgrounds, Fonts for font and page size, Covers for a cover page.",
-  },
-  {
-    icon: "edit-3",
-    step: "3",
-    title: "Start writing",
-    body: "The dark bar at the bottom always says what you'll get. Tap Start writing and it opens in the editor. Everything you write is kept under Documents.",
-  },
-  {
-    icon: "compass",
-    title: "More to explore",
-    body: "Import a Word file, keep your own templates under My files, add decorative Paper, and take a break in SaliHub, our mini games. Tap ? any time to see this again.",
-  },
-];
-
-function DriveTour({
-  visible,
-  colors,
-  onClose,
-}: {
-  visible: boolean;
-  colors: ThemeColors;
-  onClose: () => void;
-}) {
-  const [i, setI] = useState(0);
-  const last = i === TOUR.length - 1;
-  const s = TOUR[i];
-  const finish = () => {
-    onClose();
-    // Reset after the card has closed so a replay starts at the start.
-    void wait(400).then(() => setI(0));
-  };
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      supportedOrientations={["portrait", "landscape"]}
-      onRequestClose={finish}
-    >
-      <View style={local.tourBackdrop}>
-        <Animated.View
-          key={i}
-          entering={FadeInDown.duration(260)}
-          style={local.tourCard}
-          testID="home-tour"
-        >
-          <LinearGradient
-            colors={[colors.brandSecondary, colors.brandPrimary, "#C2410C"]}
-            start={{ x: 0, y: 0 }}
-            end={{ x: 1, y: 1 }}
-            style={local.tourArt}
-          >
-            <View style={local.heroOrb} />
-            <View style={local.tourArtIcon}>
-              <Feather
-                name={s.icon as any}
-                size={30}
-                color={colors.brandPrimary}
-              />
-            </View>
-            {s.step ? (
-              <View style={local.tourStep}>
-                <Text style={local.tourStepText}>STEP {s.step} OF 3</Text>
-              </View>
-            ) : null}
-          </LinearGradient>
-          <View style={local.tourBody}>
-            <Text style={local.tourTitle}>{s.title}</Text>
-            <Text style={local.tourText}>{s.body}</Text>
-            <View style={local.tourDots}>
-              {TOUR.map((_, k) => (
-                <View
-                  key={k}
-                  style={[
-                    local.tourDot,
-                    {
-                      backgroundColor:
-                        k === i ? colors.brandPrimary : colors.surfaceTertiary,
-                      width: k === i ? 22 : 8,
-                    },
-                  ]}
-                />
-              ))}
-            </View>
-            <View style={local.tourBtns}>
-              {last ? (
-                <View style={{ flex: 1 }} />
-              ) : (
-                <Pressable
-                  onPress={finish}
-                  style={local.tourSkip}
-                  testID="home-tour-skip"
-                >
-                  <Text style={[local.tourSkipText, { color: colors.muted }]}>
-                    Skip
-                  </Text>
-                </Pressable>
-              )}
-              {i > 0 ? (
-                <Pressable
-                  onPress={() => {
-                    tap();
-                    setI(i - 1);
-                  }}
-                  style={[local.tourBack, { borderColor: colors.border }]}
-                  accessibilityLabel="Back"
-                >
-                  <Feather name="arrow-left" size={16} color={INK} />
-                </Pressable>
-              ) : null}
-              <Squish
-                onPress={() => {
-                  tap();
-                  if (last) finish();
-                  else setI(i + 1);
-                }}
-                style={local.tourNext}
-                to={0.95}
-                testID="home-tour-next"
-              >
-                <LinearGradient
-                  colors={[colors.brandSecondary, colors.brandPrimary]}
-                  style={StyleSheet.absoluteFill}
-                />
-                <Text style={local.tourNextText}>
-                  {last ? "Let's go" : "Next"}
-                </Text>
-                <Feather
-                  name={last ? "check" : "arrow-right"}
-                  size={16}
-                  color="#fff"
-                />
-              </Squish>
-            </View>
-          </View>
-        </Animated.View>
-      </View>
-    </Modal>
-  );
-}
-
 // ─── Styles ──────────────────────────────────────────────────────────────
 
 function stylesFor(colors: ThemeColors) {
@@ -2309,13 +2309,6 @@ function stylesFor(colors: ThemeColors) {
       letterSpacing: -0.6,
     },
     titleRow: { flexDirection: "row", alignItems: "flex-end" },
-    eyebrow: {
-      color: colors.brandPrimary,
-      fontSize: 11,
-      fontWeight: "800",
-      letterSpacing: 2,
-      marginBottom: 2,
-    },
     pageTitle: {
       color: colors.onSurface,
       fontSize: 28,
@@ -2345,34 +2338,19 @@ function stylesFor(colors: ThemeColors) {
       paddingBottom: 6,
     },
 
-    catRow: {
-      paddingHorizontal: SIDE,
-      gap: 8,
-      alignItems: "center",
-      paddingTop: 10,
-      paddingBottom: 2,
-    },
-    cat: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 6,
-      height: 34,
-      paddingHorizontal: 13,
-      borderRadius: 17,
-      backgroundColor: colors.surface,
-      borderWidth: 1,
-      borderColor: colors.border,
-    },
-    catOn: { backgroundColor: INK, borderColor: INK },
-    catText: {
-      color: colors.onSurfaceSecondary,
-      fontSize: 13,
-      fontWeight: "700",
-    },
-    catTextOn: { color: "#fff" },
-    catCount: { color: colors.muted, fontSize: 12, fontWeight: "800" },
-    catCountOn: { color: "#FDBA74" },
 
+    stickyBar: {
+      position: "absolute",
+      top: 0,
+      left: 0,
+      right: 0,
+      shadowColor: "#2B1B14",
+      shadowOpacity: 0.08,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 4 },
+      elevation: 3,
+      zIndex: 2,
+    },
     section: {
       height: SECTION_H,
       flexDirection: "row",
@@ -2382,19 +2360,36 @@ function stylesFor(colors: ThemeColors) {
       paddingRight: SIDE + 14,
       paddingTop: 8,
     },
+    sectionIcon: {
+      width: 26,
+      height: 26,
+      borderRadius: 9,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.brandTertiary,
+    },
     sectionText: {
-      color: colors.onSurfaceSecondary,
-      fontSize: 11,
+      color: colors.onSurface,
+      fontSize: 16,
       fontWeight: "800",
-      letterSpacing: 1.4,
+      letterSpacing: -0.2,
       flexShrink: 1,
+    },
+    sectionCountPill: {
+      minWidth: 22,
+      height: 20,
+      borderRadius: 10,
+      paddingHorizontal: 6,
+      alignItems: "center",
+      justifyContent: "center",
+      backgroundColor: colors.surfaceTertiary,
     },
     sectionLine: {
       flex: 1,
       height: StyleSheet.hairlineWidth,
       backgroundColor: colors.borderStrong,
     },
-    sectionCount: { color: colors.muted, fontSize: 11, fontWeight: "800" },
+    sectionCount: { color: colors.onSurfaceSecondary, fontSize: 11, fontWeight: "800" },
 
     upsell: {
       flexDirection: "row",
@@ -2579,6 +2574,17 @@ function stylesFor(colors: ThemeColors) {
       shadowOffset: { width: 0, height: 8 },
       elevation: 10,
     },
+    dockGrip: {
+      position: "absolute",
+      top: 5,
+      alignSelf: "center",
+      left: "50%",
+      marginLeft: -14,
+      width: 28,
+      height: 3,
+      borderRadius: 2,
+      backgroundColor: "rgba(255,255,255,0.22)",
+    },
     dockIcon: {
       width: 44,
       height: 44,
@@ -2589,7 +2595,7 @@ function stylesFor(colors: ThemeColors) {
     },
     dockInfo: { flex: 1, minWidth: 0 },
     dockLabel: {
-      color: "#FDBA74",
+      color: mee.orangeGlow,
       fontSize: 9,
       fontWeight: "800",
       letterSpacing: 1.4,
@@ -2633,7 +2639,7 @@ function stylesFor(colors: ThemeColors) {
   });
 }
 
-const local = StyleSheet.create({
+const local = tierStyles(() => ({
   seg: { flexDirection: "row", height: 42, borderRadius: 21, padding: 4 },
   segPill: {
     position: "absolute",
@@ -2718,12 +2724,18 @@ const local = StyleSheet.create({
     fontWeight: "800",
     letterSpacing: 1.2,
   },
-  heroHint: {
-    color: "rgba(255,255,255,0.85)",
-    fontSize: 12,
-    fontWeight: "600",
-    flexShrink: 1,
+  heroChange: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    height: 30,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    backgroundColor: "rgba(0,0,0,0.18)",
+    borderWidth: 1,
+    borderColor: "rgba(255,255,255,0.35)",
   },
+  heroChangeText: { color: "#fff", fontSize: 12, fontWeight: "800" },
   paper: {
     flexDirection: "row",
     alignItems: "center",
@@ -2747,9 +2759,9 @@ const local = StyleSheet.create({
   },
   paperMeta: { color: "#78716C", fontSize: 12, marginTop: 2 },
   paperStep: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -2825,7 +2837,7 @@ const local = StyleSheet.create({
     ...SHADOW,
   },
   cardFree: { paddingVertical: 12 },
-  cardOn: { borderWidth: 2, backgroundColor: "#FFF7ED" },
+  cardOn: { borderWidth: 2, backgroundColor: mee.orangeWash },
   cardIcon: {
     width: 44,
     height: 44,
@@ -2900,7 +2912,7 @@ const local = StyleSheet.create({
     borderWidth: 1,
     borderColor: "rgba(0,0,0,0.08)",
   },
-  ppLoading: { flex: 1, alignItems: "center", justifyContent: "center" },
+  ppOverlay: { position: "absolute", left: 13, right: 13, top: 22, gap: 5 },
   ppPlain: { flex: 1, paddingHorizontal: 12, paddingTop: 18, gap: 5 },
   ppLine: { height: 3, borderRadius: 2, backgroundColor: "rgba(0,0,0,0.13)" },
   ppEyebrow: { fontSize: 10, fontWeight: "800", letterSpacing: 1.2 },
@@ -2924,22 +2936,21 @@ const local = StyleSheet.create({
   ppClearText: { fontSize: 12.5, fontWeight: "800" },
   paperTile: {
     width: 104,
-    height: 104,
-    padding: 10,
-    justifyContent: "space-between",
+    padding: 6,
+    paddingBottom: 9,
+    gap: 7,
     borderRadius: 18,
     borderWidth: 1,
     backgroundColor: CARD_BG,
     ...SHADOW,
   },
-  paperTileIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
-    alignItems: "center",
-    justifyContent: "center",
+  paperThumb: {
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: "rgba(0,0,0,0.08)",
   },
   paperTileName: {
+    paddingHorizontal: 4,
     color: INK,
     fontSize: 12.5,
     fontWeight: "800",
@@ -2955,98 +2966,4 @@ const local = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
   },
-
-  // Tour
-  tourBackdrop: {
-    flex: 1,
-    backgroundColor: "rgba(28,25,23,0.55)",
-    alignItems: "center",
-    justifyContent: "center",
-    padding: 24,
-  },
-  tourCard: {
-    width: "100%",
-    maxWidth: 400,
-    borderRadius: 28,
-    backgroundColor: CARD_BG,
-    overflow: "hidden",
-    shadowColor: "#000",
-    shadowOpacity: 0.3,
-    shadowRadius: 24,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 16,
-  },
-  tourArt: {
-    height: 130,
-    alignItems: "center",
-    justifyContent: "center",
-    overflow: "hidden",
-  },
-  tourArtIcon: {
-    width: 66,
-    height: 66,
-    borderRadius: 33,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: CARD_BG,
-  },
-  tourStep: {
-    position: "absolute",
-    top: 14,
-    left: 14,
-    paddingHorizontal: 10,
-    height: 24,
-    borderRadius: 12,
-    justifyContent: "center",
-    backgroundColor: "rgba(255,255,255,0.22)",
-  },
-  tourStepText: {
-    color: "#fff",
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 1.2,
-  },
-  tourBody: { padding: 22, paddingTop: 18 },
-  tourTitle: {
-    color: INK,
-    fontSize: 22,
-    fontWeight: "800",
-    letterSpacing: -0.4,
-  },
-  tourText: {
-    color: "#57534E",
-    fontSize: 15,
-    lineHeight: 22,
-    marginTop: 8,
-    minHeight: 88,
-  },
-  tourDots: { flexDirection: "row", gap: 6, marginTop: 16 },
-  tourDot: { height: 8, borderRadius: 4 },
-  tourBtns: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    marginTop: 18,
-  },
-  tourSkip: { flex: 1, height: 46, justifyContent: "center" },
-  tourSkipText: { fontSize: 15, fontWeight: "700" },
-  tourBack: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    borderWidth: 1.5,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  tourNext: {
-    height: 46,
-    paddingHorizontal: 22,
-    borderRadius: 23,
-    overflow: "hidden",
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 6,
-  },
-  tourNextText: { color: "#fff", fontSize: 15, fontWeight: "800" },
-});
+}));

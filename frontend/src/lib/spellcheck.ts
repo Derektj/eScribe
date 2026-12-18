@@ -35,14 +35,19 @@ export type SpellcheckLanguage =
 interface Language {
   code: SpellcheckLanguage;
   label: string;
-  // The `require`d wordlist path. Kept lazy — Metro turns each into
-  // its own module chunk so we only pay for the ones the user opts in
-  // to.
-  load: () => string[];
+  // Loads the wordlist. A dynamic import() keeps the big lists out of
+  // the startup bundle (a plain require() was inlined into it, about
+  // 16 MB of the web bundle), so we only pay for the ones the user opens.
+  load: () => Promise<string[]>;
   // Language-specific extra tokens (contractions, brand words, etc.)
   // Added on top of the loaded list so we never flag them.
   extras: string[];
 }
+
+// JSON modules arrive as `{ default: [...] }` from import(), or as the
+// array itself depending on the bundler's interop.
+const unwrap = (m: unknown): string[] =>
+  Array.isArray(m) ? (m as string[]) : ((m as { default: string[] }).default ?? []);
 
 // Common contractions the plain wordlists miss. Additions here are
 // case-insensitive and folded into the Set at boot.
@@ -55,6 +60,8 @@ const EN_EXTRAS = [
   "mustnt", "mightnt",
   "lets",
   "mee", "escribe",
+  // Everyday words the generated list is missing.
+  "is", "has", "his", "her", "its", "into", "only", "after",
 ];
 
 const FR_EXTRAS = ["l", "d", "j", "s", "n", "m", "c", "t", "y", "mee", "escribe"];
@@ -69,49 +76,49 @@ const LANGUAGES: Record<SpellcheckLanguage, Language> = {
   en: {
     code: "en",
     label: "English",
-    load: () => require("@/assets/dictionaries/en-words.json"),
+    load: () => import("@/assets/dictionaries/en-words.json").then(unwrap),
     extras: EN_EXTRAS,
   },
   fr: {
     code: "fr",
     label: "Français",
-    load: () => require("@/assets/dictionaries/fr-words.json"),
+    load: () => import("@/assets/dictionaries/fr-words.json").then(unwrap),
     extras: FR_EXTRAS,
   },
   es: {
     code: "es",
     label: "Español",
-    load: () => require("@/assets/dictionaries/es-words.json"),
+    load: () => import("@/assets/dictionaries/es-words.json").then(unwrap),
     extras: ES_EXTRAS,
   },
   pt: {
     code: "pt",
     label: "Português",
-    load: () => require("@/assets/dictionaries/pt-words.json"),
+    load: () => import("@/assets/dictionaries/pt-words.json").then(unwrap),
     extras: PT_EXTRAS,
   },
   de: {
     code: "de",
     label: "Deutsch",
-    load: () => require("@/assets/dictionaries/de-words.json"),
+    load: () => import("@/assets/dictionaries/de-words.json").then(unwrap),
     extras: DE_EXTRAS,
   },
   ru: {
     code: "ru",
     label: "Русский",
-    load: () => require("@/assets/dictionaries/ru-words.json"),
+    load: () => import("@/assets/dictionaries/ru-words.json").then(unwrap),
     extras: RU_EXTRAS,
   },
   hi: {
     code: "hi",
     label: "हिन्दी",
-    load: () => require("@/assets/dictionaries/hi-words.json"),
+    load: () => import("@/assets/dictionaries/hi-words.json").then(unwrap),
     extras: HI_EXTRAS,
   },
   zh: {
     code: "zh",
     label: "中文",
-    load: () => require("@/assets/dictionaries/zh-words.json"),
+    load: () => import("@/assets/dictionaries/zh-words.json").then(unwrap),
     extras: ZH_EXTRAS,
   },
 };
@@ -148,24 +155,39 @@ export interface SpellcheckState {
   label: string;
 }
 
-function loadLang(lang: SpellcheckLanguage): Set<string> {
+const pending: Partial<Record<SpellcheckLanguage, Promise<Set<string>>>> = {};
+
+function loadLang(lang: SpellcheckLanguage): Promise<Set<string>> {
   const cached = loadedSets[lang];
-  if (cached) return cached;
+  if (cached) return Promise.resolve(cached);
+  const inflight = pending[lang];
+  if (inflight) return inflight;
   const meta = LANGUAGES[lang];
-  const set = new Set<string>();
-  for (const w of meta.load()) set.add(w);
-  for (const w of meta.extras) set.add(w);
-  loadedSets[lang] = set;
-  return set;
+  const p = meta
+    .load()
+    .then((words) => {
+      const set = new Set<string>(words);
+      for (const w of meta.extras) set.add(w);
+      loadedSets[lang] = set;
+      return set;
+    })
+    .finally(() => {
+      delete pending[lang];
+    });
+  pending[lang] = p;
+  return p;
 }
 
 // v1.0 compat — pass the language you want to boot with. English by
 // default so existing call sites keep behaving.
+// The wordlist now loads in the background: `ready` is false until it
+// arrives. Await `setLanguage` when you need it loaded.
 export function initSpellcheck(lang: SpellcheckLanguage = "en"): SpellcheckState {
   activeLang = lang;
-  const set = loadLang(lang);
+  const set = loadedSets[lang];
+  if (!set) void loadLang(lang);
   const meta = LANGUAGES[lang];
-  return { ready: true, size: set.size, language: lang, label: meta.label };
+  return { ready: !!set, size: set?.size ?? 0, language: lang, label: meta.label };
 }
 
 // Async switch — same as init but keeps the door open for languages
@@ -174,7 +196,7 @@ export async function setLanguage(
   lang: SpellcheckLanguage,
 ): Promise<SpellcheckState> {
   activeLang = lang;
-  const set = loadLang(lang);
+  const set = await loadLang(lang);
   const meta = LANGUAGES[lang];
   return { ready: true, size: set.size, language: lang, label: meta.label };
 }
@@ -201,9 +223,7 @@ export async function setCombinedMode(
   combinedAllowed = allowed ?? null;
   if (on) {
     const codes = allowed ?? (Object.keys(LANGUAGES) as SpellcheckLanguage[]);
-    for (const code of codes) {
-      loadLang(code);
-    }
+    await Promise.all(codes.map((code) => loadLang(code)));
   }
 }
 
@@ -230,9 +250,12 @@ function isNumericLike(w: string): boolean {
   return /^[0-9,.:$%€£\-]+$/.test(w);
 }
 
-function getActiveSet(lang?: SpellcheckLanguage): Set<string> {
-  const code = lang ?? activeLang;
-  return loadedSets[code] ?? loadLang(code);
+// A list that hasn't loaded yet is started in the background and
+// skipped, so nothing is flagged as misspelt while it downloads.
+function loadedOrStart(code: SpellcheckLanguage): Set<string> | null {
+  const set = loadedSets[code];
+  if (!set) void loadLang(code);
+  return set ?? null;
 }
 
 // Returns every set to consult when checking a word. In combined mode
@@ -243,15 +266,43 @@ function getConsultSets(lang?: SpellcheckLanguage): Set<string>[] {
     const codes = combinedAllowed ?? (Object.keys(LANGUAGES) as SpellcheckLanguage[]);
     const out: Set<string>[] = [];
     for (const code of codes) {
-      out.push(loadedSets[code] ?? loadLang(code));
+      const set = loadedOrStart(code);
+      if (set) out.push(set);
     }
     return out;
   }
-  return [getActiveSet(lang)];
+  const set = loadedOrStart(lang ?? activeLang);
+  return set ? [set] : [];
+}
+
+// German compounds. The German list (scripts/build-de-dictionary.py)
+// drops words that are two listed words joined, optionally with a
+// linking s / es / n / en, so a word is also correct when it splits
+// into known parts. Keep these in step with the build script.
+const GERMAN_LINKS = ["", "s", "es", "n", "en"];
+const GERMAN_MIN_PART = 3;
+const GERMAN_MAX_DEPTH = 6;
+
+function isGermanCompound(word: string, set: Set<string>, depth: number): boolean {
+  if (depth > GERMAN_MAX_DEPTH || word.length < GERMAN_MIN_PART * 2) return false;
+  for (let i = GERMAN_MIN_PART; i <= word.length - GERMAN_MIN_PART; i++) {
+    const head = word.slice(0, i);
+    if (!set.has(head) && !(head.length >= 8 && isGermanCompound(head, set, depth + 1))) continue;
+    const rest = word.slice(i);
+    for (const link of GERMAN_LINKS) {
+      if (!rest.startsWith(link)) continue;
+      const tail = rest.slice(link.length);
+      if (tail.length < GERMAN_MIN_PART) continue;
+      if (set.has(tail) || isGermanCompound(tail, set, depth + 1)) return true;
+    }
+  }
+  return false;
 }
 
 export function isCorrect(word: string, lang?: SpellcheckLanguage): boolean {
   const sets = getConsultSets(lang);
+  // Wordlist still loading: don't flag anything yet.
+  if (sets.length === 0) return true;
   const n = normalise(word);
   if (n.length < 2) return true;
   if (isNumericLike(n)) return true;
@@ -260,6 +311,14 @@ export function isCorrect(word: string, lang?: SpellcheckLanguage): boolean {
   for (const s of sets) {
     if (s.has(n)) return true;
     if (s.has(stripped)) return true;
+    // Plurals and "-s" verbs ("tells", "boxes") the list leaves out.
+    if (stripped.length > 3 && stripped.endsWith("s")) {
+      if (s.has(stripped.slice(0, -1))) return true;
+      if (stripped.endsWith("es") && s.has(stripped.slice(0, -2))) return true;
+    }
+    // German compounds ("Haustür") are left out of the list and
+    // rebuilt here from their parts. See scripts/build-de-dictionary.py.
+    if (s === loadedSets.de && isGermanCompound(stripped, s, 0)) return true;
   }
   // CJK fallback: writing has no whitespace between "words", so the
   // tokeniser matches whole runs of Han characters as a single

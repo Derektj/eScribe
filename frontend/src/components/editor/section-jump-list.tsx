@@ -8,7 +8,7 @@ import Feather from "@react-native-vector-icons/feather";
 import { useMemo } from "react";
 import { ScrollView, Text, TouchableOpacity, View } from "react-native";
 
-import { makeStyles, spacing, useTheme } from "@/src/theme";
+import { accentAlpha, makeStyles, mee, spacing, useTheme } from "@/src/theme";
 
 export interface SectionJumpItem {
   pillId: string;
@@ -149,7 +149,7 @@ export function buildScrollToPillScript(pillId: string): string {
       // Brief glow so the writer can see where they landed.
       var prev = el.style.boxShadow;
       el.style.transition = 'box-shadow 300ms ease';
-      el.style.boxShadow = '0 0 0 3px #A44D33, 0 0 20px rgba(164,77,51,0.5)';
+      el.style.boxShadow = '0 0 0 3px ${mee.orange}, 0 0 20px ${accentAlpha(0.5)}';
       setTimeout(function(){ el.style.boxShadow = prev || ''; }, 1200);
     } catch (e) { /* non-fatal */ }
     true;

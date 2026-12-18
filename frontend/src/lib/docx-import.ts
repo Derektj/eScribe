@@ -9,7 +9,14 @@
 // tables, embedded images (encoded as data URIs), and hyperlinks with their
 // actual targets resolved from `_rels/document.xml.rels`.
 
-import JSZip from "jszip";
+import type JSZip from "jszip";
+
+// jszip is only needed when someone imports a .docx, so it loads then
+// instead of at app start.
+async function zipLib(): Promise<typeof JSZip> {
+  const m = (await import("jszip")) as unknown as { default?: typeof JSZip };
+  return (m.default ?? m) as typeof JSZip;
+}
 import { File, Paths } from "expo-file-system";
 import * as FileSystem from "expo-file-system/legacy";
 import { manipulateAsync, SaveFormat } from "expo-image-manipulator";
@@ -36,7 +43,7 @@ export async function parseDocxFromUri(uri: string): Promise<DocxParseResult> {
 export async function parseDocxFromArrayBuffer(
   buf: ArrayBuffer,
 ): Promise<DocxParseResult> {
-  const zip = await JSZip.loadAsync(buf);
+  const zip = await (await zipLib()).loadAsync(buf);
   return parseZip(zip);
 }
 
@@ -46,19 +53,19 @@ async function loadZip(uri: string): Promise<JSZip> {
   if (Platform.OS === "web") {
     const res = await fetch(uri);
     const buf = await res.arrayBuffer();
-    return JSZip.loadAsync(buf);
+    return (await zipLib()).loadAsync(buf);
   }
   // Native: read the raw bytes natively. This used to read the file as
   // one giant base64 string and make jszip decode it in JavaScript,
   // which was the bulk of the 30-second wait on larger .docx files.
   try {
     const bytes = await new File(uri).bytes();
-    return JSZip.loadAsync(bytes);
+    return (await zipLib()).loadAsync(bytes);
   } catch {
     const base64 = await FileSystem.readAsStringAsync(uri, {
       encoding: FileSystem.EncodingType.Base64,
     });
-    return JSZip.loadAsync(base64, { base64: true });
+    return (await zipLib()).loadAsync(base64, { base64: true });
   }
 }
 

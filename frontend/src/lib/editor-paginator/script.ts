@@ -45,6 +45,11 @@ export function buildPaginatorScript(opts: PaginatorOptions): string {
       if (${widthLock ? "true" : "false"}) body.classList.add('mee-width-lock');
       else body.classList.remove('mee-width-lock');
 
+      // Walk the writing itself. In pell the paragraphs live inside
+      // .pell-content, so walking document.body saw one giant child and
+      // long documents never got their page gaps.
+      body = document.querySelector('.pell-content') || document.body;
+
       // -------- 1. Cleanup injected view-only nodes from prior runs.
       body.querySelectorAll('.mee-page-break-marker').forEach(function(n){
         n.parentNode && n.parentNode.removeChild(n);

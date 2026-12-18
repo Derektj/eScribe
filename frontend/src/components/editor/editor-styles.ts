@@ -82,9 +82,11 @@ export const useEditorStyles = makeStyles((colors) => ({
   editorScrollContent: { paddingHorizontal: 10, paddingTop: 6, paddingBottom: 0, minHeight: "100%" },
   // Native page card: soft paper floating on a theme-tinted desk.
   paperCard: {
-    borderRadius: 20,
-    paddingHorizontal: 6,
-    paddingVertical: 12,
+    borderRadius: 18,
+    // No side padding: the page's own margins live inside the WebView
+    // so page gaps can run edge to edge like two separate sheets.
+    paddingHorizontal: 0,
+    paddingVertical: 14,
     shadowColor: "#2B1A10",
     shadowOpacity: 0.08,
     shadowRadius: 18,
