@@ -17,7 +17,12 @@ export type TiltReading = { roll: number; pitch: number };
 
 /** Gravity -> rotation in the screen plane (steering) and lean of
  *  the screen (pitch). Both landscape directions work, because
- *  input is measured against the calibrated hold. */
+ *  input is measured against the calibrated hold.
+ *
+ *  Sign rule: expo-sensors gives accelerationIncludingGravity as the
+ *  downward gravity vector on both iOS and Android, and `roll` GROWS
+ *  when the phone turns clockwise. So steering right is
+ *  `+wrapAngle(roll - neutral.roll)`. Never negate it. */
 export function readAngles(g: { x: number; y: number; z: number }): TiltReading {
   return {
     roll: Math.atan2(g.y, g.x),

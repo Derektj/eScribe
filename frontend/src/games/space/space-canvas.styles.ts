@@ -372,7 +372,7 @@ export const styles = StyleSheet.create({
   },
   l10SideFlash: {
     position: "absolute",
-    top: "40%",
+    top: "26%",
     paddingHorizontal: 14,
     paddingVertical: 10,
     backgroundColor: "rgba(239,68,68,0.75)",
@@ -381,11 +381,13 @@ export const styles = StyleSheet.create({
     borderColor: "#FDE68A",
     zIndex: 10,
   },
+  // Kept inside the HUD-free middle so the throttle and pad never
+  // cover it (the new HUD owns ~22% of each side).
   l10SideFlashLeft: {
-    left: 12,
+    left: "24%",
   },
   l10SideFlashRight: {
-    right: 12,
+    right: "24%",
   },
   l10SideFlashText: {
     color: "#FDE68A",

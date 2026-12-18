@@ -205,6 +205,32 @@ const MISSION_LINES: Record<number, string> = {
 const TOUCHDOWN = "Touchdown. Home coordinates matched.";
 // Shield given when a mission starts past Level 1 (seconds).
 const START_SHIELD_SEC = 3;
+// How long the ship's explosion plays before the result screen.
+const CRASH_SEC = 1.9;
+// No hazards spawn for this long after a level starts, so every
+// level opens with a breath instead of a rock in your face.
+const LEVEL_GRACE_SEC = 2.2;
+// Ink drops collected for one hull repair (+1 life, up to MAX_LIVES).
+const INK_PER_REPAIR = 8;
+const MAX_LIVES = 3;
+// Hit radius per hazard, as a share of its drawn size. Tighter than
+// the art so a near miss reads as a near miss, not a hit.
+const HIT_SHARE: Record<string, number> = {
+  "rock-l": 0.78,
+  "rock-s": 0.8,
+  sat: 0.55,
+  debris: 0.68,
+};
+const SHIP_HIT_R = 11;
+
+type Boom = {
+  id: number;
+  x: number; // px
+  y: number; // px
+  born: number; // elapsed seconds
+  big: boolean;
+  tint: string;
+};
 
 export default function SpaceCanvas({
   state,
@@ -348,6 +374,13 @@ export default function SpaceCanvas({
   const scoreRef = useRef(0);
   const livesRef = useRef(3);
   const invulnRef = useRef(0);
+  // Impact explosions (hazard bursting on the hull) and the final
+  // ship explosion. While `crashRef` is set the ship is gone, the
+  // world drifts on, and the result screen waits for CRASH_SEC.
+  const boomsRef = useRef<Boom[]>([]);
+  const crashRef = useRef<{ at: number; msg: string; x: number; y: number } | null>(null);
+  const inkSinceRepairRef = useRef(0);
+  const repairAtRef = useRef(-10);
   const spritesRef = useRef<Sprite[]>([]);
   const burstsRef = useRef<Burst[]>([]);
   const nextSpriteIdRef = useRef(1);
@@ -414,6 +447,9 @@ export default function SpaceCanvas({
     outcome: "miss" | "dodged" | "overcorrect" | null;
   }>({ active: false, firedAt: 0, dir: 1, resolved: true, outcome: null });
   const l10DodgedRef = useRef(0);
+  // Best committed bank toward safety seen during the current
+  // swarm's window (a dodge counts if you committed at any point).
+  const l10BestBankRef = useRef(0);
   const l10HitRef = useRef(0);
   const l10OvercorrectsRef = useRef(0);
   const l10DistanceRef = useRef(0);
@@ -952,6 +988,10 @@ export default function SpaceCanvas({
     streakWindowRef.current = { start: 0, score: 0 };
     lastHitAtRef.current = 0;
     longestNoHitRef.current = 0;
+    boomsRef.current = [];
+    crashRef.current = null;
+    inkSinceRepairRef.current = 0;
+    repairAtRef.current = -10;
     bhClosestXRef.current = 1;
     // L10 reset
     l10NextSwarmAtRef.current = 0;
@@ -1487,6 +1527,10 @@ export default function SpaceCanvas({
     // the useEffect tied to the `levelN` state.
     const levelN = levelNRef.current;
     elapsedRef.current += dt;
+    if (crashRef.current) {
+      tickCrash(dt);
+      return;
+    }
     levelTimerRef.current += dt;
     const spec = levelSpec(levelN);
 
@@ -1636,6 +1680,8 @@ export default function SpaceCanvas({
 
     // --- Collide + cull sprites ----------------------------------
     collideAndCullSprites(burstHits, levelN, dt);
+    if (crashRef.current) return;
+    cullBooms();
 
     // --- Rolling per-level score ----------------------------------
     updateRollingLevelScore(levelN);
@@ -1706,7 +1752,7 @@ export default function SpaceCanvas({
     l9BonusRef.current += bonus;
     scoreRef.current += bonus;
     if (distFromBh < L9_HORIZON_RADIUS) {
-      triggerGameOver("Crossed the event horizon.");
+      crashShip("Crossed the event horizon.");
     }
   }
 
@@ -1768,6 +1814,72 @@ export default function SpaceCanvas({
     lastCtrlRef.current = { pitch: c.pitch, bank: c.bank };
   }
 
+  // ---- Impacts and the final crash -------------------------------
+  function addBoom(x: number, y: number, big: boolean, tint: string) {
+    boomsRef.current.push({
+      id: nextSpriteIdRef.current++,
+      x,
+      y,
+      born: elapsedRef.current,
+      big,
+      tint,
+    });
+  }
+  function cullBooms() {
+    const now = elapsedRef.current;
+    if (boomsRef.current.length)
+      boomsRef.current = boomsRef.current.filter(
+        (b) => now - b.born < (b.big ? CRASH_SEC : 0.7),
+      );
+  }
+  /** Knock the ship away from whatever hit it. */
+  function knockBack(fromPxX: number, fromPxY: number) {
+    const safe = size ?? { w: 1, h: 1 };
+    const dx = shipXRef.current * safe.w - fromPxX;
+    const dy = shipYRef.current * safe.h - fromPxY;
+    const d = Math.max(1, Math.hypot(dx, dy));
+    velXRef.current = (dx / d) * 0.9;
+    velYRef.current = (dy / d) * 0.9;
+    shipRotRef.current += (dx >= 0 ? 1 : -1) * 35;
+  }
+  /** The last life is gone: the ship blows up, the world drifts on
+   *  for CRASH_SEC, then the result screen opens with `msg`. */
+  function crashShip(msg: string) {
+    if (crashRef.current || fatalMsgRef.current) return;
+    const safe = size ?? { w: 1, h: 1 };
+    const x = shipXRef.current * safe.w;
+    const y = shipYRef.current * safe.h;
+    crashRef.current = { at: elapsedRef.current, msg, x, y };
+    livesRef.current = 0;
+    mgc.setHud({ lives: 0 });
+    lastHitAtRef.current = elapsedRef.current;
+    addBoom(x, y, true, "#F97316");
+    if (lifeLossTimerRef.current) clearTimeout(lifeLossTimerRef.current);
+    setLifeLoss(null);
+    setEvasiveActive(false);
+    creaturesRef.current = [];
+    beeps.play("warn");
+    try {
+      haptic("error");
+    } catch {}
+    setTimeout(() => {
+      try {
+        haptic("heavy");
+      } catch {}
+    }, 180);
+  }
+  function tickCrash(dt: number) {
+    const cr = crashRef.current;
+    if (!cr) return;
+    // The world keeps sliding past the wreck, slowing down.
+    const since = elapsedRef.current - cr.at;
+    scrollRef.current += 0.35 * Math.max(0, 1 - since / CRASH_SEC) * dt;
+    if (since >= CRASH_SEC) {
+      cullBooms();
+      triggerGameOver(cr.msg);
+    }
+  }
+
   function tickQuasarBursts() {
     if (elapsedRef.current >= quasarTimerRef.current) {
       // Spawn a cluster of projectiles from the upper-right glow.
@@ -1801,11 +1913,13 @@ export default function SpaceCanvas({
       const by = b.y * safe.h;
       const dx = bx - shipPxX;
       const dy = by - shipPxY;
-      if (dx * dx + dy * dy < (SHIP_RADIUS + 10) * (SHIP_RADIUS + 10)) {
+      if (dx * dx + dy * dy < (SHIP_HIT_R + 7) * (SHIP_HIT_R + 7)) {
         if (invulnRef.current <= 0) {
           burstHits += 1;
           invulnRef.current = INVULN_SECONDS;
-          triggerLifeLoss("QUASAR BURST");
+          addBoom(bx, by, false, "#FDE68A");
+          knockBack(bx, by);
+          if (livesRef.current > 1) triggerLifeLoss("QUASAR BURST");
           continue;
         }
       }
@@ -1885,7 +1999,12 @@ export default function SpaceCanvas({
       const dy = sy - shipPxY;
       const d2 = dx * dx + dy * dy;
       const onScreenR = sp.size * scale;
-      const hitR = SHIP_RADIUS + onScreenR - 4;
+      // Ink is a pickup, so it stays generous; hazards use a tighter
+      // radius per shape (see HIT_SHARE).
+      const hitR =
+        sp.kind === "ink"
+          ? SHIP_RADIUS + onScreenR + 4
+          : SHIP_HIT_R + onScreenR * (HIT_SHARE[sp.kind] ?? 0.7);
       if (d2 < hitR * hitR) {
         if (sp.kind === "ink") {
           hudScoreDelta += 1;
@@ -1894,7 +2013,16 @@ export default function SpaceCanvas({
         if (invulnRef.current <= 0) {
           hudLivesDelta -= 1;
           invulnRef.current = INVULN_SECONDS;
-          triggerLifeLoss(
+          // The hazard bursts on the hull and the ship is knocked
+          // clear of it.
+          addBoom(
+            sx,
+            sy,
+            false,
+            sp.kind === "sat" ? "#93C5FD" : sp.kind === "debris" ? "#CBD5E1" : "#FDBA74",
+          );
+          knockBack(sx, sy);
+          if (livesRef.current + hudLivesDelta > 0) triggerLifeLoss(
             sp.kind === "rock-l"
               ? "LARGE ASTEROID"
               : sp.kind === "rock-s"
@@ -1913,6 +2041,23 @@ export default function SpaceCanvas({
     if (hudScoreDelta !== 0 || hudLivesDelta !== 0) {
       scoreRef.current += hudScoreDelta;
       livesRef.current = Math.max(0, livesRef.current + hudLivesDelta);
+      // Every INK_PER_REPAIR ink drops patch one hull point.
+      if (hudScoreDelta > 0 && livesRef.current > 0) {
+        inkSinceRepairRef.current += hudScoreDelta;
+        if (inkSinceRepairRef.current >= INK_PER_REPAIR) {
+          inkSinceRepairRef.current = 0;
+          if (livesRef.current < MAX_LIVES) {
+            livesRef.current += 1;
+            repairAtRef.current = elapsedRef.current;
+            beeps.play("chime");
+            try {
+              haptic("success");
+            } catch {}
+          } else {
+            scoreRef.current += 10;
+          }
+        }
+      }
       if (hudLivesDelta < 0) beeps.play("warn");
       if (hudScoreDelta > 0) beeps.play("chime");
       mgc.setHud({
@@ -1927,7 +2072,7 @@ export default function SpaceCanvas({
         if (hudLivesDelta < 0) statHit.livesLost += -hudLivesDelta;
       }
       if (livesRef.current <= 0) {
-        triggerGameOver("Hull breach — mission end.");
+        crashShip("Hull breach — mission end.");
       }
     }
   }
@@ -2023,6 +2168,7 @@ export default function SpaceCanvas({
       sw.dir = dir;
       sw.resolved = false;
       sw.outcome = null;
+      l10BestBankRef.current = 0;
       l10SwarmActiveRef.current = true;
       setL10SwarmDir(dir);
       setL10SwarmFlash((v) => v + 1);
@@ -2032,13 +2178,14 @@ export default function SpaceCanvas({
     // Resolve the swarm when the telegraph window expires.
     if (sw.active && !sw.resolved) {
       const sinceFire = elapsedRef.current - sw.firedAt;
+      l10BestBankRef.current = Math.max(l10BestBankRef.current, c.bank * sw.dir);
       if (sinceFire >= L10_TELEGRAPH_SEC) {
         sw.resolved = true;
         // Correct dodge: bank sign is OPPOSITE the incoming side.
         // dir=+1 means swarm from the LEFT → bank must be POSITIVE
         // (right) to dodge. Magnitude ≥ 0.35 counts as committed.
         const b = c.bank;
-        const correct = Math.sign(b) === sw.dir && Math.abs(b) >= 0.35;
+        const correct = l10BestBankRef.current >= 0.3;
         // Overcorrect: bank hard in the WRONG direction, or far
         // past 0.75 in either direction (writer panicked and jammed).
         const overcorrect =
@@ -2066,10 +2213,12 @@ export default function SpaceCanvas({
             );
             invulnRef.current = INVULN_SECONDS;
             beeps.play("warn");
+            mgc.setHud({ lives: livesRef.current });
+            if (livesRef.current > 0) triggerLifeLoss("MICROMETEORITE");
             const st = statsRef.current.get(levelN);
             if (st) st.livesLost += L10_SWARM_LIFE_COST;
             if (livesRef.current <= 0) {
-              triggerGameOver("Hull shredded in the dark.");
+              crashShip("Hull shredded in the dark.");
             }
           }
         }
@@ -2252,10 +2401,11 @@ export default function SpaceCanvas({
         invulnRef.current = INVULN_SECONDS;
         beeps.play("warn");
         mgc.setHud({ lives: livesRef.current });
+        if (livesRef.current > 0) triggerLifeLoss("OFF CORRIDOR");
         const st = statsRef.current.get(levelN);
         if (st) st.livesLost += 1;
         if (livesRef.current <= 0) {
-          triggerGameOver("Lost the corridor during re-entry.");
+          crashShip("Lost the corridor during re-entry.");
         }
       }
     } else {
@@ -2340,7 +2490,7 @@ export default function SpaceCanvas({
         invulnRef.current = INVULN_SECONDS;
         beeps.play("warn");
         if (livesRef.current <= 0) {
-          triggerGameOver("Couldn't shake the plasma rider.");
+          crashShip("Couldn't shake the plasma rider.");
         }
       }
     }
@@ -2460,6 +2610,7 @@ export default function SpaceCanvas({
     sizeMax: number,
   ) {
     if (!rate) return;
+    if (kind !== "ink" && levelTimerRef.current < LEVEL_GRACE_SEC) return;
     const now = elapsedRef.current;
     const last = spawnTimersRef.current[bucket] ?? 0;
     // Density ramps ~12% per level beyond L1 — so L8's wreckage
@@ -2585,6 +2736,12 @@ export default function SpaceCanvas({
   const sinceHit = elapsedRef.current - lastHitAtRef.current;
   if (lastHitAtRef.current > 0 && sinceHit >= 0 && sinceHit < 0.4) {
     rumbleAmp = Math.max(rumbleAmp, RUMBLE_AMP_PX * 2.6 * (1 - sinceHit / 0.4));
+  }
+  // The ship blowing up: a bigger, longer shake.
+  if (crashRef.current) {
+    const sc = elapsedRef.current - crashRef.current.at;
+    if (sc >= 0 && sc < 0.9)
+      rumbleAmp = Math.max(rumbleAmp, RUMBLE_AMP_PX * 3.2 * (1 - sc / 0.9));
   }
   // Red cockpit flash — bright red tint, same 400 ms decay.
   const impactFlash =
@@ -4203,7 +4360,7 @@ export default function SpaceCanvas({
                 visible "bites" on the first and second hits, and
                 explodes on the third. Throttle drives a flame
                 thrust trail behind the fuselage.                  */}
-            {phase === "play" ? (
+            {phase === "play" && !crashRef.current ? (
               <G
                 opacity={shipOpacity}
                 transform={`translate(${shipX},${shipY}) rotate(${shipRotRef.current})`}
@@ -4535,60 +4692,172 @@ export default function SpaceCanvas({
                 this SVG version pops a crimson card centred on the
                 game surface the instant any life is shaved. Auto-
                 dismisses in 1.4s via the lifeLoss state timer.      */}
-            {lifeLoss && phase === "play" ? (
-              <G>
+            {/* ----- Impact bursts + ship explosion ----------------- */}
+            {boomsRef.current.map((b) => {
+              const life = b.big ? CRASH_SEC : 0.7;
+              const t = Math.min(1, (elapsedRef.current - b.born) / life);
+              if (t >= 1) return null;
+              const reach = b.big ? 95 : 34;
+              const n = b.big ? 14 : 8;
+              const fade = 1 - t;
+              const ease = 1 - Math.pow(1 - t, 3);
+              return (
+                <G key={`boom-${b.id}`}>
+                  {/* Flash */}
+                  <Circle
+                    cx={b.x}
+                    cy={b.y}
+                    r={(b.big ? 30 : 12) + ease * (b.big ? 40 : 14)}
+                    fill="#FFF7ED"
+                    opacity={Math.max(0, 1 - t * (b.big ? 2.2 : 3))}
+                  />
+                  {/* Fireball */}
+                  <Circle
+                    cx={b.x}
+                    cy={b.y}
+                    r={(b.big ? 18 : 8) + ease * (b.big ? 52 : 18)}
+                    fill={b.tint}
+                    opacity={0.55 * fade}
+                  />
+                  {/* Shock ring */}
+                  <Circle
+                    cx={b.x}
+                    cy={b.y}
+                    r={6 + ease * reach * 1.4}
+                    fill="none"
+                    stroke="#FDE68A"
+                    strokeWidth={b.big ? 4 * fade + 0.5 : 2 * fade + 0.5}
+                    opacity={0.8 * fade}
+                  />
+                  {/* Shrapnel */}
+                  {Array.from({ length: n }).map((_, k) => {
+                    const ang = (k / n) * Math.PI * 2 + pseudo(b.id * 7 + k) * 0.6;
+                    const sp = 0.55 + pseudo(b.id * 13 + k) * 0.6;
+                    const d = ease * reach * sp;
+                    const fall = b.big ? t * t * 30 : 0;
+                    const r = (b.big ? 4.5 : 2.6) * (0.6 + pseudo(b.id + k * 3) * 0.8);
+                    return (
+                      <Circle
+                        key={k}
+                        cx={b.x + Math.cos(ang) * d}
+                        cy={b.y + Math.sin(ang) * d + fall}
+                        r={r * (1 - t * 0.5)}
+                        fill={k % 3 === 0 ? "#FDE68A" : k % 3 === 1 ? b.tint : "#E5E7EB"}
+                        opacity={fade}
+                      />
+                    );
+                  })}
+                  {b.big ? (
+                    /* Tumbling hull pieces */
+                    [0, 1, 2, 3].map((k) => {
+                      const ang = -Math.PI / 2 + (k - 1.5) * 0.9;
+                      const d = ease * (60 + k * 12);
+                      const rot = t * (k % 2 ? 540 : -480);
+                      return (
+                        <G
+                          key={`hull-${k}`}
+                          transform={`translate(${b.x + Math.cos(ang) * d},${b.y + Math.sin(ang) * d + t * t * 60}) rotate(${rot})`}
+                          opacity={fade}
+                        >
+                          <Polygon
+                            points={k === 0 ? "-6,-8 6,-8 4,6 -5,4" : k === 1 ? "-5,-3 7,0 -4,5" : k === 2 ? "-4,-6 5,-2 2,6" : "-7,-2 6,-4 3,4"}
+                            fill={k === 1 ? "#7C3AED" : "#E5E7EB"}
+                            stroke="#334155"
+                            strokeWidth={1}
+                          />
+                        </G>
+                      );
+                    })
+                  ) : null}
+                </G>
+              );
+            })}
+
+            {/* ----- Life-loss toast (in-SVG) ------------------------
+                Compact card under the mission line, so it never hides
+                the ship. Auto-dismisses via the lifeLoss timer.      */}
+            {lifeLoss && phase === "play" && !crashRef.current ? (
+              <G opacity={0.96}>
                 <Rect
-                  x={W / 2 - 150}
-                  y={H / 2 - 60}
-                  width={300}
-                  height={120}
-                  rx={14}
+                  x={W / 2 - 130}
+                  y={58}
+                  width={260}
+                  height={40}
+                  rx={12}
                   fill="#450A0A"
-                  opacity={0.95}
-                />
-                <Rect
-                  x={W / 2 - 150}
-                  y={H / 2 - 60}
-                  width={300}
-                  height={120}
-                  rx={14}
-                  fill="none"
                   stroke="#F87171"
-                  strokeWidth={3}
+                  strokeWidth={2}
                 />
                 <SvgText
-                  x={W / 2}
-                  y={H / 2 - 4}
-                  textAnchor="middle"
-                  fontSize={42}
+                  x={W / 2 - 112}
+                  y={84}
+                  fontSize={18}
                   fontWeight="900"
                   fill="#FEF2F2"
                 >
-                  −1 LIFE
+                  −1
                 </SvgText>
                 <SvgText
-                  x={W / 2}
-                  y={H / 2 + 22}
-                  textAnchor="middle"
-                  fontSize={13}
+                  x={W / 2 - 80}
+                  y={75}
+                  fontSize={10}
                   fontWeight="900"
                   fill="#FCA5A5"
+                  letterSpacing={1}
                 >
                   {lifeLoss.kind} HIT
                 </SvgText>
                 <SvgText
-                  x={W / 2}
-                  y={H / 2 + 44}
-                  textAnchor="middle"
-                  fontSize={11}
+                  x={W / 2 - 80}
+                  y={90}
+                  fontSize={10}
                   fontWeight="800"
                   fill="#FEE2E2"
                 >
-                  {livesRef.current > 0
-                    ? `${livesRef.current} ${livesRef.current === 1 ? "LIFE" : "LIVES"} REMAINING`
-                    : "NO LIVES LEFT"}
+                  {`${livesRef.current} ${livesRef.current === 1 ? "LIFE" : "LIVES"} LEFT · INK REPAIRS HULL`}
                 </SvgText>
               </G>
+            ) : null}
+            {phase === "play" &&
+            !crashRef.current &&
+            elapsedRef.current - repairAtRef.current < 1.6 ? (
+              <G opacity={Math.min(1, (1.6 - (elapsedRef.current - repairAtRef.current)) * 2)}>
+                <Rect
+                  x={W / 2 - 92}
+                  y={lifeLoss ? 104 : 58}
+                  width={184}
+                  height={30}
+                  rx={10}
+                  fill="#052E16"
+                  stroke="#4ADE80"
+                  strokeWidth={2}
+                />
+                <SvgText
+                  x={W / 2}
+                  y={(lifeLoss ? 104 : 58) + 20}
+                  textAnchor="middle"
+                  fontSize={12}
+                  fontWeight="900"
+                  fill="#DCFCE7"
+                  letterSpacing={1.5}
+                >
+                  HULL REPAIRED · +1 LIFE
+                </SvgText>
+              </G>
+            ) : null}
+            {crashRef.current && phase === "play" ? (
+              <SvgText
+                x={W / 2}
+                y={86}
+                textAnchor="middle"
+                fontSize={22}
+                fontWeight="900"
+                fill="#FEF2F2"
+                letterSpacing={3}
+                opacity={Math.min(1, (elapsedRef.current - crashRef.current.at) * 3)}
+              >
+                SHIP DESTROYED
+              </SvgText>
             ) : null}
 
             {/* Mission Replay is drawn as a native <View> below so
@@ -4710,22 +4979,6 @@ export default function SpaceCanvas({
         </View>
       ) : null}
 
-      {/* Life-loss banner — vivid red flash the instant anything
-          shaves a life off the HUD. Centred, pulses twice, auto-
-          dismisses after ~1.4s. */}
-      {lifeLoss ? (
-        <View style={styles.lifeLossOverlay} pointerEvents="none">
-          <View style={styles.lifeLossCard}>
-            <Text style={styles.lifeLossBig}>−1 LIFE</Text>
-            <Text style={styles.lifeLossKind}>{lifeLoss.kind} HIT</Text>
-            <Text style={styles.lifeLossMeta}>
-              {livesRef.current > 0
-                ? `${livesRef.current} ${livesRef.current === 1 ? "LIFE" : "LIVES"} REMAINING`
-                : "NO LIVES LEFT"}
-            </Text>
-          </View>
-        </View>
-      ) : null}
 
       {/* Launch countdown + engagement prompt is now drawn inside
           the game SVG (see "Launch overlay (in-SVG)" above) so it
@@ -4908,7 +5161,9 @@ export default function SpaceCanvas({
               key={`swarm-${l10SwarmFlash}`}
             >
               <Text style={styles.l10SideFlashText}>
-                {l10SwarmDir === 1 ? "◀ FROM PORT" : "FROM STARBOARD ▶"}
+                {l10SwarmDir === 1
+                  ? "◀ SWARM · STEER RIGHT"
+                  : "STEER LEFT · SWARM ▶"}
               </Text>
             </View>
           ) : null}

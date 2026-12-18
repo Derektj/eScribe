@@ -459,7 +459,8 @@ export const AirConsole = forwardRef<MGCGameRef, AirConsoleProps>(
         const a = readAngles(g);
         // Turn the phone clockwise = roll right. Tip the top edge
         // toward you = pull back (nose up).
-        const tr = shapeTilt(-wrapAngle(a.roll - neutral.roll) / full);
+        // The roll angle grows clockwise (see readAngles), no minus.
+        const tr = shapeTilt(wrapAngle(a.roll - neutral.roll) / full);
         const tp = shapeTilt(-wrapAngle(a.pitch - neutral.pitch) / (full * 0.9));
         r += (tr - r) * TILT_SMOOTH;
         p += (tp - p) * TILT_SMOOTH;

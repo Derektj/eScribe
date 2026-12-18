@@ -12,7 +12,7 @@ export const STAR_LAYERS = [
 
 export const LEVEL_DURATION = 22;    // seconds per level before auto-advance
 export const SHIP_RADIUS = 14;       // central reticle (collision origin)
-export const INVULN_SECONDS = 1.2;
+export const INVULN_SECONDS = 2.0;   // blink-shield after a hit
 
 // Rumble envelope: first 2s of the 5s launch window gets the full
 // shake, then it decays over the remaining 3s so the ride smooths
@@ -59,9 +59,9 @@ export const L9_BONUS_PER_SEC = 6;
 // L10_TELEGRAPH_SEC to bank AWAY (opposite sign) from the incoming
 // side. Overcorrecting (big bank in the wrong direction or outside
 // the window) hurts the score multiplier.
-export const L10_SWARM_EVERY_MIN = 2.6;
-export const L10_SWARM_EVERY_MAX = 4.4;
-export const L10_TELEGRAPH_SEC = 0.6;      // bank window after the beep
+export const L10_SWARM_EVERY_MIN = 3.4;
+export const L10_SWARM_EVERY_MAX = 5.2;
+export const L10_TELEGRAPH_SEC = 1.1;      // bank window after the beep
 export const L10_SWARM_DISPLACE = 0.32;    // how much ship X is yanked on a miss
 export const L10_SWARM_LIFE_COST = 1;
 export const L10_DIM_BASE = 0.40;          // base red-dim alpha

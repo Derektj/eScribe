@@ -482,7 +482,8 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
         if (!g) return;
         const a = readAngles(g);
         // Turn the phone clockwise (like a wheel) = steer right.
-        const target = shapeTilt(-wrapAngle(a.roll - neutral.roll) / full);
+        // The roll angle grows clockwise (see readAngles), no minus.
+        const target = shapeTilt(wrapAngle(a.roll - neutral.roll) / full);
         r += (target - r) * TILT_SMOOTH;
         setSteer(r);
         tiltDial.setValue(r);

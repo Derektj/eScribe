@@ -456,8 +456,11 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
         const g = m.accelerationIncludingGravity;
         if (!g) return;
         const a = readAngles(g);
-        // Clockwise turn of the phone = bank right.
-        const br = shape(-wrap(a.roll - neutral.roll) / full);
+        // Clockwise turn of the phone = bank right. Expo reports the
+        // gravity vector pointing down on iOS and Android, and that
+        // vector's screen angle grows as the phone turns clockwise,
+        // so the roll change is used as is (no minus).
+        const br = shape(wrap(a.roll - neutral.roll) / full);
         // Top edge tipped away = nose down.
         const pr = shape(-(a.pitch - neutral.pitch) / full);
         r += (br - r) * SMOOTH;
