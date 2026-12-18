@@ -1,13 +1,16 @@
 // AIR — layered flight sound.
 // -----------------------------------------------------------------
-// Four loops mixed live, plus short cues for the big moments:
+// Seven loops mixed live, plus short cues for the big moments:
 //
 //   airport  apron ambience while parked and rolling; fades out as
 //            the jet climbs away (crossfades into the wind)
-//   engine   turbofan roar + whine; its pitch and level follow the
-//            throttle (spool-up is the engine itself winding up)
-//   rumble   tyres on concrete, faster and louder with ground speed;
-//            gone the moment the wheels leave the runway
+//   engine   turbofan recorded at idle, mid and full power; the
+//            throttle crossfades between the three (spool-up is the
+//            engine itself winding up). Playback speed never changes:
+//            speed changes step and warble on phones.
+//   rumble   tyres on concrete at a slow roll and at speed,
+//            crossfaded with ground speed; gone the moment the wheels
+//            leave the runway
 //   wind     airflow over the canopy, rises with airspeed
 //   cues     radio clearance and "rotate" (the game's own ATC voice,
 //            through a headset radio), brakes off, gear up, clouds,
@@ -66,13 +69,16 @@ export function airSoundOn() {
 const master = () => (airSoundOn() ? prefs.volume : 0);
 
 // ---------------------------------------------------------------- players
-type Loop = "airport" | "engine" | "rumble" | "wind";
+type Loop = "airport" | "engineIdle" | "engineMid" | "engineFull" | "rumbleSlow" | "rumbleFast" | "wind";
 type Cue = "radioCleared" | "radioRotate" | "brakes" | "gear" | "clouds" | "warn" | "hit";
 
 const LOOP_SRC: Record<Loop, number> = {
   airport: require("@/assets/sounds/salihub/air/airport.wav"),
-  engine: require("@/assets/sounds/salihub/air/engine.wav"),
-  rumble: require("@/assets/sounds/salihub/air/rumble.wav"),
+  engineIdle: require("@/assets/sounds/salihub/air/engine-idle.wav"),
+  engineMid: require("@/assets/sounds/salihub/air/engine-mid.wav"),
+  engineFull: require("@/assets/sounds/salihub/air/engine-full.wav"),
+  rumbleSlow: require("@/assets/sounds/salihub/air/rumble-slow.wav"),
+  rumbleFast: require("@/assets/sounds/salihub/air/rumble-fast.wav"),
   wind: require("@/assets/sounds/salihub/air/wind.wav"),
 };
 const CUE_SRC: Record<Cue, number> = {
@@ -96,8 +102,10 @@ const CUE_VOL: Record<Cue, number> = {
 
 const loops: Partial<Record<Loop, AudioPlayer>> = {};
 const cues: Partial<Record<Cue, AudioPlayer>> = {};
-const level: Record<Loop, number> = { airport: 0, engine: 0, rumble: 0, wind: 0 };
-const rate: Record<Loop, number> = { airport: 1, engine: 1, rumble: 1, wind: 1 };
+const LOOPS: Loop[] = ["airport", "engineIdle", "engineMid", "engineFull", "rumbleSlow", "rumbleFast", "wind"];
+const level = Object.fromEntries(LOOPS.map((k) => [k, 0])) as Record<Loop, number>;
+// Last volume actually sent to each player (writes only on a real change).
+const sent = Object.fromEntries(LOOPS.map((k) => [k, -1])) as Record<Loop, number>;
 
 function make(src: number, loop: boolean): AudioPlayer | null {
   try {
@@ -148,36 +156,49 @@ const ease = (cur: number, to: number, k: number) => {
   return Math.abs(to - v) < 0.003 ? to : v;
 };
 
+const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+/** Equal-power weights for a 0..1 position across three layers. */
+function three(u: number): [number, number, number] {
+  if (u <= 0.5) {
+    const k = (u / 0.5) * (Math.PI / 2);
+    return [Math.cos(k), Math.sin(k), 0];
+  }
+  const k = ((u - 0.5) / 0.5) * (Math.PI / 2);
+  return [0, Math.cos(k), Math.sin(k)];
+}
+
 function tick() {
   const live = readAirLive();
   const m = held || !running ? 0 : master();
-  const thrust = Math.max(0, Math.min(1, live.thrust));
+  const thrust = clamp01(live.thrust);
   const speed = Math.max(0, Math.min(1.2, live.speed));
+  const eng = m * (0.12 + 0.3 * thrust);
+  const [ei, em, ef] = three(thrust);
+  const roll = live.ground ? m * 0.55 * Math.min(1, speed * 2.2) : 0;
+  const fast = clamp01(speed * 1.6) * (Math.PI / 2);
   const target: Record<Loop, number> = {
     airport: m * 0.38 * live.airport,
-    engine: m * (0.1 + 0.32 * thrust),
-    rumble: live.ground ? m * 0.55 * Math.min(1, speed * 2.2) : 0,
+    engineIdle: eng * ei,
+    engineMid: eng * em,
+    engineFull: eng * ef,
+    rumbleSlow: roll * Math.cos(fast),
+    rumbleFast: roll * Math.sin(fast),
     wind: m * (0.05 + 0.26 * Math.min(1, speed)) * (1 - live.airport * 0.85),
   };
-  const nextRate: Record<Loop, number> = {
-    airport: 1,
-    engine: 0.72 + 0.55 * thrust + 0.08 * Math.min(1, speed),
-    rumble: 0.7 + 0.9 * Math.min(1, speed * 1.6),
-    wind: 0.85 + 0.35 * Math.min(1, speed),
-  };
   let quiet = true;
-  (Object.keys(loops) as Loop[]).forEach((k) => {
+  LOOPS.forEach((k) => {
     const p = loops[k];
     if (!p) return;
     // Rumble cuts quicker at liftoff; everything else glides.
-    level[k] = ease(level[k], target[k], k === "rumble" && !live.ground ? 0.25 : 0.12);
+    const off = !live.ground && (k === "rumbleSlow" || k === "rumbleFast");
+    level[k] = ease(level[k], target[k], off ? 0.2 : 0.1);
     if (level[k] > 0) quiet = false;
     try {
-      p.volume = level[k];
-      const r = Math.round(nextRate[k] * 40) / 40;
-      if (r !== rate[k]) {
-        rate[k] = r;
-        p.setPlaybackRate(r);
+      // Tiny steps are inaudible; skipping them keeps the native
+      // player from being poked 25 times a second for nothing.
+      if (Math.abs(level[k] - sent[k]) > 0.002 || (level[k] === 0 && sent[k] !== 0)) {
+        sent[k] = level[k];
+        p.volume = level[k];
       }
       if (level[k] > 0 && !p.playing) p.play();
     } catch {}
@@ -227,7 +248,7 @@ export function startAirSound() {
       if (c) cue(c);
     });
   if (!offGames) offGames = subscribeGames(() => tick());
-  if (tickId == null) tickId = setInterval(tick, 50);
+  if (tickId == null) tickId = setInterval(tick, 40);
 }
 
 /** Pause / resume: everything glides down and back up. */
@@ -248,5 +269,5 @@ export function stopAirSound() {
   offEvents = null;
   offGames?.();
   offGames = null;
-  if (tickId == null) tickId = setInterval(tick, 50);
+  if (tickId == null) tickId = setInterval(tick, 40);
 }

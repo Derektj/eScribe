@@ -10,6 +10,7 @@
 //
 // Drawn in a 268 x 100 box, centred on the fuselage (x = 134).
 
+import { memo } from "react";
 import Svg, {
   Circle,
   Defs,
@@ -33,7 +34,9 @@ const CANOPY = "#4376A9";
 const SMILE = "#3D669A";
 const EXHAUST = "#F7CB62";
 
-export default function JovicJet({
+export default memo(JovicJet);
+
+function JovicJet({
   width,
   gear = 0,
   thrust = 0.4,

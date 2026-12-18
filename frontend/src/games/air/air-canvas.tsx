@@ -708,12 +708,15 @@ export default function AirCanvas({
         skyTravelRef.current = readSkyTravel();
       }
 
-      // Under the takeoff the flight is hidden: draw it now and then
-      // (so it's ready for the hand-off), not every frame.
-      frameRef.current = (frameRef.current + 1) % 1_000_000;
-      if (!(externalHud && entranceHold.current && frameRef.current % 12 !== 0)) {
+      // Under the takeoff the flight is hidden: it is drawn once when
+      // the hold starts and again as it ends, never in between, so the
+      // takeoff scene has the whole frame budget (redrawing it now and
+      // then made the runway roll hitch).
+      const hiddenNow = externalHud && entranceHold.current;
+      if (!hiddenNow || frameRef.current !== 1) {
         setTick((n) => (n + 1) % 1_000_000);
       }
+      frameRef.current = hiddenNow ? 1 : 0;
       rafRef.current = requestAnimationFrame(loop);
     };
     rafRef.current = requestAnimationFrame(loop);
