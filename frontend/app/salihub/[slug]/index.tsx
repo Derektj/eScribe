@@ -17,6 +17,7 @@
 // phone and does not depend on the app-wide theme.
 
 import { warmAirSound } from "@/src/games/air/hud/air-sound";
+import { warmInnardsSound } from "@/src/games/innards/tunnel/innards-sound";
 import { go } from "@/src/games/salihub/nav";
 import { RotationVeil } from "@/src/games/salihub/rotation";
 import { LinearGradient } from "expo-linear-gradient";
@@ -932,6 +933,7 @@ export default function SalihubGameScreen() {
           onStart={(m, coords) => {
             // Air: load and unlock its flight sound inside this tap.
             if (game.slug === "air") warmAirSound();
+            if (game.slug === "innards") warmInnardsSound();
             go(() => {
               markEnteringGame(game.slug);
               doors.close(() => {

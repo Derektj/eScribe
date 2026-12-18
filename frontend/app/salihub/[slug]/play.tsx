@@ -17,6 +17,7 @@ import { SpaceLaunch } from "@/src/games/space/launch/launch-sequence";
 import { LandConsole } from "@/src/games/land/hud/land-console";
 import { RaceStart } from "@/src/games/land/launch/race-start";
 import { AirConsole } from "@/src/games/air/hud/air-console";
+import { InnardsConsole } from "@/src/games/innards/tunnel/innards-console";
 import { go } from "@/src/games/salihub/nav";
 import Feather from "@react-native-vector-icons/feather";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -273,6 +274,28 @@ export default function SaliPlayScreen() {
             externalHud
           />
         </LandConsole>
+      ) : game.slug === "innards" ? (
+        // Innards: pill-cam tunnel with the hospital intro as its
+        // entrance (see src/games/innards/tunnel/).
+        <InnardsConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 12}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          mission={isMission ? run.mission : undefined}
+          onMissionEnd={onMissionEnd}
+          onControlChange={setCtrl}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        />
       ) : (
         <MGCConsole
           key={`${gameSlug}-${run.key}`}
@@ -414,7 +437,8 @@ export default function SaliPlayScreen() {
         <SpaceLaunch key={`entrance-${run.key}`} accent={game.accent} />
       ) : game.slug === "land" ? (
         <RaceStart key={`entrance-${run.key}`} />
-      ) : game.slug === "air" ? null /* the takeoff is Air's entrance (AirConsole) */ : (
+      ) : game.slug === "air" ? null /* the takeoff is Air's entrance (AirConsole) */ : game.slug ===
+        "innards" ? null /* the hospital intro is Innards' entrance (InnardsConsole) */ : (
         <PlayEntrance
           key={`entrance-${run.key}`}
           slug={game.slug}

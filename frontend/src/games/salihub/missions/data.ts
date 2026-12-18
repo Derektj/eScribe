@@ -23,7 +23,7 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { airLevel } from "@/src/games/air/levels";
 import { bbgLevel } from "@/src/games/bonus/levels";
 import { seaLevel } from "@/src/games/high-seas/levels";
-import { innardsLevel } from "@/src/games/innards/levels";
+import { tunnelLevel } from "@/src/games/innards/tunnel/levels";
 import { landLevel } from "@/src/games/land/levels";
 import { level as spaceLevel } from "@/src/games/space/levels";
 import { uwLevel } from "@/src/games/underwater/levels";
@@ -244,45 +244,45 @@ export const MISSION_SETS: Record<string, MissionSet> = {
     title: "Passages",
     eyebrow: "INNARDS · PILL-CAM EXPEDITION",
     intro: "Four passages, three levels each.",
-    start: "Swallow the pill",
-    levelName: (n) => innardsLevel(n).name,
+    start: "Open wide, Sali",
+    levelName: (n) => tunnelLevel(n).name,
     missions: [
       {
         n: 1,
         name: "Swallowed",
-        line: "The plate, the pill and the long drop down.",
+        line: "Open wide, Sali. Down the throat to the stomach gate.",
         brief:
-          "Two men, a glass of water, a green pill and a grey one. Ride the swallow down the esophagus and drop a homing beacon if you can. In the stomach, grab the sample pods for the archive.",
+          "The doctor places the pill-cam and Sali swallows. Steer down the throat and esophagus, sweep up the teal nutrient cells and keep clear of the green pathogens. Reach three chambers to clear the passage.",
         first: 1,
         last: 3,
         difficulty: 1,
       },
       {
         n: 2,
-        name: "Through the Gate",
-        line: "Acid in the stomach, a ledge, then the flush.",
+        name: "Acid Bath",
+        line: "The stomach churns. Out through the pyloric gate.",
         brief:
-          "Stomach acid eats the hull: rev out before it melts through. Sit it out on the ledge past the stomach gate. Then fresh water flushes you deep into the small intestine.",
+          "pH 2 and the walls never stop moving. The tunnel bends harder and pathogens start to circle. Ease off the throttle in the churn and slip out through the gate.",
         first: 4,
         last: 6,
         difficulty: 2,
       },
       {
         n: 3,
-        name: "Breach",
-        line: "Through the gut wall, and the fork that decides your fate.",
+        name: "The Long Way",
+        line: "Duodenum, villi forest and the ileum.",
         brief:
-          "Stab through the villi into the submucosa. Rev before the wave to enter the bloodstream, or idle and ride the gut. Then the immune swarm comes for the hull, or a worm spits you free.",
+          "The small intestine is long and full of life. Nutrients come in trails, pathogens spin faster, and the bends never let up. Build speed in the straights.",
         first: 7,
         last: 9,
         difficulty: 3,
       },
       {
         n: 4,
-        name: "The Other Side",
-        line: "Go back in, guard the grey pill, face the mirror.",
+        name: "Homeward",
+        line: "Through the colon to the last chamber.",
         brief:
-          "Re-enter the body knowing what you know now. Meet the grey pill's craft and brace to shield it through three hazards. Then the mirror flips: the other man is awake too.",
+          "Wide walls and hard bends. Steer early, use REV when it gets crowded, and bring Sali's footage home to the doctor.",
         first: 10,
         last: 12,
         difficulty: 4,

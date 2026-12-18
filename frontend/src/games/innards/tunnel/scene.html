@@ -1,0 +1,1032 @@
+<!DOCTYPE html>
+<!--
+  INNARDS — the scene that runs inside the WebView (iframe on web).
+  ---------------------------------------------------------------
+  Source of truth for ./scene-html.ts. After editing, run
+    node scripts/build-innards-scene.js
+  from frontend/ to regenerate the TypeScript module.
+
+  Two stacked canvases:
+    #gl  WebGL tissue tunnel (one fullscreen fragment shader)
+    #fx  2D canvas: the hospital intro, nutrient cells, pathogens,
+         the camera capsule and its headlight
+
+  The React Native console owns the HUD, controls, lives, levels,
+  sound and haptics. It talks to this page with window.__in(msg)
+  and listens for posted messages (see post()).
+-->
+<html>
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+<style>
+  @font-face { font-family: "SaliLogo"; src: url(data:font/ttf;base64,__FREDOKA__) format("truetype"); font-weight: 700; }
+  html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #0a0206;
+    -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; touch-action: none; }
+  body.nogl { background: radial-gradient(ellipse at 50% 46%, #000 0%, #1a0308 14%, #5a0a14 42%, #8e1c24 70%, #2a0409 100%); }
+  canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; display: block; }
+  #gl { opacity: 0; }
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<canvas id="fx"></canvas>
+<script>
+(function () {
+  "use strict";
+
+  // ------------------------------------------------------------ bridge
+  function post(m) {
+    try {
+      if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(JSON.stringify(m));
+      else if (window.parent && window.parent !== window) window.parent.postMessage({ innards: m }, "*");
+    } catch (e) {}
+  }
+  window.addEventListener("message", function (e) {
+    var d = e && e.data;
+    if (d && d.innardsIn) handle(d.innardsIn);
+  });
+  window.__in = function (m) { handle(m); };
+
+  // ------------------------------------------------------------ state
+  var reduce = false;
+  try { reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) {}
+
+  var S = {
+    phase: "wait",          // wait | intro | play
+    paused: true,
+    t: 0,                   // seconds of unpaused time
+    introT: 0,
+    fwd: 0,                 // tunnel position (world depth units)
+    levelStart: 0,
+    speed: 0,
+    input: { x: 0, y: 0, thr: 0.3, rev: false },
+    steer: { x: 0, y: 0 },
+    steerVel: 0,
+    tilt: 0,
+    dmg: 0,
+    invuln: 0,
+    level: { n: 1, goal: 40, spawnGap: 2.6, nutrient: 0.62, drift: 0, bend: 0.5, maxSpeed: 1.5, ph: 6.9, pathSpin: 0, aim: 0.5 },
+    objs: [],
+    parts: [],
+    nextSpawn: 4,
+    done: false,            // chamber reached, waiting for the next level
+    bloom: 0,
+    teleAt: 0
+  };
+
+  var VESSEL = { x: 0, y: -0.12 };   // uv, y up; fixed near lower centre
+  var CM_PER_UNIT = 10;
+
+  function handle(m) {
+    if (!m || typeof m !== "object") return;
+    switch (m.t) {
+      case "init":
+        if (m.reduce) reduce = true;
+        if (m.level) setLevel(m.level, true);
+        if (m.skipIntro) startPlay(true);
+        else if (S.phase === "wait") { S.phase = "intro"; S.introT = 0; }
+        setPaused(!!m.paused);
+        break;
+      case "input":
+        if (typeof m.x === "number") S.input.x = clamp(m.x, -1, 1);
+        if (typeof m.y === "number") S.input.y = clamp(m.y, -1, 1);
+        if (typeof m.thr === "number") S.input.thr = clamp(m.thr, 0, 1);
+        if (typeof m.rev === "boolean") S.input.rev = m.rev;
+        break;
+      case "pause": setPaused(!!m.v); break;
+      case "skip": if (S.phase === "intro") startPlay(false); break;
+      case "level": setLevel(m.level, !!m.fresh); break;
+      case "restart":
+        S.objs = []; S.parts = []; S.done = false; S.fwd = 0; S.levelStart = 0; S.speed = 0;
+        S.nextSpawn = 4; S.invuln = 0; S.dmg = 0;
+        if (m.level) setLevel(m.level, true);
+        break;
+    }
+  }
+
+  function setLevel(L, fresh) {
+    for (var k in L) S.level[k] = L[k];
+    S.levelStart = S.fwd;
+    S.done = false;
+    S.bloom = 0;
+    S.nextSpawn = S.fwd + (fresh ? 4 : 2.5);
+    if (fresh) S.objs = [];
+  }
+
+  function setPaused(v) {
+    S.paused = v;
+    if (!v) kick();
+  }
+
+  function startPlay(instant) {
+    S.phase = "play";
+    S.fadeIn = instant ? 1 : 0;
+    glCanvas.style.opacity = "1";
+    post({ t: "intro", step: "done" });
+  }
+
+  function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }
+  function lerp(a, b, u) { return a + (b - a) * u; }
+  function ease(u) { u = clamp(u, 0, 1); return u * u * (3 - 2 * u); }
+  function easeIn(u) { u = clamp(u, 0, 1); return u * u * u; }
+  function easeOut(u) { u = clamp(u, 0, 1); return 1 - Math.pow(1 - u, 3); }
+  function seg(t, a, b) { return clamp((t - a) / (b - a), 0, 1); }
+
+  // ------------------------------------------------------------ canvases
+  var glCanvas = document.getElementById("gl");
+  var fx = document.getElementById("fx");
+  var g2 = fx.getContext("2d");
+  var W = 0, H = 0, DPR = 1, glScale = 0.7;
+  var gl = null, prog = null, uni = {};
+
+  function resize() {
+    W = window.innerWidth || 1; H = window.innerHeight || 1;
+    DPR = Math.min(window.devicePixelRatio || 1, 3);
+    var fd = Math.min(DPR, 2);
+    fx.width = Math.round(W * fd); fx.height = Math.round(H * fd);
+    g2.setTransform(fd, 0, 0, fd, 0, 0);
+    sizeGL();
+  }
+  function sizeGL() {
+    if (!gl) return;
+    var s = Math.min(DPR * 0.7, 1.6) * glScale / 0.7;
+    glCanvas.width = Math.max(64, Math.round(W * s));
+    glCanvas.height = Math.max(32, Math.round(H * s));
+    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+  }
+
+  // ------------------------------------------------------------ shader
+  var VS = "attribute vec2 p;void main(){gl_Position=vec4(p,0.,1.);}";
+  var FS = [
+    "precision highp float;",
+    "uniform vec2 uRes;uniform float uTime;uniform float uFwd;uniform vec2 uSteer;uniform float uDmg;uniform float uBloom;uniform float uFade;",
+    "float hash(vec3 p){p=fract(p*0.3183099+0.1);p*=17.0;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}",
+    "float noise(vec3 x){vec3 i=floor(x);vec3 f=fract(x);f=f*f*(3.0-2.0*f);",
+    " return mix(mix(mix(hash(i),hash(i+vec3(1,0,0)),f.x),mix(hash(i+vec3(0,1,0)),hash(i+vec3(1,1,0)),f.x),f.y),",
+    "  mix(mix(hash(i+vec3(0,0,1)),hash(i+vec3(1,0,1)),f.x),mix(hash(i+vec3(0,1,1)),hash(i+vec3(1,1,1)),f.x),f.y),f.z);}",
+    "float fbm(vec3 p){float a=0.5;float s=0.0;for(int i=0;i<3;i++){s+=a*noise(p);p=p*2.03+vec3(1.7,9.2,3.1);a*=0.5;}return s/0.875;}",
+    "float height(float a,float z,float t){",
+    " vec3 P=vec3(cos(a)*1.7,sin(a)*1.7,z*1.15);",
+    " float n=fbm(P+vec3(0.0,0.0,t*0.04));",
+    " float f=sin(z*5.2+n*3.2-t*1.3)*0.5+0.5;",
+    " f=pow(f,1.6);",
+    " return n*0.62+f*0.48;}",
+    "void main(){",
+    " vec2 uv=(gl_FragCoord.xy-0.5*uRes)/uRes.y;",
+    " vec2 q=uv-uSteer;",
+    " float r=max(length(q),0.002);",
+    " float a=atan(q.y,q.x);",
+    " float d=0.35/r;",
+    " float z=d+uFwd;",
+    " float h=height(a,z,uTime);",
+    " float e=0.045;",
+    " float hz=height(a,z+e,uTime);",
+    " float ha=height(a+e*2.0,z,uTime);",
+    " vec2 g=vec2(hz-h,ha-h)/e;",
+    " vec3 deep=vec3(0.15,0.012,0.03);vec3 mid=vec3(0.58,0.07,0.09);vec3 pink=vec3(1.0,0.48,0.46);",
+    " vec3 col=mix(deep,mid,smoothstep(0.18,0.78,h));",
+    " col=mix(col,pink,smoothstep(0.72,1.06,h)*0.75);",
+    " float vn=fbm(vec3(cos(a)*3.1,sin(a)*3.1,z*2.4)+vec3(7.0,3.0,1.0));",
+    " float vein=smoothstep(0.03,0.0,abs(vn-0.5))*smoothstep(0.85,0.35,h);",
+    " col=mix(col,vec3(0.17,0.02,0.13),vein*0.75);",
+    " float wet=smoothstep(0.42,0.7,fbm(vec3(cos(a)*2.4,sin(a)*2.4,z*1.9)+vec3(13.0,0.0,uTime*0.03)));",
+    " vec3 N=normalize(vec3(-g.y*0.35,-g.x*0.35,1.0));",
+    " vec3 L=normalize(vec3(-q.x*1.4,-q.y*1.4+0.25,1.0));",
+    " vec3 Hh=normalize(L+vec3(0.0,0.0,1.0));",
+    " float spec=pow(max(dot(N,Hh),0.0),48.0)*wet;",
+    " float dif=0.55+0.45*max(dot(N,L),0.0);",
+    " col*=dif;",
+    " col+=vec3(1.0,0.86,0.8)*spec*1.15;",
+    " col*=2.4/(1.0+d*d*0.2);",
+    " col+=vec3(1.0,0.55,0.45)*uBloom*smoothstep(0.35,0.0,r)*1.4;",
+    " float vg=smoothstep(1.3,0.3,length(uv*vec2(0.85,1.05)));",
+    " col*=mix(0.35,1.0,vg);",
+    " col=mix(col,vec3(0.75,0.0,0.03),uDmg*smoothstep(0.25,0.95,length(uv))*0.85);",
+    " col+=(hash(vec3(gl_FragCoord.xy,floor(uTime*24.0)))-0.5)*0.03;",
+    " col=1.0-exp(-col*1.25);",
+    " col=pow(max(col,0.0),vec3(0.92));",
+    " gl_FragColor=vec4(col*uFade,1.0);",
+    "}"
+  ].join("\n");
+
+  function initGL() {
+    try {
+      gl = glCanvas.getContext("webgl", { antialias: false, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: "high-performance" })
+        || glCanvas.getContext("experimental-webgl");
+      if (!gl) throw 0;
+      function sh(type, src) {
+        var s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw gl.getShaderInfoLog(s);
+        return s;
+      }
+      prog = gl.createProgram();
+      gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+      gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+      gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw gl.getProgramInfoLog(prog);
+      gl.useProgram(prog);
+      var buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      var loc = gl.getAttribLocation(prog, "p");
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+      ["uRes", "uTime", "uFwd", "uSteer", "uDmg", "uBloom", "uFade"].forEach(function (n) { uni[n] = gl.getUniformLocation(prog, n); });
+      glCanvas.addEventListener("webglcontextlost", function (e) { e.preventDefault(); gl = null; document.body.className = "nogl"; }, false);
+    } catch (err) {
+      gl = null;
+      document.body.className = "nogl";
+    }
+  }
+
+  function drawGL(fade) {
+    if (!gl) return;
+    gl.uniform2f(uni.uRes, glCanvas.width, glCanvas.height);
+    gl.uniform1f(uni.uTime, S.t);
+    gl.uniform1f(uni.uFwd, S.fwd);
+    gl.uniform2f(uni.uSteer, S.steer.x, S.steer.y);
+    gl.uniform1f(uni.uDmg, S.dmg);
+    gl.uniform1f(uni.uBloom, S.bloom);
+    gl.uniform1f(uni.uFade, fade);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+
+  // uv (y up, unit = screen height) -> CSS pixels
+  function px(u) { return W / 2 + u * H; }
+  function py(v) { return H / 2 - v * H; }
+
+  // ------------------------------------------------------------ gameplay
+  function rand(a, b) { return a + Math.random() * (b - a); }
+
+  function spawn() {
+    var L = S.level;
+    var ahead = S.fwd + rand(8.5, 10);
+    var nutrient = Math.random() < L.nutrient;
+    // The vessel can reach the lower half of the tunnel best.
+    var th = rand(-Math.PI + 0.25, -0.25);
+    if (Math.random() < 0.18) th = rand(0.3, Math.PI - 0.3);
+    // early levels keep more pathogens out of the capsule's reach
+    if (!nutrient && Math.random() > (L.aim == null ? 0.8 : L.aim)) th = rand(0.35, Math.PI - 0.35);
+    if (nutrient && Math.random() < 0.55) {
+      // a short trail of cells: lovely to sweep through
+      var n = 3 + Math.floor(Math.random() * 3);
+      var dth = rand(-0.12, 0.12);
+      for (var i = 0; i < n; i++) {
+        S.objs.push({ kind: "n", th: th + dth * i, z: ahead + i * 0.55, ph: Math.random() * 6.28, spin: 0, alive: true });
+      }
+    } else {
+      S.objs.push({
+        kind: nutrient ? "n" : "p", th: th, z: ahead, ph: Math.random() * 6.28,
+        spin: rand(-1, 1) * (L.pathSpin || 0), alive: true, rot: Math.random() * 6.28
+      });
+    }
+    S.nextSpawn = S.fwd + L.spawnGap * rand(0.7, 1.3);
+  }
+
+  function objScreen(o) {
+    var rel = o.z - S.fwd;
+    if (rel <= 0.05) return null;
+    var bob = reduce ? 0 : Math.sin(S.t * 1.4 + o.ph) * 0.035;
+    var th = o.th + bob;
+    var r = 0.35 / rel;
+    var x = S.steer.x + Math.cos(th) * r;
+    var y = S.steer.y + Math.sin(th) * r;
+    var rad = 0.07 / rel;
+    var alpha = clamp((9.5 - rel) / 3.5, 0, 1);
+    return { x: x, y: y, rad: rad, rel: rel, alpha: alpha };
+  }
+
+  function burst(x, y, color, n) {
+    if (reduce) n = Math.ceil(n / 2);
+    for (var i = 0; i < n; i++) {
+      var a = Math.random() * 6.283, s = rand(0.2, 0.75);
+      S.parts.push({ x: x, y: y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: 1, c: color, r: rand(0.004, 0.011) });
+    }
+  }
+
+  function step(dt) {
+    var L = S.level;
+    // steering: ease the tunnel centre toward the stick
+    var bendX = Math.sin(S.fwd * 0.21) * 0.085 * L.bend;
+    var bendY = Math.cos(S.fwd * 0.17 + 1.3) * 0.05 * L.bend;
+    var tx = -S.input.x * 0.27 + bendX;
+    var ty = S.input.y * 0.17 + bendY;
+    var k = 1 - Math.exp(-dt * 5.5);
+    var ox = S.steer.x;
+    S.steer.x += (tx - S.steer.x) * k;
+    S.steer.y += (ty - S.steer.y) * k;
+    var vel = (S.steer.x - ox) / Math.max(dt, 1e-3);
+    S.steerVel += (vel - S.steerVel) * (1 - Math.exp(-dt * 8));
+    S.tilt = clamp(-S.steerVel * 0.9 + S.input.x * 0.22, -0.55, 0.55);
+
+    // throttle drives forward speed; reverse at half speed
+    var target = S.input.thr * L.maxSpeed * (S.input.rev ? -0.5 : 1);
+    if (S.done) target = Math.min(target, 0.25);
+    S.speed += (target - S.speed) * (1 - Math.exp(-dt * 2.4));
+    S.fwd += S.speed * dt;
+    if (S.fwd < S.levelStart) { S.fwd = S.levelStart; if (S.speed < 0) S.speed = 0; }
+
+    // spawn ahead
+    if (!S.done && S.fwd >= S.nextSpawn - 0.001 && S.speed > 0) spawn();
+    var gone = S.levelStart + L.goal;
+
+    // objects
+    var hitR = 0.036;
+    for (var i = S.objs.length - 1; i >= 0; i--) {
+      var o = S.objs[i];
+      if (o.spin) o.th += o.spin * dt;
+      if (o.kind === "p") o.rot += dt * (1.2 + Math.abs(o.spin));
+      var s = objScreen(o);
+      if (!s || s.rel < 0.22 || o.z > gone + 2) { S.objs.splice(i, 1); continue; }
+      if (S.phase !== "play" || s.rad < 0.026) continue;
+      // the capsule lies sideways: twice as wide as tall
+      var dx = s.x - VESSEL.x, dy = s.y - VESSEL.y;
+      var ex = Math.max(0, Math.abs(dx) - 0.04);
+      var dist = Math.sqrt(ex * ex + dy * dy);
+      if (dist < s.rad * 0.82 + hitR) {
+        if (o.kind === "n") {
+          burst(s.x, s.y, "61,242,192", 14);
+          S.objs.splice(i, 1);
+          post({ t: "collect" });
+        } else if (S.invuln <= 0) {
+          burst(s.x, s.y, "200,242,90", 18);
+          S.objs.splice(i, 1);
+          S.invuln = 1.6;
+          S.dmg = 1;
+          post({ t: "hit" });
+        }
+      }
+    }
+    if (S.invuln > 0) S.invuln -= dt;
+    S.dmg = Math.max(0, S.dmg - dt * 1.4);
+
+    // particles
+    for (var j = S.parts.length - 1; j >= 0; j--) {
+      var p = S.parts[j];
+      p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92;
+      p.life -= dt * 1.6;
+      if (p.life <= 0) S.parts.splice(j, 1);
+    }
+
+    // goal
+    var travelled = S.fwd - S.levelStart;
+    if (!S.done && travelled >= L.goal) {
+      S.done = true;
+      post({ t: "chamber" });
+    }
+    S.bloom = S.done ? Math.min(1, S.bloom + dt * 0.8) : Math.max(0, S.bloom - dt);
+
+    // telemetry, a few times a second
+    S.teleAt -= dt;
+    if (S.teleAt <= 0) {
+      S.teleAt = 0.16;
+      post({
+        t: "tele",
+        dist: Math.max(0, Math.round((L.goal - travelled) * CM_PER_UNIT)),
+        prog: clamp(travelled / L.goal, 0, 1),
+        travel: Math.round(travelled * CM_PER_UNIT),
+        speed: Math.round(Math.abs(S.speed) / L.maxSpeed * 100) / 100,
+        near: nearestThreat()
+      });
+    }
+  }
+
+  function nearestThreat() {
+    var best = 0;
+    for (var i = 0; i < S.objs.length; i++) {
+      var o = S.objs[i];
+      if (o.kind !== "p") continue;
+      var s = objScreen(o);
+      if (!s || s.rad < 0.02) continue;
+      var dx = s.x - VESSEL.x, dy = s.y - VESSEL.y;
+      var d = Math.sqrt(dx * dx + dy * dy);
+      var v = clamp(1 - (d - s.rad) / 0.25, 0, 1) * clamp(s.rad / 0.05, 0, 1);
+      if (v > best) best = v;
+    }
+    return Math.round(best * 10) / 10;
+  }
+
+  // ------------------------------------------------------------ drawing: play
+  function drawNutrient(x, y, r, a) {
+    var c = g2;
+    // soft glow
+    c.globalCompositeOperation = "lighter";
+    var gg = c.createRadialGradient(x, y, r * 0.2, x, y, r * 2.6);
+    gg.addColorStop(0, "rgba(61,242,192," + (0.38 * a) + ")");
+    gg.addColorStop(1, "rgba(61,242,192,0)");
+    c.fillStyle = gg; c.beginPath(); c.arc(x, y, r * 2.6, 0, 6.2832); c.fill();
+    c.globalCompositeOperation = "source-over";
+    // glossy body
+    var b = c.createRadialGradient(x - r * 0.35, y - r * 0.4, r * 0.1, x, y, r);
+    b.addColorStop(0, "rgba(214,255,243," + a + ")");
+    b.addColorStop(0.35, "rgba(61,242,192," + (0.95 * a) + ")");
+    b.addColorStop(0.85, "rgba(12,138,112," + (0.92 * a) + ")");
+    b.addColorStop(1, "rgba(6,70,60," + (0.9 * a) + ")");
+    c.fillStyle = b; c.beginPath(); c.arc(x, y, r, 0, 6.2832); c.fill();
+    // nucleus
+    var nx = x + r * 0.12, ny = y + r * 0.14;
+    var nu = c.createRadialGradient(nx, ny, 0, nx, ny, r * 0.42);
+    nu.addColorStop(0, "rgba(5,80,66," + (0.85 * a) + ")");
+    nu.addColorStop(1, "rgba(5,80,66,0)");
+    c.fillStyle = nu; c.beginPath(); c.arc(nx, ny, r * 0.42, 0, 6.2832); c.fill();
+    // specular
+    c.fillStyle = "rgba(255,255,255," + (0.85 * a) + ")";
+    c.beginPath(); c.ellipse(x - r * 0.38, y - r * 0.45, r * 0.22, r * 0.12, -0.6, 0, 6.2832); c.fill();
+  }
+
+  function drawPathogen(x, y, r, rot, a) {
+    var c = g2;
+    c.save();
+    c.translate(x, y);
+    c.globalCompositeOperation = "lighter";
+    var gg = c.createRadialGradient(0, 0, r * 0.3, 0, 0, r * 2.2);
+    gg.addColorStop(0, "rgba(200,242,90," + (0.22 * a) + ")");
+    gg.addColorStop(1, "rgba(200,242,90,0)");
+    c.fillStyle = gg; c.beginPath(); c.arc(0, 0, r * 2.2, 0, 6.2832); c.fill();
+    c.globalCompositeOperation = "source-over";
+    c.rotate(rot);
+    // 12 spikes
+    for (var i = 0; i < 12; i++) {
+      var an = i * 0.5236;
+      var ca = Math.cos(an), sa = Math.sin(an);
+      var px1 = -sa * r * 0.16, py1 = ca * r * 0.16;
+      c.fillStyle = "rgba(150,190,40," + a + ")";
+      c.beginPath();
+      c.moveTo(ca * r * 0.8 + px1, sa * r * 0.8 + py1);
+      c.lineTo(ca * r * 1.5, sa * r * 1.5);
+      c.lineTo(ca * r * 0.8 - px1, sa * r * 0.8 - py1);
+      c.closePath(); c.fill();
+      c.fillStyle = "rgba(226,255,140," + a + ")";
+      c.beginPath(); c.arc(ca * r * 1.52, sa * r * 1.52, r * 0.11, 0, 6.2832); c.fill();
+    }
+    c.rotate(-rot);
+    var b = c.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.1, 0, 0, r);
+    b.addColorStop(0, "rgba(240,255,190," + a + ")");
+    b.addColorStop(0.4, "rgba(200,242,90," + a + ")");
+    b.addColorStop(0.9, "rgba(92,128,18," + a + ")");
+    b.addColorStop(1, "rgba(50,72,8," + a + ")");
+    c.fillStyle = b; c.beginPath(); c.arc(0, 0, r, 0, 6.2832); c.fill();
+    // pitted surface
+    c.fillStyle = "rgba(60,90,10," + (0.45 * a) + ")";
+    for (var j = 0; j < 5; j++) {
+      var aa = j * 1.3 + rot * 0.5;
+      c.beginPath(); c.arc(Math.cos(aa) * r * 0.5, Math.sin(aa) * r * 0.45, r * 0.12, 0, 6.2832); c.fill();
+    }
+    c.fillStyle = "rgba(255,255,255," + (0.7 * a) + ")";
+    c.beginPath(); c.ellipse(-r * 0.36, -r * 0.42, r * 0.2, r * 0.1, -0.6, 0, 6.2832); c.fill();
+    c.restore();
+  }
+
+  function drawCapsule(cx, cy, s, tilt, alpha, lens) {
+    // s = capsule height in px; lying sideways like the design:
+    // white rear on the left, coral front on the right, teal lens.
+    var c = g2;
+    var h = s, rr = h / 2, w = h * 2;
+    c.save();
+    c.globalAlpha = alpha;
+    c.translate(cx, cy);
+    c.rotate(tilt);
+    // warm headlight halo just above
+    c.globalCompositeOperation = "lighter";
+    var hl = c.createRadialGradient(0, -h * 0.6, h * 0.18, 0, -h * 0.6, h * 2.6);
+    hl.addColorStop(0, "rgba(255,240,220,0.32)"); hl.addColorStop(1, "rgba(255,240,220,0)");
+    c.fillStyle = hl; c.beginPath(); c.arc(0, -h * 0.6, h * 2.6, 0, 6.2832); c.fill();
+    c.globalCompositeOperation = "source-over";
+    // soft drop shadow
+    var sh = c.createRadialGradient(0, h * 0.75, 0, 0, h * 0.75, w * 0.62);
+    sh.addColorStop(0, "rgba(0,0,0,0.5)"); sh.addColorStop(1, "rgba(0,0,0,0)");
+    c.fillStyle = sh; c.beginPath(); c.ellipse(0, h * 0.75, w * 0.62, h * 0.32, 0, 0, 6.2832); c.fill();
+    function body() {
+      c.beginPath();
+      c.moveTo(-w / 2 + rr, -rr);
+      c.lineTo(w / 2 - rr, -rr);
+      c.arc(w / 2 - rr, 0, rr, -Math.PI / 2, Math.PI / 2);
+      c.lineTo(-w / 2 + rr, rr);
+      c.arc(-w / 2 + rr, 0, rr, Math.PI / 2, Math.PI * 1.5);
+      c.closePath();
+    }
+    c.save(); body(); c.clip();
+    var wg = c.createLinearGradient(0, -rr, 0, rr);
+    wg.addColorStop(0, "#ffffff"); wg.addColorStop(0.5, "#e9ddd8"); wg.addColorStop(1, "#a08a88");
+    c.fillStyle = wg; c.fillRect(-w / 2, -rr, w / 2 + 1, h);
+    var cg = c.createLinearGradient(0, -rr, 0, rr);
+    cg.addColorStop(0, "#ff9a8c"); cg.addColorStop(0.55, "#ff5a6e"); cg.addColorStop(1, "#a01a34");
+    c.fillStyle = cg; c.fillRect(0, -rr, w / 2 + 1, h);
+    c.fillStyle = "rgba(60,10,18,0.3)"; c.fillRect(-0.5, -rr, 1.5, h);
+    // specular strips
+    c.fillStyle = "rgba(255,255,255,0.6)";
+    roundRect(c, -w * 0.38, -rr * 0.74, w * 0.32, rr * 0.3, rr * 0.15); c.fill();
+    roundRect(c, w * 0.06, -rr * 0.74, w * 0.3, rr * 0.3, rr * 0.15); c.fill();
+    c.fillStyle = "rgba(255,255,255,0.18)";
+    c.fillRect(-w / 2, rr * 0.45, w, rr * 0.12);
+    c.restore();
+    // lens on the nose
+    var lx = w / 2 - rr * 0.12;
+    if (lens) {
+      c.globalCompositeOperation = "lighter";
+      var lg2 = c.createRadialGradient(lx, 0, 0, lx, 0, rr * 1.1);
+      lg2.addColorStop(0, "rgba(189,248,234,0.75)"); lg2.addColorStop(1, "rgba(189,248,234,0)");
+      c.fillStyle = lg2; c.beginPath(); c.arc(lx, 0, rr * 1.1, 0, 6.2832); c.fill();
+      c.globalCompositeOperation = "source-over";
+    }
+    c.fillStyle = "#bdf8ea"; c.beginPath(); c.arc(lx, 0, rr * 0.3, 0, 6.2832); c.fill();
+    c.fillStyle = "rgba(255,255,255,0.9)"; c.beginPath(); c.arc(lx - rr * 0.08, -rr * 0.09, rr * 0.09, 0, 6.2832); c.fill();
+    c.restore();
+  }
+
+  function drawPlay(fade) {
+    var c = g2;
+    c.clearRect(0, 0, W, H);
+    if (!gl) drawFallbackTunnel();
+    // objects far to near
+    S.objs.sort(function (a, b) { return b.z - a.z; });
+    for (var i = 0; i < S.objs.length; i++) {
+      var o = S.objs[i];
+      var s = objScreen(o);
+      if (!s) continue;
+      var x = px(s.x), y = py(s.y), r = s.rad * H;
+      var a = s.alpha * fade;
+      if (a <= 0.01 || r < 0.6) continue;
+      if (o.kind === "n") drawNutrient(x, y, r, a);
+      else drawPathogen(x, y, r, o.rot || 0, a);
+    }
+    // particles
+    c.globalCompositeOperation = "lighter";
+    for (var j = 0; j < S.parts.length; j++) {
+      var p = S.parts[j];
+      c.fillStyle = "rgba(" + p.c + "," + (p.life * 0.9) + ")";
+      c.beginPath(); c.arc(px(p.x), py(p.y), p.r * H * (0.6 + p.life * 0.6), 0, 6.2832); c.fill();
+    }
+    // headlight cone from the vessel toward the tunnel centre
+    var vx = px(VESSEL.x), vy = py(VESSEL.y);
+    var tx = px(S.steer.x), ty = py(S.steer.y);
+    var ang = Math.atan2(ty - vy, tx - vx);
+    var len = Math.max(H * 0.25, Math.hypot(tx - vx, ty - vy) * 1.35);
+    c.save();
+    c.translate(vx, vy); c.rotate(ang);
+    var cone = c.createLinearGradient(0, 0, len, 0);
+    cone.addColorStop(0, "rgba(255,214,170," + (0.32 * fade) + ")");
+    cone.addColorStop(1, "rgba(255,170,120,0)");
+    c.fillStyle = cone;
+    c.beginPath(); c.moveTo(0, -H * 0.012); c.lineTo(len, -len * 0.42); c.lineTo(len, len * 0.42); c.lineTo(0, H * 0.012); c.closePath(); c.fill();
+    c.restore();
+    var warm = c.createRadialGradient(vx, vy, 0, vx, vy, H * 0.16);
+    warm.addColorStop(0, "rgba(255,170,130," + (0.22 * fade) + ")");
+    warm.addColorStop(1, "rgba(255,150,110,0)");
+    c.fillStyle = warm; c.beginPath(); c.arc(vx, vy, H * 0.16, 0, 6.2832); c.fill();
+    c.globalCompositeOperation = "source-over";
+    // the vessel (blinks while invulnerable)
+    var blink = S.invuln > 0 && !reduce ? (Math.floor(S.invuln * 12) % 2 === 0 ? 0.35 : 1) : 1;
+    var enter = S.enterT == null ? 1 : easeOut(S.enterT);
+    var sz = H * 0.087 * lerp(0.4, 1, enter);
+    var bob = reduce ? 0 : Math.sin(S.t * 2.7) * H * 0.008;
+    drawCapsule(vx, lerp(py(S.steer.y), vy, enter) + bob, sz, S.tilt, blink * fade, true);
+  }
+
+  function drawFallbackTunnel() {
+    var c = g2, cx = px(S.steer.x), cy = py(S.steer.y);
+    for (var i = 12; i >= 1; i--) {
+      var rel = i - (S.fwd % 1);
+      var r = 0.35 / rel * H;
+      c.strokeStyle = "rgba(255,120,120," + clamp(0.35 - rel * 0.025, 0, 0.35) + ")";
+      c.lineWidth = Math.max(1, r * 0.08);
+      c.beginPath(); c.arc(cx, cy, r, 0, 6.2832); c.stroke();
+    }
+  }
+
+  // ------------------------------------------------------------ drawing: hospital intro
+  var INTRO_LEN = 8.4;
+  var LOGO = [["S", "#1E1B4B"], ["A", "#0369A1"], ["L", "#15803D"], ["I", "#B45309"], ["H", "#0F766E"], ["U", "#1D4ED8"], ["B", "#7C3AED"]];
+  var said = {};
+  function cue(key, msg) { if (!said[key]) { said[key] = 1; post(msg); } }
+
+  function introStep(dt) {
+    S.introT += dt;
+    var t = S.introT;
+    cue("c0", { t: "caption", text: "Clinic, 9:40 a.m." });
+    if (t > 1.5) cue("c1", { t: "caption", text: "Now open your mouth, Sali.", speaker: "Doctor" });
+    if (t > 3.0) cue("open", { t: "intro", step: "open" });
+    if (t > 4.75) cue("place", { t: "intro", step: "place" });
+    if (t > 5.3) cue("c2", { t: "caption", text: "Pill-cam away." });
+    if (t > 5.6) cue("gulp", { t: "intro", step: "gulp" });
+    // monitor beeps
+    var beat = Math.floor(t / 0.78);
+    if (t < 5.2 && !said["b" + beat]) { said["b" + beat] = 1; post({ t: "intro", step: "beep" }); }
+    if (t >= INTRO_LEN) { startPlay(false); S.enterT = 0; }
+  }
+
+  function introDraw() {
+    var c = g2, t = S.introT;
+    var u = H; // unit
+    c.clearRect(0, 0, W, H);
+    // timeline
+    var open = ease(seg(t, 3.0, 3.6)) ;
+    var push = reduce ? 0 : easeIn(seg(t, 5.25, 7.2));
+    var dark = reduce ? ease(seg(t, 5.4, 6.8)) : ease(seg(t, 6.2, 7.0));
+    // hand path
+    var hx, hy, hold = true;
+    var enter = easeOut(seg(t, 0.7, 1.9));
+    hx = lerp(1.25, 0.42, enter); hy = lerp(0.24, 0.17, enter);
+    var show = Math.sin(seg(t, 1.9, 3.0) * Math.PI * 2) * 0.012;
+    hy += show;
+    var toMouth = ease(seg(t, 3.7, 4.75));
+    hx = lerp(hx, 0.115, toMouth); hy = lerp(hy, 0.165, toMouth);
+    if (t > 4.75) hold = false;
+    var away = ease(seg(t, 4.9, 5.9));
+    hx = lerp(hx, 1.35, away); hy = lerp(hy, 0.26, away);
+
+    // camera: handheld drift + push into the mouth
+    var mouthX = 0, mouthY = 0.175 + open * 0.018;
+    var zoom = 1 + push * 16;
+    var drift = reduce ? 0 : 1;
+    var camX = Math.sin(t * 0.7) * 0.004 * drift, camY = Math.cos(t * 0.53) * 0.003 * drift;
+    c.save();
+    c.translate(W / 2, 0);
+    c.translate(mouthX * u * push, mouthY * u * push);
+    c.scale(zoom, zoom);
+    c.translate(-mouthX * u * push + camX * u, -mouthY * u * push + camY * u);
+
+    drawRoom(c, u, t);
+    drawSali(c, u, t, open);
+    drawHand(c, u, hx, hy, hold, t);
+    c.restore();
+
+    // vignette + warm grade
+    var vg = c.createRadialGradient(W / 2, H * 0.42, H * 0.25, W / 2, H * 0.5, Math.max(W, H) * 0.75);
+    vg.addColorStop(0, "rgba(10,2,6,0)");
+    vg.addColorStop(1, "rgba(10,2,6,0.72)");
+    c.fillStyle = vg; c.fillRect(0, 0, W, H);
+    // fade in from black
+    var fin = 1 - ease(seg(t, 0, 0.9));
+    // into the dark of the mouth
+    var black = Math.max(fin, dark);
+    if (black > 0) { c.fillStyle = "rgba(20,2,6," + black + ")"; c.fillRect(0, 0, W, H); }
+    // tunnel fades in under the dark
+    var tun = ease(seg(t, 6.9, INTRO_LEN));
+    glCanvas.style.opacity = String(tun);
+    if (tun > 0) { c.globalAlpha = tun; c.clearRect(0, 0, W, H); c.globalAlpha = 1; }
+    if (tun > 0) {
+      c.fillStyle = "rgba(20,2,6," + (1 - tun) + ")"; c.fillRect(0, 0, W, H);
+    }
+  }
+
+  function drawRoom(c, u, t) {
+    var L = -W / 2 - u, R = W / 2 + u;
+    // wall
+    var wall = c.createLinearGradient(0, 0, 0, u);
+    wall.addColorStop(0, "#5d6f6b"); wall.addColorStop(0.6, "#4a5a57"); wall.addColorStop(1, "#353f3e");
+    c.fillStyle = wall; c.fillRect(L, -u, R - L, u * 3);
+    // warm exam lamp spill, upper right
+    var lamp = c.createRadialGradient(u * 0.75, -u * 0.05, 0, u * 0.75, -u * 0.05, u * 1.1);
+    lamp.addColorStop(0, "rgba(255,214,160,0.55)"); lamp.addColorStop(1, "rgba(255,214,160,0)");
+    c.fillStyle = lamp; c.fillRect(L, -u, R - L, u * 3);
+    // wall rail and a cabinet edge
+    c.fillStyle = "rgba(220,235,230,0.10)"; c.fillRect(L, u * 0.52, R - L, u * 0.018);
+    c.fillStyle = "rgba(0,0,0,0.12)"; c.fillRect(L, u * 0.538, R - L, u * 0.008);
+    // eye chart, soft focus
+    c.save(); c.globalAlpha = 0.5;
+    c.fillStyle = "#e9ece4"; roundRect(c, u * 0.62, u * 0.06, u * 0.2, u * 0.28, u * 0.01); c.fill();
+    c.fillStyle = "#2d3332";
+    var rows = [0.06, 0.045, 0.034, 0.026, 0.02];
+    for (var i = 0; i < rows.length; i++) {
+      var cnt = i + 1, sz = rows[i] * u;
+      for (var j = 0; j < cnt; j++) {
+        c.fillRect(u * 0.72 - (cnt * sz * 1.25) / 2 + j * sz * 1.25, u * (0.085 + i * 0.05), sz * 0.8, sz * 0.8);
+      }
+    }
+    c.restore();
+    // heart monitor on an arm, left
+    var mx = -u * 0.86, my = u * 0.07, mw = u * 0.3, mh = u * 0.2;
+    c.fillStyle = "#1b2223"; roundRect(c, mx - u * 0.012, my - u * 0.012, mw + u * 0.024, mh + u * 0.024, u * 0.02); c.fill();
+    var scr = c.createLinearGradient(0, my, 0, my + mh);
+    scr.addColorStop(0, "#08201b"); scr.addColorStop(1, "#04110e");
+    c.fillStyle = scr; roundRect(c, mx, my, mw, mh, u * 0.012); c.fill();
+    c.strokeStyle = "rgba(61,242,192,0.9)"; c.lineWidth = u * 0.004; c.lineJoin = "round";
+    c.shadowColor = "rgba(61,242,192,0.8)"; c.shadowBlur = u * 0.01;
+    c.beginPath();
+    var base = my + mh * 0.62;
+    for (var k = 0; k <= 60; k++) {
+      var fx2 = k / 60;
+      var ph = (fx2 * 2.2 - t / 0.78) % 1; if (ph < 0) ph += 1;
+      var v = 0;
+      if (ph > 0.42 && ph < 0.46) v = -0.06; else if (ph > 0.46 && ph < 0.5) v = 0.42; else if (ph > 0.5 && ph < 0.54) v = -0.16; else if (ph > 0.62 && ph < 0.72) v = 0.07 * Math.sin((ph - 0.62) / 0.1 * Math.PI);
+      var xx = mx + u * 0.015 + fx2 * (mw * 0.62), yy = base - v * mh * 0.8;
+      if (k === 0) c.moveTo(xx, yy); else c.lineTo(xx, yy);
+    }
+    c.stroke(); c.shadowBlur = 0;
+    c.fillStyle = "rgba(61,242,192,0.95)";
+    c.font = "600 " + (u * 0.06) + "px -apple-system, Inter, Roboto, sans-serif";
+    c.textAlign = "right"; c.textBaseline = "alphabetic";
+    c.fillText("92", mx + mw - u * 0.018, my + mh * 0.5);
+    c.font = "600 " + (u * 0.022) + "px -apple-system, Inter, Roboto, sans-serif";
+    c.fillStyle = "rgba(61,242,192,0.6)";
+    c.fillText("BPM", mx + mw - u * 0.018, my + mh * 0.75);
+    c.fillStyle = "#c8f25a"; c.fillText("SpO\u2082 99", mx + mw - u * 0.018, my + mh * 0.92);
+    // monitor arm
+    c.fillStyle = "#2a3233"; c.fillRect(mx + mw * 0.45, my - u * 0.4, u * 0.025, u * 0.4);
+  }
+
+  function drawSali(c, u, t, open) {
+    var br = reduce ? 0 : Math.sin(t * 1.7) * 0.004 * u;   // breathing
+    var jaw = open * 0.042 * u;
+    var skinHi = "#b27755", skin = "#8c5638", skinLo = "#5e331f";
+
+    // braids behind the shoulders
+    drawBraid(c, -u * 0.215, -u * 0.08, -u * 0.3, u * 0.66 + br, u);
+    drawBraid(c, u * 0.215, -u * 0.08, u * 0.3, u * 0.66 + br, u);
+
+    // torso + shirt
+    c.save();
+    c.translate(0, br);
+    var shirt = c.createLinearGradient(-u * 0.6, 0, u * 0.6, 0);
+    shirt.addColorStop(0, "#cfc6bc"); shirt.addColorStop(0.3, "#efe8df"); shirt.addColorStop(0.62, "#f7f2ea"); shirt.addColorStop(1, "#bfb5aa");
+    c.fillStyle = shirt;
+    c.beginPath();
+    c.moveTo(-u * 0.75, u * 1.05);
+    c.bezierCurveTo(-u * 0.72, u * 0.62, -u * 0.6, u * 0.48, -u * 0.3, u * 0.43);
+    c.quadraticCurveTo(-u * 0.16, u * 0.4, -u * 0.1, u * 0.39);
+    c.quadraticCurveTo(0, u * 0.47, u * 0.1, u * 0.39);
+    c.quadraticCurveTo(u * 0.16, u * 0.4, u * 0.3, u * 0.43);
+    c.bezierCurveTo(u * 0.6, u * 0.48, u * 0.72, u * 0.62, u * 0.75, u * 1.05);
+    c.closePath(); c.fill();
+    // soft folds
+    c.strokeStyle = "rgba(120,100,90,0.08)"; c.lineWidth = u * 0.02; c.lineCap = "round";
+    c.beginPath(); c.moveTo(-u * 0.36, u * 0.62); c.quadraticCurveTo(-u * 0.3, u * 0.8, -u * 0.38, u * 0.98); c.stroke();
+    c.beginPath(); c.moveTo(u * 0.4, u * 0.6); c.quadraticCurveTo(u * 0.33, u * 0.82, u * 0.41, u * 1.0); c.stroke();
+    // collar rib
+    c.strokeStyle = "#d9d0c5"; c.lineWidth = u * 0.016;
+    c.beginPath(); c.moveTo(-u * 0.105, u * 0.395); c.quadraticCurveTo(0, u * 0.485, u * 0.105, u * 0.395); c.stroke();
+    // the SaliHub logo
+    c.font = "700 " + (u * 0.1) + "px SaliLogo, 'Arial Rounded MT Bold', 'Trebuchet MS', sans-serif";
+    c.textBaseline = "middle"; c.textAlign = "left";
+    var widths = [], total = 0, gap = u * 0.004;
+    for (var i = 0; i < LOGO.length; i++) { widths[i] = c.measureText(LOGO[i][0]).width; total += widths[i] + gap; }
+    var x = -total / 2, ly = u * 0.68;
+    for (var j = 0; j < LOGO.length; j++) {
+      // printed ink: slightly soft and following the chest curve
+      var dy = Math.pow((x + widths[j] / 2) / (total / 2), 2) * u * 0.012;
+      c.fillStyle = LOGO[j][1];
+      c.globalAlpha = 0.92;
+      c.fillText(LOGO[j][0], x, ly + dy);
+      x += widths[j] + gap;
+    }
+    c.globalAlpha = 1;
+    // little capsule emblem over the I
+    c.restore();
+
+    // neck
+    var neck = c.createLinearGradient(-u * 0.1, 0, u * 0.1, 0);
+    neck.addColorStop(0, skinLo); neck.addColorStop(0.45, skin); neck.addColorStop(1, skinLo);
+    c.fillStyle = neck;
+    c.beginPath();
+    c.moveTo(-u * 0.1, u * 0.2); c.quadraticCurveTo(-u * 0.085, u * 0.33, -u * 0.108, u * 0.41 + br); c.quadraticCurveTo(0, u * 0.47 + br, u * 0.108, u * 0.41 + br); c.quadraticCurveTo(u * 0.085, u * 0.33, u * 0.1, u * 0.2); c.closePath(); c.fill();
+    var js = c.createRadialGradient(0, u * 0.3 + jaw, 0, 0, u * 0.3 + jaw, u * 0.11);
+    js.addColorStop(0, "rgba(40,16,8,0.55)"); js.addColorStop(1, "rgba(40,16,8,0)");
+    c.fillStyle = js; c.beginPath(); c.ellipse(0, u * 0.31 + jaw, u * 0.11, u * 0.06, 0, 0, 6.2832); c.fill();
+
+    // lower face: cheeks, jaw and chin (chin drops as the jaw opens)
+    var face = c.createRadialGradient(u * 0.05, u * 0.02, u * 0.02, 0, u * 0.1, u * 0.32);
+    face.addColorStop(0, skinHi); face.addColorStop(0.55, skin); face.addColorStop(1, skinLo);
+    c.fillStyle = face;
+    c.beginPath();
+    c.moveTo(-u * 0.21, -u * 0.06);
+    c.bezierCurveTo(-u * 0.215, u * 0.12, -u * 0.17, u * 0.24 + jaw * 0.6, -u * 0.07, u * 0.3 + jaw);
+    c.quadraticCurveTo(0, u * 0.33 + jaw, u * 0.07, u * 0.3 + jaw);
+    c.bezierCurveTo(u * 0.17, u * 0.24 + jaw * 0.6, u * 0.215, u * 0.12, u * 0.21, -u * 0.06);
+    c.closePath(); c.fill();
+    // shadow under the jaw onto the neck
+
+    // cheek warmth
+    c.fillStyle = "rgba(200,90,80,0.12)";
+    c.beginPath(); c.ellipse(-u * 0.12, u * 0.08, u * 0.05, u * 0.035, 0, 0, 6.2832); c.fill();
+    c.beginPath(); c.ellipse(u * 0.12, u * 0.08, u * 0.05, u * 0.035, 0, 0, 6.2832); c.fill();
+
+    // nose: the bottom of it, nostrils and a soft tip highlight
+    var nt = c.createRadialGradient(u * 0.006, -u * 0.005, 0, 0, u * 0.01, u * 0.06);
+    nt.addColorStop(0, "#c08463"); nt.addColorStop(1, "rgba(140,86,56,0)");
+    c.fillStyle = nt; c.beginPath(); c.ellipse(0, u * 0.005, u * 0.06, u * 0.045, 0, 0, 6.2832); c.fill();
+    c.fillStyle = "rgba(40,14,8,0.7)";
+    c.beginPath(); c.ellipse(-u * 0.022, u * 0.036, u * 0.013, u * 0.007, 0.35, 0, 6.2832); c.fill();
+    c.beginPath(); c.ellipse(u * 0.022, u * 0.036, u * 0.013, u * 0.007, -0.35, 0, 6.2832); c.fill();
+    c.strokeStyle = "rgba(60,26,14,0.18)"; c.lineWidth = u * 0.006;
+    c.beginPath(); c.moveTo(-u * 0.052, u * 0.02); c.quadraticCurveTo(-u * 0.058, u * 0.042, -u * 0.036, u * 0.05); c.stroke();
+    c.beginPath(); c.moveTo(u * 0.052, u * 0.02); c.quadraticCurveTo(u * 0.058, u * 0.042, u * 0.036, u * 0.05); c.stroke();
+    // philtrum
+    var ph = c.createLinearGradient(0, u * 0.06, 0, u * 0.13);
+    ph.addColorStop(0, "rgba(70,30,16,0.16)"); ph.addColorStop(1, "rgba(70,30,16,0)");
+    c.fillStyle = ph; c.beginPath(); c.ellipse(0, u * 0.095, u * 0.014, u * 0.038, 0, 0, 6.2832); c.fill();
+
+    // mouth
+    var my = u * 0.155;
+    var mw = u * (0.078 - open * 0.012);
+    var oh = open * u * 0.072;
+    if (open > 0.01) {
+      // inside: dark, with teeth and tongue
+      c.save();
+      c.beginPath();
+      c.moveTo(-mw, my);
+      c.bezierCurveTo(-mw * 0.6, my - oh * 0.55, mw * 0.6, my - oh * 0.55, mw, my);
+      c.bezierCurveTo(mw * 0.6, my + oh * 1.1 + jaw * 0.3, -mw * 0.6, my + oh * 1.1 + jaw * 0.3, -mw, my);
+      c.closePath();
+      var inside = c.createRadialGradient(0, my + oh * 0.3, 0, 0, my + oh * 0.3, mw);
+      inside.addColorStop(0, "#1a0205"); inside.addColorStop(0.7, "#3b070d"); inside.addColorStop(1, "#5a1018");
+      c.fillStyle = inside; c.fill();
+      c.clip();
+      // upper teeth
+      c.fillStyle = "#efe6dc";
+      c.beginPath(); c.ellipse(0, my - oh * 0.42, mw * 0.62, oh * 0.2 + u * 0.002, 0, 0, Math.PI); c.fill();
+      // tongue
+      var tg = c.createRadialGradient(0, my + oh * 0.75, 0, 0, my + oh * 0.9, mw * 0.8);
+      tg.addColorStop(0, "#e0707a"); tg.addColorStop(1, "#8e2a36");
+      c.fillStyle = tg;
+      c.beginPath(); c.ellipse(0, my + oh * 0.95 + jaw * 0.25, mw * 0.7, oh * 0.5, 0, 0, 6.2832); c.fill();
+      // the pill-cam resting on the tongue once placed
+      if (S.introT > 4.75 && S.introT < 7.4) {
+        drawCapsuleSmall(c, 0, my + oh * 0.62, u * 0.014, 0.12);
+      }
+      c.restore();
+    }
+    // lips
+    var lipU = c.createLinearGradient(0, my - u * 0.03, 0, my);
+    lipU.addColorStop(0, "#7a3a33"); lipU.addColorStop(1, "#5a2622");
+    c.fillStyle = lipU;
+    c.beginPath();
+    c.moveTo(-mw - u * 0.008, my);
+    c.bezierCurveTo(-mw * 0.7, my - u * 0.028 - oh * 0.5, -mw * 0.2, my - u * 0.03 - oh * 0.5, 0, my - u * 0.02 - oh * 0.5);
+    c.bezierCurveTo(mw * 0.2, my - u * 0.03 - oh * 0.5, mw * 0.7, my - u * 0.028 - oh * 0.5, mw + u * 0.008, my);
+    c.bezierCurveTo(mw * 0.6, my - u * 0.006 - oh * 0.48, -mw * 0.6, my - u * 0.006 - oh * 0.48, -mw - u * 0.008, my);
+    c.closePath(); c.fill();
+    var low = my + oh * 1.1 + jaw * 0.3;
+    var lipL = c.createLinearGradient(0, low - u * 0.01, 0, low + u * 0.035);
+    lipL.addColorStop(0, "#8a4640"); lipL.addColorStop(0.5, "#9b524a"); lipL.addColorStop(1, "#6a2e28");
+    c.fillStyle = lipL;
+    c.beginPath();
+    c.moveTo(-mw - u * 0.008, my);
+    c.bezierCurveTo(-mw * 0.6, low + u * 0.002 - (1 - open) * u * 0.004, mw * 0.6, low + u * 0.002 - (1 - open) * u * 0.004, mw + u * 0.008, my);
+    c.bezierCurveTo(mw * 0.6, low + u * 0.04, -mw * 0.6, low + u * 0.04, -mw - u * 0.008, my);
+    c.closePath(); c.fill();
+    // lip sheen
+    c.fillStyle = "rgba(255,220,210,0.22)";
+    c.beginPath(); c.ellipse(u * 0.012, my + (low - my) * 0.75 + u * 0.014, mw * 0.35, u * 0.005, 0, 0, 6.2832); c.fill();
+    if (open < 0.01) {
+      c.strokeStyle = "rgba(40,10,8,0.7)"; c.lineWidth = u * 0.004;
+      c.beginPath(); c.moveTo(-mw, my); c.quadraticCurveTo(0, my + u * 0.006, mw, my); c.stroke();
+    }
+
+    // hair framing the cheeks, falling into the braids
+    for (var sd = -1; sd <= 1; sd += 2) {
+      var hg = c.createLinearGradient(sd * u * 0.18, 0, sd * u * 0.3, 0);
+      hg.addColorStop(0, "#2a1710"); hg.addColorStop(0.5, "#170c08"); hg.addColorStop(1, "#0c0604");
+      c.fillStyle = hg;
+      c.beginPath();
+      c.moveTo(sd * u * 0.16, -u * 0.15);
+      c.bezierCurveTo(sd * u * 0.205, -u * 0.02, sd * u * 0.205, u * 0.08, sd * u * 0.225, u * 0.16);
+      c.quadraticCurveTo(sd * u * 0.25, u * 0.22, sd * u * 0.3, u * 0.24);
+      c.bezierCurveTo(sd * u * 0.33, u * 0.12, sd * u * 0.33, -u * 0.04, sd * u * 0.3, -u * 0.15);
+      c.closePath(); c.fill();
+      c.strokeStyle = "rgba(120,80,60,0.22)"; c.lineWidth = u * 0.003;
+      for (var st = 0; st < 4; st++) {
+        var ox = sd * u * (0.22 + st * 0.022);
+        c.beginPath(); c.moveTo(ox - sd * u * 0.02, -u * 0.15); c.quadraticCurveTo(ox + sd * u * 0.01, u * 0.04, ox + sd * u * 0.02, u * 0.2); c.stroke();
+      }
+    }
+  }
+
+  function drawBraid(c, x0, y0, x1, y1, u) {
+    var n = 17;
+    for (var i = 0; i < n; i++) {
+      var k = i / (n - 1);
+      var x = lerp(x0, x1, k) + Math.sin(k * 3) * u * 0.01, y = lerp(y0, y1, k);
+      var r = u * (0.036 - k * 0.01);
+      var sgn = i % 2 ? 1 : -1;
+      var g = c.createRadialGradient(x + sgn * r * 0.2, y - r * 0.35, 0, x, y, r * 1.1);
+      g.addColorStop(0, "#5a3524"); g.addColorStop(0.45, "#22120c"); g.addColorStop(1, "#0b0604");
+      c.fillStyle = g;
+      c.beginPath(); c.ellipse(x + sgn * r * 0.28, y, r * 0.95, r * 0.62, sgn * 0.55, 0, 6.2832); c.fill();
+    }
+    // bead at the end
+    var by = y1 + u * 0.04;
+    var bg = c.createRadialGradient(x1 - u * 0.006, by - u * 0.006, 0, x1, by, u * 0.018);
+    bg.addColorStop(0, "#c9fff0"); bg.addColorStop(0.4, "#3df2c0"); bg.addColorStop(1, "#0c7a62");
+    c.fillStyle = bg;
+    c.beginPath(); c.arc(x1, by, u * 0.017, 0, 6.2832); c.fill();
+  }
+
+  function drawCapsuleSmall(c, x, y, r, rot) {
+    c.save(); c.translate(x, y); c.rotate(rot);
+    var len = r * 2.6;
+    c.beginPath(); c.arc(-len / 2 + r, 0, r, Math.PI / 2, Math.PI * 1.5); c.lineTo(0, -r); c.lineTo(0, r); c.closePath();
+    var w = c.createLinearGradient(0, -r, 0, r); w.addColorStop(0, "#ffffff"); w.addColorStop(1, "#b8acae");
+    c.fillStyle = w; c.fill();
+    c.beginPath(); c.moveTo(0, -r); c.lineTo(len / 2 - r, -r); c.arc(len / 2 - r, 0, r, -Math.PI / 2, Math.PI / 2); c.lineTo(0, r); c.closePath();
+    var cr = c.createLinearGradient(0, -r, 0, r); cr.addColorStop(0, "#ff9a8a"); cr.addColorStop(1, "#a62e3c");
+    c.fillStyle = cr; c.fill();
+    c.fillStyle = "#1a3a44"; c.beginPath(); c.arc(-len / 2 + r * 0.7, 0, r * 0.32, 0, 6.2832); c.fill();
+    c.fillStyle = "rgba(255,255,255,0.7)"; c.fillRect(-len / 2 + r, -r * 0.6, len - 2 * r, r * 0.22);
+    c.restore();
+  }
+
+  // Gloved hand: wrist off the right edge, thumb and index pinching the pill-cam.
+  function drawHand(c, u, hx, hy, hold, t) {
+    if (hx > 1.3) return;
+    var x = hx * u, y = hy * u;
+    c.save();
+    c.translate(x, y);
+    var tw = reduce ? 0 : Math.sin(t * 2.1) * 0.02;
+    c.rotate(-0.12 + tw);
+    var glove = c.createLinearGradient(0, -u * 0.08, 0, u * 0.1);
+    glove.addColorStop(0, "#8fb6ea"); glove.addColorStop(0.45, "#5b8fd6"); glove.addColorStop(1, "#33609f");
+    // coat sleeve going off screen
+    var sl = c.createLinearGradient(0, -u * 0.1, 0, u * 0.12);
+    sl.addColorStop(0, "#f4f6f6"); sl.addColorStop(1, "#b9c1c3");
+    c.fillStyle = sl;
+    roundRect(c, u * 0.25, -u * 0.085, u * 1.2, u * 0.2, u * 0.05); c.fill();
+    c.fillStyle = "rgba(0,0,0,0.12)"; c.fillRect(u * 0.27, -u * 0.085, u * 0.012, u * 0.2);
+    // wrist + palm
+    c.fillStyle = glove;
+    roundRect(c, u * 0.1, -u * 0.06, u * 0.2, u * 0.14, u * 0.05); c.fill();
+    c.beginPath(); c.ellipse(u * 0.07, -u * 0.0, u * 0.085, u * 0.075, 0.15, 0, 6.2832); c.fill();
+    // curled fingers (middle, ring, little) under the palm
+    for (var i = 0; i < 3; i++) {
+      c.beginPath(); c.ellipse(u * (0.02 + i * 0.035), u * (0.06 + i * 0.008), u * 0.028, u * 0.022, 0, 0, 6.2832); c.fill();
+    }
+    // index finger reaching forward
+    c.save(); c.rotate(-0.12);
+    roundRect(c, -u * 0.09, -u * 0.068, u * 0.15, u * 0.04, u * 0.02); c.fill();
+    c.restore();
+    // thumb meeting it from below
+    c.save(); c.rotate(0.38);
+    roundRect(c, -u * 0.06, u * 0.0, u * 0.11, u * 0.038, u * 0.019); c.fill();
+    c.restore();
+    // glove sheen
+    c.fillStyle = "rgba(255,255,255,0.22)";
+    c.beginPath(); c.ellipse(u * 0.08, -u * 0.045, u * 0.05, u * 0.012, -0.1, 0, 6.2832); c.fill();
+    // knuckle creases
+    c.strokeStyle = "rgba(20,40,80,0.25)"; c.lineWidth = u * 0.003;
+    c.beginPath(); c.moveTo(u * 0.0, u * 0.04); c.quadraticCurveTo(u * 0.04, u * 0.03, u * 0.09, u * 0.05); c.stroke();
+    if (hold) drawCapsuleSmall(c, -u * 0.105, -u * 0.035, u * 0.019, 0.05);
+    c.restore();
+  }
+
+  function roundRect(c, x, y, w, h, r) {
+    c.beginPath();
+    c.moveTo(x + r, y); c.lineTo(x + w - r, y); c.quadraticCurveTo(x + w, y, x + w, y + r);
+    c.lineTo(x + w, y + h - r); c.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    c.lineTo(x + r, y + h); c.quadraticCurveTo(x, y + h, x, y + h - r);
+    c.lineTo(x, y + r); c.quadraticCurveTo(x, y, x + r, y); c.closePath();
+  }
+
+  // ------------------------------------------------------------ loop
+  var raf = 0, last = 0, slow = 0, fast = 0;
+  function frame(now) {
+    raf = 0;
+    var dt = last ? Math.min(0.05, (now - last) / 1000) : 0.016;
+    var ms = last ? now - last : 16;
+    last = now;
+    if (!S.paused) {
+      S.t += dt;
+      if (S.phase === "intro") {
+        introStep(dt);
+        S.fwd += dt * 0.25; // tunnel creeps forward under the fade
+      } else if (S.phase === "play") {
+        step(dt);
+        if (S.enterT != null) { S.enterT += dt / 0.9; if (S.enterT >= 1) S.enterT = null; }
+        if (S.fadeIn < 1) S.fadeIn = Math.min(1, S.fadeIn + dt / 0.6);
+      }
+      // adaptive resolution
+      if (gl) {
+        if (ms > 22) { slow++; fast = 0; } else if (ms < 14) { fast++; slow = 0; } else { slow = 0; fast = 0; }
+        if (slow > 25 && glScale > 0.42) { glScale *= 0.85; slow = 0; sizeGL(); }
+        if (fast > 240 && glScale < 0.7) { glScale = Math.min(0.7, glScale / 0.9); fast = 0; sizeGL(); }
+      }
+    }
+    if (S.phase === "intro") {
+      drawGL(1);
+      introDraw();
+    } else if (S.phase === "play") {
+      drawGL(1);
+      drawPlay(1);
+    }
+    if (!S.paused) kick(); else last = 0;
+  }
+  function kick() { if (!raf) raf = requestAnimationFrame(frame); }
+
+  window.addEventListener("resize", function () { resize(); kick(); });
+  initGL();
+  resize();
+  try { if (document.fonts && document.fonts.load) document.fonts.load("700 40px SaliLogo"); } catch (e) {}
+  kick();
+  post({ t: "ready", gl: !!gl });
+
+  // test hook (headless screenshots)
+  window.__debug = {
+    S: S,
+    seekIntro: function (t) { S.phase = "intro"; S.introT = t; S.paused = true; said = {}; for (var i = 0; i < 99; i++) said["b" + i] = 1; ["c0","c1","c2","open","place","gulp"].forEach(function(k){said[k]=1;}); kick(); },
+    play: function () { startPlay(true); S.paused = true; kick(); },
+    sim: function (sec) { for (var i = 0; i < sec * 60; i++) { S.t += 1 / 60; step(1 / 60); } kick(); return { fwd: S.fwd, objs: S.objs.length }; }
+  };
+})();
+</script>
+</body>
+</html>
