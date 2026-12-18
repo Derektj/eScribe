@@ -840,7 +840,11 @@ export default function LandCanvas({
     // Steering moves the car directly; hits add a sideways velocity
     // on top that bleeds away, so a bump throws the car and it
     // settles. A badly damaged car wanders a little.
-    const steerVel = s.bank * 0.9 * steerGripRef.current * roll;
+    // The car eases into a turn instead of snapping sideways, so
+    // wheel and tilt input both feel smooth (about 0.1 s to build).
+    const steerTarget = s.bank * 0.9 * steerGripRef.current * roll;
+    const steerVel =
+      steerVelRef.current + (steerTarget - steerVelRef.current) * (1 - Math.exp(-10 * dt));
     steerVelRef.current = steerVel;
     const wobble =
       damageRef.current > 0.5 && Math.abs(speedRef.current) > 0.2

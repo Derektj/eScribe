@@ -62,8 +62,6 @@ import {
 import {
   fullTilt,
   readAngles,
-  shapeTilt,
-  TILT_SMOOTH,
   type TiltReading,
   wrapAngle,
 } from "@/src/games/salihub/controls/tilt";
@@ -86,6 +84,7 @@ import {
   useLandTelemetry,
 } from "./bus";
 import { f1Cue, startF1, stopF1, warmF1 } from "./f1-sound";
+import { LandTiltFilter } from "./tilt-feel";
 
 type HudState = { score: number; lives: number };
 function mergeHud(prev: HudState, p: Partial<HudState>): HudState {
@@ -484,17 +483,16 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
 
     useEffect(() => {
       if (!tiltMode || neutral == null || paused) return;
-      let r = 0;
       const full = fullTilt(prefs.sens);
-      DeviceMotion.setUpdateInterval(33);
+      // Land's own tilt feel: adaptive smoothing, soft centre, flat-
+      // phone guard and a rate limit (see ./tilt-feel). Turn the phone
+      // clockwise (like a wheel) = steer right; roll grows clockwise.
+      const filter = new LandTiltFilter();
+      DeviceMotion.setUpdateInterval(16);
       const sub = DeviceMotion.addListener((m) => {
         const g = m.accelerationIncludingGravity;
         if (!g) return;
-        const a = readAngles(g);
-        // Turn the phone clockwise (like a wheel) = steer right.
-        // The roll angle grows clockwise (see readAngles), no minus.
-        const target = shapeTilt(wrapAngle(a.roll - neutral.roll) / full);
-        r += (target - r) * TILT_SMOOTH;
+        const r = filter.update(g, neutral.roll, full, Date.now());
         setSteer(r);
         tiltDial.setValue(r);
       });
