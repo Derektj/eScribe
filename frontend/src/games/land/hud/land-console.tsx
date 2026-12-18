@@ -350,6 +350,16 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
             case "level":
               haptic("medium");
               break;
+            case "bump":
+              haptic("medium");
+              hit.setValue(0.45);
+              Animated.timing(hit, {
+                toValue: 0,
+                duration: 450,
+                easing: Easing.out(Easing.quad),
+                useNativeDriver: true,
+              }).start();
+              break;
             case "crash":
               haptic("error");
               hit.setValue(1);
@@ -655,6 +665,17 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
             {showHud && !tele.cockpit ? (
               <View pointerEvents="none" style={styles.readWrap}>
                 <View style={styles.read}>
+                  {tele.pos ? (
+                    <>
+                      <Text allowFontScaling={false} style={[styles.readPos, ff(F.bold)]}>
+                        {tele.pos.split(" / ")[0]}
+                      </Text>
+                      <Text allowFontScaling={false} style={[styles.readUnit, ff(F.med)]}>
+                        / {tele.pos.split(" / ")[1]}
+                      </Text>
+                      <View style={styles.readDot} />
+                    </>
+                  ) : null}
                   <Text allowFontScaling={false} style={[styles.readBig, ff(F.bold)]}>
                     {Math.abs(tele.kmh)}
                   </Text>
@@ -669,6 +690,26 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
                   <Text allowFontScaling={false} style={[styles.readUnit, ff(F.med)]}>
                     Fuel {Math.round(tele.fuel * 100)}%
                   </Text>
+                  <View style={styles.readDot} />
+                  <Text allowFontScaling={false} style={[styles.readUnit, ff(F.med)]}>
+                    Car
+                  </Text>
+                  <View style={styles.dmgTrack}>
+                    <View
+                      style={[
+                        styles.dmgFill,
+                        {
+                          width: `${Math.round((1 - tele.damage) * 100)}%`,
+                          backgroundColor:
+                            tele.damage >= 0.65
+                              ? "#EF4444"
+                              : tele.damage >= 0.35
+                                ? "#F59E0B"
+                                : "#4ADE80",
+                        },
+                      ]}
+                    />
+                  </View>
                 </View>
               </View>
             ) : null}
@@ -1900,6 +1941,15 @@ const styles = StyleSheet.create({
     textAlign: "right",
   },
   readUnit: { color: "rgba(255,255,255,0.78)", fontSize: 11 },
+  readPos: { color: "#FDE68A", fontSize: 16, fontVariant: ["tabular-nums"] },
+  dmgTrack: {
+    width: 46,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: "rgba(255,255,255,0.18)",
+    overflow: "hidden",
+  },
+  dmgFill: { height: 6, borderRadius: 3 },
   readDot: {
     width: 3,
     height: 3,

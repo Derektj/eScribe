@@ -31,6 +31,10 @@ export type LandTelemetry = {
   boostable: boolean;
   /** Camera: chase (car visible) or cockpit. */
   cockpit: boolean;
+  /** Race position, e.g. "P4 / 12", or "" when there is none. */
+  pos: string;
+  /** 0..1 car damage. */
+  damage: number;
 };
 
 const EMPTY: LandTelemetry = {
@@ -45,6 +49,8 @@ const EMPTY: LandTelemetry = {
   reversing: false,
   boostable: false,
   cockpit: false,
+  pos: "",
+  damage: 0,
 };
 
 let current: LandTelemetry = EMPTY;
@@ -131,6 +137,7 @@ export type LandEvent =
   | "downshift"
   | "lap"
   | "crash"
+  | "bump"
   | "red"
   | "green"
   | "kerb"

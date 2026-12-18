@@ -26,7 +26,21 @@ import Svg, {
   RadialGradient,
   Rect,
   Stop,
+  Text as SvgText,
 } from "react-native-svg";
+
+/** Short-lived effects the race asks the scene to draw, in the
+ *  game's lane/depth space. */
+export type SceneFx = {
+  id: number;
+  kind: "spark" | "pop";
+  x: number;
+  y: number;
+  /** Age in seconds. */
+  t: number;
+  text?: string;
+  color?: string;
+};
 
 // ---------------------------------------------------------------- palettes
 type Pal = {
@@ -252,14 +266,24 @@ const SkyLayer = memo(function SkyLayer({
 export const CarRear = memo(function CarRear({
   body = "#1F8A47",
   dark = "#13673A",
+  accent,
+  num,
+  damage = 0,
   flame = 0,
   brake = false,
 }: {
   body?: string;
   dark?: string;
+  /** Livery stripe colour. */
+  accent?: string;
+  /** Race number on the wing. */
+  num?: number;
+  /** 0..1: scuffs, a cracked pod, a bent wing, scorch marks. */
+  damage?: number;
   flame?: number; // 0..1 exhaust glow
   brake?: boolean;
 }) {
+  const bent = damage > 0.5 ? Math.min(14, (damage - 0.5) * 28) : 0;
   return (
     <G>
       {/* shadow */}
@@ -287,14 +311,41 @@ export const CarRear = memo(function CarRear({
       <Path d="M-5 -40 L-9 -48 M5 -40 L9 -48" stroke="#1C1C20" strokeWidth={1.4} />
       <Circle cx={-9} cy={-48} r={1.6} fill="#1C1C20" />
       <Circle cx={9} cy={-48} r={1.6} fill="#1C1C20" />
-      {/* rear wing */}
-      <Rect x={-36} y={-50} width={72} height={6} rx={1.5} fill="#1C1C20" />
-      <Rect x={-36} y={-50} width={72} height={2} fill={body} />
+      {/* rear wing (bends when the car is badly hurt) */}
+      <G transform={bent ? `rotate(${bent} -36 -47)` : undefined}>
+        <Rect x={-36} y={-50} width={72} height={6} rx={1.5} fill="#1C1C20" />
+        <Rect x={-36} y={-50} width={72} height={2} fill={accent ?? body} />
+        {num != null ? (
+          <SvgText x={0} y={-45.2} fontSize={5.5} fontWeight="900" fill="#F4F1EC" textAnchor="middle">
+            {String(num)}
+          </SvgText>
+        ) : null}
+        {damage > 0.8 ? null : <Rect x={34} y={-54} width={4} height={22} rx={1} fill={dark} />}
+      </G>
       <Rect x={-38} y={-54} width={4} height={22} rx={1} fill={dark} />
-      <Rect x={34} y={-54} width={4} height={22} rx={1} fill={dark} />
       <Rect x={-2} y={-44} width={4} height={10} fill="#1C1C20" />
+      {/* livery stripe */}
+      {accent ? <Rect x={-4} y={-30} width={8} height={21} fill={accent} opacity={0.9} /> : null}
+      {/* damage: scuffs, a cracked pod, scorch */}
+      {damage > 0.2 ? (
+        <G>
+          <Path d="M-26 -20 l5 -3 l3 4 l4 -2 l1 5 l-7 2 Z" fill="#1C1C20" opacity={0.45} />
+          <Path d="M21 -12 l4 -6 l3 3 l2 -2" stroke="#1C1C20" strokeWidth={1.2} fill="none" opacity={0.7} />
+        </G>
+      ) : null}
+      {damage > 0.45 ? (
+        <G>
+          <Path d="M19 -9 L19 -22 L29 -20 L30 -9 Z" fill="#4A4F57" />
+          <Path d="M20 -20 l3 4 l-2 3 l4 3" stroke="#F4F1EC" strokeWidth={0.8} fill="none" />
+          <Path d="M-14 -27 q6 -4 12 0 q-2 6 -8 6 Z" fill="#1C1C20" opacity={0.55} />
+        </G>
+      ) : null}
+      {damage > 0.75 ? (
+        <Path d="M-10 -31 Q0 -38 10 -31 L8 -26 Q0 -30 -8 -26 Z" fill="#111" opacity={0.75} />
+      ) : null}
       {/* rain light */}
       <Rect x={-4} y={-12} width={8} height={4} rx={1} fill={brake ? "#FF3B2E" : "#6B1F1A"} />
+      {brake ? <Circle cx={0} cy={-10} r={7} fill="#FF3B2E" opacity={0.3} /> : null}
       {/* four exhausts */}
       {[-17, -9, 9, 17].map((x) => (
         <G key={x}>
@@ -310,7 +361,18 @@ export const CarRear = memo(function CarRear({
 });
 
 // ---------------------------------------------------------------- scene
-type RivalLite = { id: number; x: number; y: number; color: string };
+type RivalLite = {
+  id: number;
+  x: number;
+  y: number;
+  color: string;
+  accent?: string;
+  num?: number;
+  hitT?: number;
+  dmg?: number;
+  braking?: boolean;
+  out?: boolean;
+};
 type CrashLite = { id: number; x: number; y: number; t: number };
 
 export type SceneProps = {
@@ -337,6 +399,21 @@ export type SceneProps = {
   water: boolean;
   hairpin: boolean;
   pitLane: boolean;
+  /** ms clock for wobble, smoke and shake. */
+  now?: number;
+  /** 0..1 our car's damage. */
+  damage?: number;
+  /** 0..1 camera shake. */
+  shake?: number;
+  /** 0..1 our car hopping after a hit. */
+  bounce?: number;
+  /** 0..1 slipstream build-up. */
+  slip?: number;
+  fx?: SceneFx[];
+  /** Depth (game y) of the chequered finish line, or null. */
+  finishY?: number | null;
+  /** Last lap: the line gets the FINISH gantry. */
+  finishGantry?: boolean;
 };
 
 const DASH = 50; // world units per dash cycle (1000 / 20)
@@ -452,10 +529,20 @@ export function LandScene(props: SceneProps) {
   trees.sort((a, b) => a.y - b.y);
 
   // --- cars, sorted far to near
-  const cars: { key: string; x: number; p: number; color: string; dark: string; big?: boolean; ghost?: boolean }[] = [];
+  const now = props.now ?? 0;
+  const cars: {
+    key: string;
+    x: number;
+    p: number;
+    color: string;
+    dark: string;
+    big?: boolean;
+    ghost?: boolean;
+    r?: RivalLite;
+  }[] = [];
   for (const r of props.rivals) {
     if (r.y < -0.02 || r.y > 1.2) continue;
-    cars.push({ key: `r${r.id}`, x: r.x, p: depthP(r.y), color: r.color, dark: "#1C1C20" });
+    cars.push({ key: `r${r.id}`, x: r.x, p: depthP(r.y), color: r.color, dark: "#1C1C20", r });
   }
   if (props.grudge) {
     cars.push({ key: "grudge", x: props.grudge.x, p: depthP(props.grudge.y), color: "#7F1D1D", dark: "#450A0A", big: true });
@@ -468,24 +555,48 @@ export function LandScene(props: SceneProps) {
     const k = (v.carW / 100) * Math.min(1.3, v.scaleAt(c.p)) * (c.big ? 1.15 : 0.92);
     // Cars that have been passed slip out of shot instead of filling it.
     const fade = c.p > 0.9 ? Math.max(0, 1 - (c.p - 0.9) / 0.25) : 1;
+    const r = c.r;
+    // A car that was just hit wobbles; a wrecked one spins.
+    const rot = r?.out
+      ? ((now / 3) % 360)
+      : r?.hitT
+        ? Math.sin(now / 28) * r.hitT * 16
+        : 0;
+    const dmg = r?.dmg ?? 0;
     return (
       <G key={c.key} opacity={fade} transform={`translate(${sx(c.x, c.p)} ${sy(c.p)}) scale(${k})`}>
-        <CarRear body={c.color} dark={c.dark} />
+        <G transform={rot ? `rotate(${rot} 0 -20)` : undefined}>
+          <CarRear
+            body={c.color}
+            dark={c.dark}
+            accent={r?.accent}
+            num={r?.num}
+            damage={dmg}
+            brake={!!r?.braking}
+          />
+        </G>
+        {dmg > 0.45 || r?.out ? <Smoke now={now + (r?.id ?? 0) * 137} amount={r?.out ? 1 : dmg} /> : null}
       </G>
     );
   };
 
   const pan = -(carX - 0.5) * w * 0.12 - steer * w * 0.01;
+  const shake = props.shake ?? 0;
+  const shX = shake ? Math.sin(now / 19) * shake * w * 0.012 : 0;
+  const shY = shake ? Math.cos(now / 23) * shake * h * 0.014 : 0;
+  const bounce = props.bounce ?? 0;
   const tilt = props.banking + (props.showPlayer ? -steer * 0.6 : 0);
   const k = v.carW / 100;
   const px = sx(carX, pP);
-  const py = sy(pP) - props.airLift;
+  const py =
+    sy(pP) - props.airLift - Math.abs(Math.sin(bounce * 10)) * bounce * k * 16;
 
   return (
     <Svg width={w} height={h}>
       <G
         transform={
-          tilt ? `rotate(${tilt} ${w / 2} ${h * 0.75})` : undefined
+          `translate(${shX} ${shY})` +
+          (tilt ? ` rotate(${tilt} ${w / 2} ${h * 0.75})` : "")
         }
       >
         <SkyLayer w={w} h={h} pal={pal} pan={Math.round(pan)} />
@@ -517,6 +628,18 @@ export function LandScene(props: SceneProps) {
         <Path d={kerbRed} fill="#C8452F" />
         <Path d={kerbWhite} fill="#F4F1EC" />
         <Path d={dashes} fill="#F4F1EC" opacity={0.92} />
+        {/* rubbered-in racing lines */}
+        {[0.36, 0.64].map((lx) => (
+          <Path
+            key={lx}
+            d={`M${sx(lx - 0.035, 0)} ${hz} L${sx(lx + 0.035, 0)} ${hz} L${sx(lx + 0.035, 1.05)} ${sy(1.05)} L${sx(lx - 0.035, 1.05)} ${sy(1.05)} Z`}
+            fill="#000"
+            opacity={0.07}
+          />
+        ))}
+        {props.finishY != null && props.finishY >= 0 && props.finishY < 1.1 ? (
+          <FinishLine v={v} y={props.finishY} w={w} h={h} gantry={!!props.finishGantry} />
+        ) : null}
         {props.pitLane ? (
           <Path
             d={`M${edge(-1, 0) - 2} ${hz} L${edge(-1, 0) + roadHalf(0) * 0.35} ${hz} L${edge(-1, 1.05) + roadHalf(1.05) * 0.35} ${sy(1.05)} L${edge(-1, 1.05)} ${sy(1.05)} Z`}
@@ -595,9 +718,35 @@ export function LandScene(props: SceneProps) {
             <CarRear body="#86EFAC" dark="#15803D" />
           </G>
         ) : null}
+        {props.showPlayer && (props.slip ?? 0) > 0.25 ? (
+          <G opacity={Math.min(0.7, (props.slip ?? 0) * 0.8)}>
+            {[-34, -18, 18, 34].map((ox, i) => {
+              const ph = ((now / 260 + i * 0.27) % 1);
+              return (
+                <Rect
+                  key={i}
+                  x={px + ox * k}
+                  y={py - (70 - ph * 90) * k}
+                  width={Math.max(1, 1.4 * k)}
+                  height={22 * k}
+                  rx={1}
+                  fill="#FFFFFF"
+                  opacity={1 - ph}
+                />
+              );
+            })}
+          </G>
+        ) : null}
         {props.showPlayer ? (
-          <G opacity={props.invuln ? 0.55 : 1} transform={`translate(${px} ${py}) scale(${k}) rotate(${steer * 3})`}>
-            <CarRear flame={props.boost ? 1 : Math.max(0, speed - 0.6)} brake={props.brake} />
+          <G opacity={props.invuln ? 0.55 : 1} transform={`translate(${px} ${py}) scale(${k}) rotate(${steer * 3 + (bounce ? Math.sin(now / 30) * bounce * 4 : 0)})`}>
+            <CarRear
+              flame={props.boost ? 1 : Math.max(0, speed - 0.6)}
+              brake={props.brake}
+              damage={props.damage ?? 0}
+              accent="#F4F1EC"
+              num={8}
+            />
+            {(props.damage ?? 0) > 0.35 ? <Smoke now={now} amount={props.damage ?? 0} /> : null}
           </G>
         ) : null}
         {near.map(carAt)}
@@ -612,6 +761,73 @@ export function LandScene(props: SceneProps) {
             </G>
           );
         })}
+        {/* sparks from contact */}
+        {(props.fx ?? []).map((f) => {
+          const p = depthP(f.y);
+          const s2 = v.scaleAt(p);
+          const fx = sx(f.x, p);
+          const fy = sy(p) - 14 * s2 * (v.carW / 100);
+          if (f.kind === "pop") {
+            const a = Math.max(0, 1 - f.t / 1.2);
+            return (
+              <SvgText
+                key={`fx${f.id}`}
+                x={fx}
+                y={fy - f.t * h * 0.08}
+                fontSize={Math.max(12, h * 0.05)}
+                fontWeight="900"
+                textAnchor="middle"
+                fill={f.color ?? "#FFFFFF"}
+                stroke="#1C1C20"
+                strokeWidth={0.8}
+                opacity={a}
+              >
+                {f.text ?? ""}
+              </SvgText>
+            );
+          }
+          const a = Math.max(0, 1 - f.t / 0.7);
+          const len = (4 + f.t * 70) * s2 * (v.carW / 100);
+          return (
+            <G key={`fx${f.id}`} opacity={a}>
+              <Circle cx={fx} cy={fy} r={(10 - f.t * 10) * s2 * (v.carW / 100)} fill="#FFF7CC" opacity={0.7} />
+              {Array.from({ length: 9 }).map((_, i) => {
+                const ang = (i / 9) * Math.PI * 2 + f.id;
+                const x2 = fx + Math.cos(ang) * len;
+                const y2 = fy + Math.sin(ang) * len * 0.7 + f.t * f.t * 120 * s2;
+                return (
+                  <Path
+                    key={i}
+                    d={`M${fx + Math.cos(ang) * len * 0.45} ${fy + Math.sin(ang) * len * 0.3} L${x2} ${y2}`}
+                    stroke={i % 3 === 0 ? "#FFFFFF" : i % 3 === 1 ? "#FBBF24" : "#F97316"}
+                    strokeWidth={Math.max(1, 1.6 * s2)}
+                    strokeLinecap="round"
+                  />
+                );
+              })}
+            </G>
+          );
+        })}
+        {/* a car closing from behind: a pulsing marker on its lane */}
+        {[
+          ...props.rivals,
+          ...(props.grudge ? [{ id: -1, x: props.grudge.x, y: props.grudge.y, out: false }] : []),
+        ]
+          .filter((r) => r.y > 0.9 && r.y < 1.35 && !r.out)
+          .map((r) => {
+            const bx = Math.max(16, Math.min(w - 16, sx(r.x, 1)));
+            const a = 0.55 + 0.45 * Math.abs(Math.sin(now / 140));
+            return (
+              <G key={`bh${r.id}`} opacity={a}>
+                <Path
+                  d={`M${bx - 13} ${h - 6} L${bx} ${h - 22} L${bx + 13} ${h - 6} Z`}
+                  fill="#F59E0B"
+                  stroke="#1C1C20"
+                  strokeWidth={1.2}
+                />
+              </G>
+            );
+          })}
         {/* speed rush at the screen edges */}
         {speed > 0.75 ? (
           <G opacity={Math.min(0.5, (speed - 0.75) * 1.4)}>
@@ -640,6 +856,94 @@ function Tree({ x, y, s, id, pal, h }: { x: number; y: number; s: number; id: nu
       <Rect x={x - r * 0.12} y={y - r * 1.5} width={r * 0.24} height={r * 1.5} fill={pal.fence} />
       <Circle cx={x} cy={y - r * 1.85} r={r} fill={pal.tree} />
       <Circle cx={x - r * 0.35} cy={y - r * 2.05} r={r * 0.6} fill={pal.treeLight} />
+    </G>
+  );
+}
+
+/** Grey smoke curling up from a damaged car, in CarRear's own units. */
+function Smoke({ now, amount }: { now: number; amount: number }) {
+  const dark = amount > 0.8;
+  return (
+    <G>
+      {[0, 1, 2, 3, 4].map((i) => {
+        const ph = ((now / 900 + i / 5) % 1);
+        const x = Math.sin(i * 2.3 + ph * 3) * 10 + ph * 8;
+        const y = -34 - ph * 70;
+        const r = 6 + ph * 18;
+        return (
+          <Circle
+            key={i}
+            cx={x}
+            cy={y}
+            r={r}
+            fill={dark ? "#3A3A40" : "#9CA3AF"}
+            opacity={(1 - ph) * Math.min(0.55, amount * 0.6)}
+          />
+        );
+      })}
+      {dark ? (
+        <G opacity={0.6 + 0.4 * Math.abs(Math.sin(now / 70))}>
+          <Path d="M-6 -30 Q-3 -44 0 -36 Q3 -46 6 -30 Z" fill="#F97316" />
+          <Path d="M-3 -30 Q0 -38 3 -30 Z" fill="#FDE68A" />
+        </G>
+      ) : null}
+    </G>
+  );
+}
+
+/** Chequered finish line across the road with a gantry above it. */
+function FinishLine({
+  v,
+  y,
+  w,
+  h,
+  gantry,
+}: {
+  v: View;
+  y: number;
+  w: number;
+  h: number;
+  gantry: boolean;
+}) {
+  const p = depthP(y);
+  const n = 14;
+  const left = v.sx(0.14, p) - v.roadHalf(p) * 0.06;
+  const right = v.sx(0.86, p) + v.roadHalf(p) * 0.06;
+  const cw = (right - left) / n;
+  const bh = Math.max(1.5, h * 0.022 * p * 1.4);
+  const yy = v.sy(p);
+  const sq: ReactNode[] = [];
+  for (let row = 0; row < 2; row++) {
+    for (let i = 0; i < n; i++) {
+      if ((i + row) % 2) continue;
+      sq.push(
+        <Rect key={`${row}-${i}`} x={left + i * cw} y={yy - bh * (2 - row)} width={cw} height={bh} fill="#111" />,
+      );
+    }
+  }
+  const postH = h * 0.2 * (0.15 + p * 1.1);
+  const s = v.scaleAt(p);
+  return (
+    <G>
+      <Rect x={left} y={yy - bh * 2} width={right - left} height={bh * 2} fill="#F4F1EC" />
+      {sq}
+      {gantry ? (
+        <G>
+      <Rect x={left - 3 * s} y={yy - postH} width={Math.max(1.5, 4 * s)} height={postH} fill="#2B2522" />
+      <Rect x={right} y={yy - postH} width={Math.max(1.5, 4 * s)} height={postH} fill="#2B2522" />
+      <Rect x={left} y={yy - postH} width={right - left} height={Math.max(4, postH * 0.18)} fill="#C8452F" />
+      <SvgText
+        x={w / 2 + (left + right - w) / 2}
+        y={yy - postH + Math.max(4, postH * 0.18) * 0.78}
+        fontSize={Math.max(5, postH * 0.14)}
+        fontWeight="900"
+        fill="#F4F1EC"
+        textAnchor="middle"
+      >
+        FINISH
+      </SvgText>
+        </G>
+      ) : null}
     </G>
   );
 }
