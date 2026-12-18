@@ -571,7 +571,8 @@ export const InnardsConsole = forwardRef<MGCGameRef, InnardsConsoleProps>(functi
       const g = ev.accelerationIncludingGravity;
       if (!g) return;
       const a = readAngles(g);
-      const tr = shapeTilt(-wrapAngle(a.roll - neutral.roll) / full);
+      // Turn the phone clockwise = steer right (see commit 948ba65).
+      const tr = shapeTilt(wrapAngle(a.roll - neutral.roll) / full);
       const tp = shapeTilt(-wrapAngle(a.pitch - neutral.pitch) / (full * 0.9));
       r += (tr - r) * TILT_SMOOTH;
       p += (tp - p) * TILT_SMOOTH;
