@@ -130,7 +130,7 @@ export const AIR_LEVELS: readonly AirLevelSpec[] = [
     skyTop: "#0F172A",
     skyMid: "#1E293B",
     skyBottom: "#334155",
-    sprites: { bird: 2.5 },
+    sprites: { bird: 1.3 },
     intro: "Auto-repair in progress. Flock inbound! Climb away.",
   },
   {
@@ -143,7 +143,7 @@ export const AIR_LEVELS: readonly AirLevelSpec[] = [
     skyTop: "#0F172A",
     skyMid: "#1E1B4B",
     skyBottom: "#312E81",
-    sprites: { drone: 0.6, tracer: 1.3 },
+    sprites: { drone: 0.45, tracer: 0.8 },
     intro: "Bandit six o'clock, closing. Weapons free, evade.",
   },
   {
@@ -156,7 +156,7 @@ export const AIR_LEVELS: readonly AirLevelSpec[] = [
     skyTop: "#0B1120",
     skyMid: "#1E1B4B",
     skyBottom: "#4C1D95",
-    sprites: { drone: 1.1, tracer: 2 },
+    sprites: { drone: 0.7, tracer: 1.2 },
     intro: "Second bandit. Declare mayday, head for base.",
   },
   {
@@ -169,7 +169,7 @@ export const AIR_LEVELS: readonly AirLevelSpec[] = [
     skyTop: "#000000",
     skyMid: "#1E1B4B",
     skyBottom: "#7C2D12",
-    sprites: { drone: 2.5, tracer: 3 },
+    sprites: { drone: 1.2, tracer: 1.6 },
     intro: "Swarm inbound. Fly for your life — every second scores.",
   },
   {

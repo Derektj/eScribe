@@ -51,11 +51,13 @@ import CockpitView from "./cockpit-view";
 import JetHero from "./jet-hero";
 import ThrottleFloorBrief from "@/src/games/common/throttle-floor-brief";
 import { AirScene } from "./scenery";
+import HazardLayer from "./hazards";
 import {
   airEvent,
   onAirAction,
   publishAir,
   readAirInput,
+  jetWidth,
   readSkyTravel,
   setAirLive,
   setThrottle,
@@ -78,7 +80,7 @@ import {
 const LEVEL_DURATION = 22;       // seconds per level before auto-advance
 const TAKEOFF_SEC = 5;           // L1 roll duration
 const COORD_WINDOW_SEC = 5;      // L2 coord-lock prompt window
-const INVULN_SEC = 1.0;
+const INVULN_SEC = 1.5;
 
 // Ground / wall graze scoring windows
 const GRAZE_GROUND_NEAR = 0.18;  // altitude below this pays bonus in L3
@@ -426,6 +428,10 @@ export default function AirCanvas({
   const smBankRef = useRef(0);
   const rollDegRef = useRef(0);
   const vxRef = useRef(0);
+  // Console mode: the jet climbs and dives on screen with the stick,
+  // so anything flying across her path can be dodged over or under.
+  const planeYRef = useRef(0.5);
+  const vyRef = useRef(0);
   const vsRef = useRef(0);
   const lastAltRef = useRef(0.3);
   const hitAtRef = useRef(0);
@@ -514,6 +520,8 @@ export default function AirCanvas({
     airspeedRef.current = externalHud ? 0.7 : 0;
     headingRef.current = externalHud ? 270 : 0;
     planeXRef.current = 0.5;
+    planeYRef.current = 0.5;
+    vyRef.current = 0;
     smPitchRef.current = 0;
     smBankRef.current = 0;
     rollDegRef.current = 0;
@@ -689,6 +697,7 @@ export default function AirCanvas({
   const lastTimeRef = useRef<number>(0);
   const frameRef = useRef(0);
   const skyTravelRef = useRef(0);
+  const skyDtRef = useRef(1 / 60);
 
   useEffect(() => {
     const loop = (ts: number) => {
@@ -702,8 +711,12 @@ export default function AirCanvas({
         tickGame(dt);
       }
       if (externalHud && !held && !entranceHold.current) {
-        flightTimeRef.current += dt;
-        skyTravelRef.current += dt * 0.32 * (0.5 + airspeedRef.current);
+        // Smoothed frame time for the sky: one late frame no longer
+        // jerks every cloud forward, so the flow stays silky.
+        skyDtRef.current += (dt - skyDtRef.current) * 0.2;
+        const sdt = skyDtRef.current;
+        flightTimeRef.current += sdt;
+        skyTravelRef.current += sdt * 0.32 * (0.5 + airspeedRef.current);
       } else if (externalHud && entranceHold.current) {
         skyTravelRef.current = readSkyTravel();
       }
@@ -864,6 +877,15 @@ export default function AirCanvas({
       vxRef.current += (vxTarget - vxRef.current) * (1 - Math.exp(-dt / 0.22));
       headingRef.current = (headingRef.current + b * 50 * dt) % 360;
       if (headingRef.current < 0) headingRef.current += 360;
+      // Pitch moves the jet up and down the screen (nose up = up).
+      // L12 keeps her in the lower band, under the final's drones.
+      const yMin = n === 12 ? 0.45 : 0.24;
+      const yMax = n === 12 ? 0.74 : 0.76;
+      const vyTarget = -ctrl.pitch * 0.55;
+      vyRef.current += (vyTarget - vyRef.current) * (1 - Math.exp(-dt / 0.2));
+      const ny = planeYRef.current + vyRef.current * dt;
+      if (ny < yMin || ny > yMax) vyRef.current *= 0.5;
+      planeYRef.current = Math.max(yMin, Math.min(yMax, ny));
       const xEdge = 0.16; // keeps the bigger jet clear of the side controls
       const nx = planeXRef.current + vxRef.current * dt;
       if (nx < xEdge || nx > 1 - xEdge) vxRef.current *= 0.5;
@@ -989,6 +1011,13 @@ export default function AirCanvas({
     levelRef.current = next;
     levelElapsedRef.current = 0;
     if (externalHud) airEvent("level");
+    // Ground crew patch between phases: one life back (cap 3), so a
+    // rough phase doesn't doom the rest of the sortie. L12 has its
+    // own gear-check bonus below.
+    if (next !== 12 && livesRef.current < 3) {
+      livesRef.current += 1;
+      setTimeout(() => setWarning("AIRFRAME PATCHED · +1 LIFE"), 1200);
+    }
     invulnUntilRef.current = ts() + INVULN_SEC * 1000;
     // Clear leftover sprites from the previous level so an L9
     // drone doesn't ram the writer on L10, an L11 tracer doesn't
@@ -1193,6 +1222,11 @@ export default function AirCanvas({
         }
         if (graze < 0.02) {
           hitPlayer("Canyon wall strike.");
+          // Glance off the rock back into the canyon, not into it again.
+          const fromLeft = distL < distR;
+          planeXRef.current = fromLeft ? 0.27 : 0.73;
+          vxRef.current = fromLeft ? 0.35 : -0.35;
+          rollDegRef.current *= -0.4;
         }
         break;
       }
@@ -1232,8 +1266,12 @@ export default function AirCanvas({
           setWarning("BIRD STRIKE — ENGINE DEGRADED");
           beeps.play("alert");
           voice.say("l6_bird_strike", { once: true });
-          // Spawn a burst of birds
-          for (let i = 0; i < 6; i++) spawnBird();
+          // Spawn a burst of birds, strung out so there is a way through.
+          for (let i = 0; i < 6; i++) {
+            spawnBird();
+            const b = birdsRef.current[birdsRef.current.length - 1];
+            if (b) b.x += i * 0.14;
+          }
         }
         // Slow engine auto-repair
         engineHealthRef.current = Math.min(1, engineHealthRef.current + 0.015 * dt);
@@ -1282,8 +1320,8 @@ export default function AirCanvas({
         touchStat(9, (st) => {
           st.secondsSurvived = Math.round(swarmTimeRef.current);
         });
-        maybeSpawnDrone((spec.sprites?.drone ?? 2.5) + Math.min(2, l9ElapsedRef.current / 8), dt);
-        maybeFireTracers((spec.sprites?.tracer ?? 3) + Math.min(3, l9ElapsedRef.current / 6), dt);
+        maybeSpawnDrone((spec.sprites?.drone ?? 1.2) + Math.min(0.9, l9ElapsedRef.current / 12), dt);
+        maybeFireTracers((spec.sprites?.tracer ?? 1.6) + Math.min(1.4, l9ElapsedRef.current / 8), dt);
         break;
       }
       case 10: {
@@ -1663,8 +1701,8 @@ export default function AirCanvas({
   const spawnBird = () => {
     birdsRef.current.push({
       id: nextSpriteId.current++,
-      x: 1.1,
-      y: 0.2 + Math.random() * 0.5,
+      x: externalHud ? 1.25 : 1.1,
+      y: externalHud ? 0.16 + Math.random() * 0.68 : 0.2 + Math.random() * 0.5,
       vx: -0.3 - Math.random() * 0.25,
       size: 6 + Math.random() * 6,
     });
@@ -1686,7 +1724,7 @@ export default function AirCanvas({
     const next: Bird[] = [];
     for (const b of birdsRef.current) {
       const nx = b.x + b.vx * dt;
-      if (nx > -0.1) next.push({ ...b, x: nx });
+      if (nx > -0.15) next.push({ ...b, x: nx });
     }
     birdsRef.current = next;
   };
@@ -1695,7 +1733,7 @@ export default function AirCanvas({
     const fromLeft = Math.random() < 0.3;
     dronesRef.current.push({
       id: nextSpriteId.current++,
-      x: fromLeft ? -0.1 : 1.1,
+      x: fromLeft ? (externalHud ? -0.25 : -0.1) : externalHud ? 1.25 : 1.1,
       y: 0.2 + Math.random() * 0.6,
       vx: fromLeft ? 0.2 + Math.random() * 0.15 : -(0.22 + Math.random() * 0.15),
       vy: (Math.random() - 0.5) * 0.08,
@@ -1725,7 +1763,7 @@ export default function AirCanvas({
     for (const d of dronesRef.current) {
       const nx = d.x + d.vx * dt;
       const ny = Math.max(yMin, Math.min(yMax, d.y + d.vy * dt));
-      if (nx > -0.15 && nx < 1.15) next.push({ ...d, x: nx, y: ny });
+      if (nx > -0.3 && nx < 1.3) next.push({ ...d, x: nx, y: ny });
       else if (d.alive) dronesEvadedRef.current += 1;
     }
     dronesRef.current = next;
@@ -1737,15 +1775,20 @@ export default function AirCanvas({
     speedMax: number = 1.0,
   ) => {
     // Fire from a random drone; if none, from a canyon-wall origin
-    const src = dronesRef.current[Math.floor(Math.random() * dronesRef.current.length)];
+    // Only drones on screen open fire (never one still out of view).
+    const shooters = dronesRef.current.filter((d) => d.x > 0.04 && d.x < 0.96);
+    const src = shooters[Math.floor(Math.random() * shooters.length)];
     const fromX = src?.x ?? (Math.random() < 0.5 ? 1.1 : -0.1);
     const fromY = src?.y ?? 0.3 + Math.random() * 0.4;
     const dx = planeXRef.current - fromX;
-    const dy = 0.5 - fromY;
+    const dy = (externalHud ? planeYRef.current : 0.5) - fromY;
     const m = Math.hypot(dx, dy) || 1;
-    const jitterX = (Math.random() - 0.5) * aimJitter;
-    const jitterY = (Math.random() - 0.5) * aimJitter * 0.5;
-    const spd = speedMin + Math.random() * Math.max(0, speedMax - speedMin);
+    const jit = aimJitter + (externalHud ? 0.2 : 0);
+    const jitterX = (Math.random() - 0.5) * jit;
+    const jitterY = (Math.random() - 0.5) * jit * 0.5;
+    // Console mode: rounds fly slower and scatter a little, so a
+    // pilot who keeps moving is rarely hit.
+    const spd = (speedMin + Math.random() * Math.max(0, speedMax - speedMin)) * (externalHud ? 0.62 : 1);
     tracersRef.current.push({
       id: nextSpriteId.current++,
       x: fromX,
@@ -1785,15 +1828,25 @@ export default function AirCanvas({
   };
 
   // ---- Collisions ------------------------------------------------ //
-  const planePx = () => ({ x: planeXRef.current * box.w, y: box.h * 0.5 });
-  const checkCollisions = (n: number, spec: ReturnType<typeof airLevel>) => {
+  const planePx = () => ({ x: planeXRef.current * box.w, y: box.h * (externalHud ? planeYRef.current : 0.5) });
+  // Console mode draws hazards bigger, to sit next to the big jet.
+  const hazardScale = () => (externalHud ? Math.max(1.6, jetWidth(box.w, box.h) / 110) : 1);
+  // Console mode: an elliptical hitbox a little inside the jet's
+  // outline, so a hit always looks like a hit and a near miss is a miss.
+  const hits = (px: number, py: number, r: number) => {
     const p = planePx();
+    if (!externalHud) return Math.hypot(px - p.x, py - p.y) < PLANE_RADIUS + r;
+    const jw = jetWidth(box.w, box.h);
+    const dx = (px - p.x) / (jw * 0.3 + r);
+    const dy = (py - p.y) / (jw * 0.12 + r);
+    return dx * dx + dy * dy < 1;
+  };
+  const checkCollisions = (n: number, spec: ReturnType<typeof airLevel>) => {
     // Birds
     for (const b of birdsRef.current) {
       const bx = b.x * box.w;
       const by = b.y * box.h;
-      const d = Math.hypot(bx - p.x, by - p.y);
-      if (d < PLANE_RADIUS + b.size * 0.4) {
+      if (hits(bx, by, b.size * 0.4 * hazardScale())) {
         hitPlayer("Bird strike.");
         birdsRef.current = birdsRef.current.filter((x) => x.id !== b.id);
         return;
@@ -1803,7 +1856,7 @@ export default function AirCanvas({
     for (const d of dronesRef.current) {
       const dx = d.x * box.w;
       const dy = d.y * box.h;
-      if (Math.hypot(dx - p.x, dy - p.y) < PLANE_RADIUS + 12) {
+      if (hits(dx, dy, 12 * hazardScale())) {
         hitPlayer("Drone rammed the airframe.");
         dronesRef.current = dronesRef.current.filter((x) => x.id !== d.id);
         return;
@@ -1813,7 +1866,7 @@ export default function AirCanvas({
     for (const t of tracersRef.current) {
       const tx = t.x * box.w;
       const ty = t.y * box.h;
-      if (Math.hypot(tx - p.x, ty - p.y) < PLANE_RADIUS + 4) {
+      if (hits(tx, ty, 3)) {
         hitPlayer("Tracer hit.");
         tracersRef.current = tracersRef.current.filter((x) => x.id !== t.id);
         return;
@@ -1972,6 +2025,7 @@ export default function AirCanvas({
           shake={Math.max(0, 1 - (ts() - hitAtRef.current) / 450) * 9}
           speed={airspeedRef.current}
           planeX={planeXRef.current}
+          planeY={planeYRef.current}
           showJet={exteriorView}
           thrust={Math.max(0.3, readAirInput().throttle)}
           blink={blink}
@@ -2086,7 +2140,7 @@ export default function AirCanvas({
             // around the horizon line (box.h * 0.5). Flip sign so
             // flying too high pushes corridor below the plane.
             const diff = altitudeRef.current - l12CorridorAltRef.current;
-            const corridorCy = box.h * 0.5 + diff * box.h * 0.7;
+            const corridorCy = box.h * (externalHud ? planeYRef.current : 0.5) + diff * box.h * 0.7;
             const bandH = halfW * 2 * box.h * 0.7;
             const topY = corridorCy - bandH / 2;
             const botY = corridorCy + bandH / 2;
@@ -2144,40 +2198,54 @@ export default function AirCanvas({
           </G>
         ) : null}
 
-        {/* Bird sprites */}
-        {birdsRef.current.map((b) => (
-          <Polygon
-            key={`b-${b.id}`}
-            points={`${b.x * box.w},${b.y * box.h} ${b.x * box.w - b.size},${b.y * box.h - b.size * 0.4} ${b.x * box.w + b.size * 0.3},${b.y * box.h + b.size * 0.3}`}
-            fill="#0F172A"
+        {externalHud ? (
+          <HazardLayer
+            w={box.w}
+            h={box.h}
+            k={hazardScale()}
+            t={flightTimeRef.current}
+            birds={birdsRef.current}
+            drones={dronesRef.current}
+            tracers={tracersRef.current}
           />
-        ))}
+        ) : (
+          <G>
+            {/* Bird sprites */}
+            {birdsRef.current.map((b) => (
+              <Polygon
+                key={`b-${b.id}`}
+                points={`${b.x * box.w},${b.y * box.h} ${b.x * box.w - b.size},${b.y * box.h - b.size * 0.4} ${b.x * box.w + b.size * 0.3},${b.y * box.h + b.size * 0.3}`}
+                fill="#0F172A"
+              />
+            ))}
 
-        {/* Drone sprites */}
-        {dronesRef.current.map((d) => (
-          <G key={`d-${d.id}`}>
-            <Circle
-              cx={d.x * box.w}
-              cy={d.y * box.h}
-              r={10}
-              fill="#1F2937"
-              stroke="#DC2626"
-              strokeWidth={1.2}
-            />
-            <Circle cx={d.x * box.w} cy={d.y * box.h} r={3} fill="#DC2626" />
+            {/* Drone sprites */}
+            {dronesRef.current.map((d) => (
+              <G key={`d-${d.id}`}>
+                <Circle
+                  cx={d.x * box.w}
+                  cy={d.y * box.h}
+                  r={10}
+                  fill="#1F2937"
+                  stroke="#DC2626"
+                  strokeWidth={1.2}
+                />
+                <Circle cx={d.x * box.w} cy={d.y * box.h} r={3} fill="#DC2626" />
+              </G>
+            ))}
+
+            {/* Tracers */}
+            {tracersRef.current.map((t) => (
+              <Circle
+                key={`t-${t.id}`}
+                cx={t.x * box.w}
+                cy={t.y * box.h}
+                r={2.5}
+                fill="#FBBF24"
+              />
+            ))}
           </G>
-        ))}
-
-        {/* Tracers */}
-        {tracersRef.current.map((t) => (
-          <Circle
-            key={`t-${t.id}`}
-            cx={t.x * box.w}
-            cy={t.y * box.h}
-            r={2.5}
-            fill="#FBBF24"
-          />
-        ))}
+        )}
 
         {/* Plane marker — rendered only in exterior view; cockpit
             hides it behind the dashboard */}
