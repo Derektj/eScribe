@@ -20,6 +20,7 @@ import { AirConsole } from "@/src/games/air/hud/air-console";
 import { InnardsConsole } from "@/src/games/innards/tunnel/innards-console";
 import { HighSeasConsole } from "@/src/games/high-seas/race/high-seas-console";
 import { UnderwaterConsole } from "@/src/games/underwater/dive/underwater-console";
+import { BBGConsole } from "@/src/games/bonus/night/bbg-console";
 import { go } from "@/src/games/salihub/nav";
 import Feather from "@react-native-vector-icons/feather";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -345,6 +346,29 @@ export default function SaliPlayScreen() {
           onRestart={isMission ? () => startMission(run.mission.n) : undefined}
           onMissions={isMission ? toMissions : undefined}
         />
+      ) : game.slug === "bonus" ? (
+        // Baby Basha Germ: Officer BB's night watch through the house,
+        // with the 2:14 AM wake-up as its entrance (see
+        // src/games/bonus/night/). One room = three levels.
+        <BBGConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 12}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          mission={isMission ? run.mission : undefined}
+          onMissionEnd={onMissionEnd}
+          onControlChange={setCtrl}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        />
       ) : (
         <MGCConsole
           key={`${gameSlug}-${run.key}`}
@@ -489,7 +513,8 @@ export default function SaliPlayScreen() {
       ) : game.slug === "air" ? null /* the takeoff is Air's entrance (AirConsole) */ : game.slug ===
         "innards" ? null /* the hospital intro is Innards' entrance (InnardsConsole) */ : game.slug ===
         "high-seas" ? null /* the race rules card and start lights are High Seas' entrance */ : game.slug ===
-        "underwater" ? null /* the ship-side launch is Underwater's entrance (UnderwaterConsole) */ : (
+        "underwater" ? null /* the ship-side launch is Underwater's entrance (UnderwaterConsole) */ : game.slug ===
+        "bonus" ? null /* the 2:14 AM wake-up is Baby Basha Germ's entrance (BBGConsole) */ : (
         <PlayEntrance
           key={`entrance-${run.key}`}
           slug={game.slug}
