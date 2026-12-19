@@ -757,10 +757,11 @@ export const HighSeasConsole = forwardRef<MGCGameRef, HighSeasConsoleProps>(func
   const sl = insets.left, sr = insets.right, st = insets.top, sb = insets.bottom;
   const wheelD = compact ? 118 : 150;
   const sonarD = compact ? 84 : 104;
-  // The approved capsule is 200 px (150 when short). Its caption must
-  // clear the sonar above it, so it shrinks on short screens.
+  // The approved capsule is 200 px (150 when short). Its caption sits
+  // above the value bubble's highest point and must clear the sonar,
+  // so the capsule shrinks on short screens.
   const sonarBottom = (compact ? 58 : 66) + st + 30 + 6 + sonarD;
-  const thrH = Math.round(Math.max(104, Math.min(compact ? 150 : 200, H - 62 - sb - sonarBottom - 26)));
+  const thrH = Math.round(Math.max(104, Math.min(compact ? 150 : 200, H - 62 - sb - sonarBottom - 44)));
   const rel = relOf(level);
   const label = levelLabel ? levelLabel(level) : `LEG ${String(leg).padStart(2, "0")} · LEVEL ${rel} OF ${span}`;
   const passed = marks.filter((x) => x === 1).length;
@@ -924,7 +925,7 @@ export const HighSeasConsole = forwardRef<MGCGameRef, HighSeasConsoleProps>(func
                 </Text>
               </GlassPill>
               <View style={{ position: "absolute", right: 34 + sr, bottom: 62 + sb, alignItems: "center" }}>
-                <Text allowFontScaling={false} style={[styles.cap, ff(F.semi), { marginBottom: 6 }]}>
+                <Text allowFontScaling={false} style={[styles.cap, ff(F.semi), { marginBottom: 24 }]}>
                   Throttle
                 </Text>
                 <Throttle value={thr} pct={thrPct} height={thrH} disabled={paused} onChange={setThrottle} ff={ff} />
