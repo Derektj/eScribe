@@ -1,34 +1,48 @@
-// Font preview rendered as a PNG by the backend.
+// Font preview drawn on the phone in the real font.
 //
-// WHY A SERVER-RENDERED IMAGE?
-// On Expo Go Android, `Font.loadAsync({ uri })` is unreliable — the
-// font registers but React Native's text layout engine keeps using
-// the system fallback. Rather than depend on that quirk resolving
-// itself in a dev/production build, we hand the typography job to
-// Pillow on the backend and the device just downloads a PNG.
-//
-// The image is cached by the HTTP layer for 30 days so repeat views
-// are instant.
+// This used to be a PNG rendered by the MEE server, because Expo Go
+// on Android could not show runtime-loaded fonts. Store builds can,
+// and MEE has no server any more, so the preview is plain text set in
+// the family once it has loaded (fonts ship inside the app).
 
-import { Image, StyleSheet, View, type ImageStyle, type StyleProp } from "react-native";
-import { useMemo } from "react";
+import { useEffect, useState } from "react";
+import { StyleSheet, Text, View, type ImageStyle, type StyleProp } from "react-native";
 
+import { isFontLoaded, loadGoogleFont } from "@/src/lib/font-loader";
 import { useTheme } from "@/src/theme";
 
 interface Props {
   family: string;
   /** Text to render. Default is the family name plus a glyph showcase. */
   text?: string;
-  /** Point height of the component. Width is derived unless given. */
+  /** Point height of the component. */
   height?: number;
   width?: number;
   /** On-glyph text size in points, defaults to ~height * 0.72. */
   fontSize?: number;
-  /** Override foreground / background hex colors. */
+  /** Override foreground / background colors. */
   fg?: string;
   bg?: string;
   style?: StyleProp<ImageStyle>;
   testID?: string;
+}
+
+export function useFontReady(family: string): boolean {
+  // Remembers which family finished loading; a new family starts
+  // "not ready" until its own load resolves.
+  const [loadedFamily, setLoadedFamily] = useState<string | null>(null);
+  const already = isFontLoaded(family);
+  useEffect(() => {
+    if (already) return;
+    let alive = true;
+    loadGoogleFont(family).then((ok) => {
+      if (alive && ok) setLoadedFamily(family);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [family, already]);
+  return already || loadedFamily === family;
 }
 
 export function FontPreviewImage({
@@ -43,48 +57,42 @@ export function FontPreviewImage({
   testID,
 }: Props) {
   const { colors } = useTheme();
+  const ready = useFontReady(family);
 
   const displayText = text ?? `${family} — Aa Gg Qq Rr &`;
   const resolvedHeight = Math.max(32, Math.round(height));
   const resolvedWidth = Math.max(80, Math.round(width ?? 640));
   const resolvedFontSize = Math.round(fontSize ?? resolvedHeight * 0.72);
-  const resolvedFg = fg ?? colors.onSurface;
-  // Backend renders RGB only, so "transparent" isn't possible. We
-  // default to the row's surface color so the image blends in.
-  const resolvedBg = bg ?? colors.surface;
-
-  const uri = useMemo(() => {
-    const base = process.env.EXPO_PUBLIC_BACKEND_URL ?? "";
-    const params = new URLSearchParams({
-      family,
-      text: displayText,
-      size: String(resolvedFontSize),
-      width: String(resolvedWidth),
-      height: String(resolvedHeight),
-      fg: resolvedFg,
-      bg: resolvedBg,
-    });
-    return `${base}/api/fonts/preview.png?${params.toString()}`;
-  }, [family, displayText, resolvedFontSize, resolvedWidth, resolvedHeight, resolvedFg, resolvedBg]);
 
   return (
     <View
-      style={[{ width: resolvedWidth, height: resolvedHeight }]}
+      style={[
+        styles.box,
+        { width: resolvedWidth, height: resolvedHeight, backgroundColor: bg ?? "transparent" },
+        style as object,
+      ]}
       testID={testID ?? `font-preview-${family}`}
     >
-      <Image
-        source={{ uri }}
-        resizeMode="contain"
-        style={[styles.img, { width: resolvedWidth, height: resolvedHeight }, style]}
-        // Image defaults to a cached fetch — once the PNG arrives it
-        // stays in the device image cache across sessions.
-      />
+      <Text
+        numberOfLines={1}
+        allowFontScaling={false}
+        style={{
+          color: fg ?? colors.onSurface,
+          fontSize: resolvedFontSize,
+          fontFamily: ready ? family : undefined,
+          opacity: ready ? 1 : 0.45,
+          paddingHorizontal: 8,
+        }}
+      >
+        {displayText}
+      </Text>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  img: {
-    backgroundColor: "transparent",
+  box: {
+    justifyContent: "center",
+    overflow: "hidden",
   },
 });

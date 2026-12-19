@@ -13,7 +13,6 @@
 //   5. In `purchaseTier` call `Purchases.purchasePackage(pkg)` — the
 //      "mock unlock" branch below is only reached in dev preview.
 
-import { api } from "./api";
 import { storage } from "@/src/utils/storage";
 
 export { TIER_ORDER } from "./tier";
@@ -31,7 +30,6 @@ export const TIER_INFO: Record<Tier, { name: string; priceUSD: number | null; pr
 const PAID_TIER_KEY = "iap.paid_tier";
 const TRIAL_TIER_KEY = "iap.trial_tier";
 const TRIAL_STARTED_KEY = "iap.trial_started";
-const DEVICE_ID_KEY = "device.id";
 // "Active tier" override — set when a writer who owns multiple
 // versions (e.g. Carpet) wants to preview the app as if they were
 // on a lower tier (Blueprint/Author/Studio). Purely cosmetic: the
@@ -43,16 +41,6 @@ const ACTIVE_TIER_KEY = "iap.active_tier_override";
 // Blueprint tier: 10-day trial. Upgrade tiers (author/studio/carpet):
 // same 10-day gift so writers can genuinely stress-test them.
 const TRIAL_MS = 10 * 24 * 60 * 60 * 1000; // 10 days
-
-async function getOrCreateDeviceId(): Promise<string> {
-  const existing = await storage.getItem<string>(DEVICE_ID_KEY, "");
-  if (existing) return existing;
-  const gen =
-    (globalThis.crypto as any)?.randomUUID?.() ??
-    `d_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  await storage.setItem(DEVICE_ID_KEY, gen);
-  return gen;
-}
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
@@ -93,7 +81,6 @@ async function setStoredActiveTier(t: Tier | null): Promise<void> {
 
 // Shared trial lookup state (see getActiveTrial).
 const TRIAL_CACHE_MS = 60_000;
-const TRIAL_REMOTE_TIMEOUT_MS = 4_000;
 let trialCache: { at: number; value: { tier: Tier; endsAt: number } | null } | null = null;
 let trialInFlight: Promise<{ tier: Tier; endsAt: number } | null> | null = null;
 
@@ -111,28 +98,7 @@ async function readLocalTrial(): Promise<{ tier: Tier; endsAt: number } | null> 
 }
 
 async function resolveActiveTrial(): Promise<{ tier: Tier; endsAt: number } | null> {
-  // Prefer server truth so trials survive reinstall. Fall back to local
-  // (in case the network is down, slow, or the endpoint isn't reachable).
-  try {
-    const deviceId = await getOrCreateDeviceId();
-    const remote = await Promise.race([
-      api.getMyTrial(deviceId),
-      new Promise<"timeout">((resolve) =>
-        setTimeout(() => resolve("timeout"), TRIAL_REMOTE_TIMEOUT_MS),
-      ),
-    ]);
-    if (remote && remote !== "timeout") {
-      const started = new Date(remote.started_at).getTime();
-      const ends = started + TRIAL_MS;
-      // Cache locally too.
-      await storage.setItem(TRIAL_TIER_KEY, remote.tier);
-      await storage.setItem(TRIAL_STARTED_KEY, started);
-      if (Date.now() > ends) return null;
-      return { tier: remote.tier as Tier, endsAt: ends };
-    }
-  } catch {
-    // fall through to local cache
-  }
+  // MEE has no server: the trial lives on the phone only.
   return readLocalTrial();
 }
 
@@ -178,32 +144,18 @@ export const iap = {
   },
 
   // Kick off the 10-day trial of a specific tier. Only allowed once per
-  // device per tier (server-side); the local flag is a mirror.
+  // phone; the flag lives on the phone.
   async startTrial(tier: Tier): Promise<{ ok: boolean; reason?: string; endsAt?: number }> {
     if (!TIER_ORDER.includes(tier)) return { ok: false, reason: "invalid_tier" };
-    const deviceId = await getOrCreateDeviceId();
-    try {
-      const resp = await api.startTrial(deviceId, tier);
-      const started = new Date(resp.started_at).getTime();
-      await storage.setItem(TRIAL_TIER_KEY, resp.tier);
-      await storage.setItem(TRIAL_STARTED_KEY, started);
-      invalidateTrialCache();
-      emit();
-      if (resp.already_used && resp.tier !== tier) {
-        return { ok: false, reason: "already_used" };
-      }
-      return { ok: !resp.already_used, reason: resp.already_used ? "already_used" : undefined, endsAt: started + TRIAL_MS };
-    } catch {
-      // Server unavailable — fall back to local trial so preview still works.
-      const existing = await storage.getItem<string>(TRIAL_TIER_KEY, "");
-      if (existing) return { ok: false, reason: "already_used" };
-      const now = Date.now();
-      await storage.setItem(TRIAL_TIER_KEY, tier);
-      await storage.setItem(TRIAL_STARTED_KEY, now);
-      invalidateTrialCache();
-      emit();
-      return { ok: true, endsAt: now + TRIAL_MS };
-    }
+    // One trial per phone: if a trial was ever started, it's used.
+    const existing = await storage.getItem<string>(TRIAL_TIER_KEY, "");
+    if (existing) return { ok: false, reason: "already_used" };
+    const now = Date.now();
+    await storage.setItem(TRIAL_TIER_KEY, tier);
+    await storage.setItem(TRIAL_STARTED_KEY, now);
+    invalidateTrialCache();
+    emit();
+    return { ok: true, endsAt: now + TRIAL_MS };
   },
 
   async isTrialAvailable(): Promise<boolean> {
