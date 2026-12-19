@@ -873,6 +873,14 @@ export default function SalihubScreen() {
                 {chipEl}
                 {spinEl}
                 {picksEl}
+                {/* Landscape phones are always "compact", which used to
+                    hide this row and leave only the small ribbon button
+                    in the header. Show the full row beside the wheel. */}
+                <EliteRow
+                  unlocked={elu.unlocks.length}
+                  waiting={unusedEluCount}
+                  onPress={() => setDebriefOpen(true)}
+                />
                 <ScrollCue onPress={scrollToMore} />
               </View>
             </View>
