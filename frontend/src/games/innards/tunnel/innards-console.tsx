@@ -1130,7 +1130,11 @@ class StickCtl {
       dy /= m;
     }
     const shape = (v: number) => Math.sign(v) * Math.pow(Math.abs(v), 1.25);
-    this.onMove(shape(dx), shape(dy));
+    // stretch the round pad onto a square so diagonals reach the corners too
+    const mm = Math.min(1, Math.hypot(dx, dy));
+    const big = Math.max(Math.abs(dx), Math.abs(dy));
+    const sq = big > 1e-4 ? mm / big : 0;
+    this.onMove(shape(Math.max(-1, Math.min(1, dx * sq))), shape(Math.max(-1, Math.min(1, dy * sq))));
     this.knob.setValue({ x: dx, y: dy });
     const edge = m >= 0.98;
     if (edge && !this.edge) hapticSelection();

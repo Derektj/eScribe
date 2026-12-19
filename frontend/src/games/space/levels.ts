@@ -78,9 +78,10 @@ export const LEVELS: readonly LevelSpec[] = [
     blurb: "Low orbit. Get a feel for the controls — and lock your way home.",
     startThrottle: 0.35,
     scoreRate: 2,
-    skyTop: "#050017",
-    skyMid: "#0B0236",
-    skyBottom: "#1A0944",
+    // Same deep navy the launch climb ends on, so orbit follows on.
+    skyTop: "#04061A",
+    skyMid: "#060A26",
+    skyBottom: "#0B1038",
     sprites: { inkwell: 1.1 },
     intro: "Orbit acquired. Try PITCH, BANK, THROTTLE. Lock Earth's coords within 15 s — ignore it and it will go fatal later.",
   },

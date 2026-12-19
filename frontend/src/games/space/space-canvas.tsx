@@ -49,8 +49,10 @@ import {
 import Svg, {
   Circle,
   Defs,
+  Ellipse,
   G,
   LinearGradient,
+  Path,
   Polygon,
   RadialGradient,
   Rect,
@@ -73,13 +75,26 @@ import ThrottleFloorBrief from "@/src/games/common/throttle-floor-brief";
 import type { Mission } from "@/src/games/salihub/missions/data";
 import { useEntranceActive } from "@/src/games/salihub/transition/entrance";
 import CreatureSprite from "./creature-sprite";
+import { STAGES, STAGE_CARD_SEC } from "./space-stages";
 import { clamp, clamp01, pseudo, nowSeconds } from "./space-math";
 
 // New-HUD steering feel: screen fractions per second at full stick,
 // and how fast the rocket eases into that speed (per second).
-const STICK_SPEED_X = 0.85;
-const STICK_SPEED_Y = 0.9;
-const STICK_EASE = 9;
+// Flight model (new HUD): top speeds in screen fractions per second,
+// thrust and brake in screen fractions per second squared, a small
+// dead zone, a response curve, and the box the rocket flies in
+// (kept clear of the pad and throttle) with a soft edge cushion.
+const FLY_MAX_X = 0.78;
+const FLY_MAX_Y = 0.75;
+const FLY_ACCEL = 3.6;
+const FLY_BRAKE = 6.0;
+const FLY_DEAD = 0.06;
+const FLY_CURVE = 1.45;
+const FLY_X_MIN = 0.2;
+const FLY_X_MAX = 0.8;
+const FLY_Y_MIN = 0.2;
+const FLY_Y_MAX = 0.82;
+const FLY_CUSHION = 0.06;
 import { styles } from "./space-canvas.styles";
 import type { Sprite, Burst, Creature } from "./space-types";
 import {
@@ -1621,22 +1636,54 @@ export default function SpaceCanvas({
     // perceptible lag between flicking pitch and the icon moving;
     // at this rate a short joystick nudge feels direct.
     if (externalHud) {
-      // Analog stick model: the stick sets the rocket's speed, the
-      // rocket eases into that speed (no jumps), and letting go
-      // glides it to a stop where it is. Kept inside the HUD-free
-      // middle of the screen so it never hides under a control.
-      const k = clamp01(dt * STICK_EASE);
-      velYRef.current += (-c.pitch * STICK_SPEED_Y - velYRef.current) * k;
-      velXRef.current += (c.bank * STICK_SPEED_X - velXRef.current) * k;
-      const ny = shipYRef.current + velYRef.current * dt;
-      const nx = shipXRef.current + velXRef.current * dt;
-      shipYRef.current = clamp(0.2, ny, 0.8);
-      shipXRef.current = clamp(0.24, nx, 0.78);
-      if (shipYRef.current !== ny) velYRef.current = 0;
-      if (shipXRef.current !== nx) velXRef.current = 0;
-      // Lean into the turn (and a touch of nose with climb).
-      const targetRot = (velXRef.current / STICK_SPEED_X) * 24;
-      shipRotRef.current += (targetRot - shipRotRef.current) * clamp01(dt * 12);
+      // Flight model. The stick (pad or tilt) asks for a velocity;
+      // thrusters accelerate the rocket toward it with a capped force,
+      // so it has a little weight. Let go and the retro thrusters
+      // brake it to a stop where it is. A response curve keeps small
+      // inputs fine for threading gaps and full input fast for
+      // dodging. Near the edges a soft cushion slows it instead of
+      // a hard wall.
+      let ix = c.bank;
+      let iy = -c.pitch;
+      const mag = Math.hypot(ix, iy);
+      if (mag < FLY_DEAD) {
+        ix = 0;
+        iy = 0;
+      } else {
+        const m = Math.min(1, (mag - FLY_DEAD) / (1 - FLY_DEAD));
+        const curved = Math.pow(m, FLY_CURVE) / mag;
+        ix *= curved;
+        iy *= curved;
+      }
+      const tvx = ix * FLY_MAX_X;
+      const tvy = iy * FLY_MAX_Y;
+      const steer = (v: number, target: number) => {
+        // Braking (input released or reversing) is stronger than
+        // speeding up, which is what makes a stop feel crisp.
+        const braking = target === 0 || Math.sign(target) !== Math.sign(v);
+        const rate = braking ? FLY_BRAKE : FLY_ACCEL;
+        const dv = target - v;
+        const maxStep = rate * dt;
+        return v + clamp(-maxStep, dv, maxStep);
+      };
+      velXRef.current = steer(velXRef.current, tvx);
+      velYRef.current = steer(velYRef.current, tvy);
+      // Soft cushion at the edges of the flying box.
+      const cushion = (pos: number, v: number, lo: number, hi: number) => {
+        if (pos < lo + FLY_CUSHION && v < 0)
+          return v * clamp01((pos - lo) / FLY_CUSHION);
+        if (pos > hi - FLY_CUSHION && v > 0)
+          return v * clamp01((hi - pos) / FLY_CUSHION);
+        return v;
+      };
+      velXRef.current = cushion(shipXRef.current, velXRef.current, FLY_X_MIN, FLY_X_MAX);
+      velYRef.current = cushion(shipYRef.current, velYRef.current, FLY_Y_MIN, FLY_Y_MAX);
+      shipXRef.current = clamp(FLY_X_MIN, shipXRef.current + velXRef.current * dt, FLY_X_MAX);
+      shipYRef.current = clamp(FLY_Y_MIN, shipYRef.current + velYRef.current * dt, FLY_Y_MAX);
+      // Bank into sideways motion, like a real craft leaning on its
+      // thrusters.
+      const targetRot = (velXRef.current / FLY_MAX_X) * 22;
+      shipRotRef.current += (targetRot - shipRotRef.current) * clamp01(dt * 10);
     } else {
       const targetY = 0.5 - c.pitch * 0.5;
       shipYRef.current += (targetY - shipYRef.current) * clamp01(dt * 20);
@@ -1888,6 +1935,8 @@ export default function SpaceCanvas({
   }
 
   function tickQuasarBursts() {
+    // First volley waits for the level's opening breath.
+    if (levelTimerRef.current < LEVEL_GRACE_SEC) return;
     if (elapsedRef.current >= quasarTimerRef.current) {
       // Spawn a cluster of projectiles from the upper-right glow.
       for (let i = 0; i < QUASAR_PROJECTILES_PER_BURST; i++) {
@@ -2785,6 +2834,27 @@ export default function SpaceCanvas({
       >
         <Svg width={W} height={H} pointerEvents="none">
           <Defs>
+            {/* Ship art, shared look with the launch scene */}
+            <LinearGradient id="spBody" x1="0" x2="1" y1="0" y2="0">
+              <Stop offset="0" stopColor="#B9C0EE" />
+              <Stop offset="0.45" stopColor="#FFFFFF" />
+              <Stop offset="1" stopColor="#9AA3DA" />
+            </LinearGradient>
+            <LinearGradient id="spNose" x1="0" x2="1" y1="0" y2="0">
+              <Stop offset="0" stopColor="#5B43D9" />
+              <Stop offset="0.5" stopColor="#7B61FF" />
+              <Stop offset="1" stopColor="#4A35B8" />
+            </LinearGradient>
+            <LinearGradient id="spBell" x1="0" x2="1" y1="0" y2="0">
+              <Stop offset="0" stopColor="#2A2F55" />
+              <Stop offset="0.5" stopColor="#59608F" />
+              <Stop offset="1" stopColor="#23284A" />
+            </LinearGradient>
+            <RadialGradient id="spEarth" cx="50%" cy="0%" rx="70%" ry="60%">
+              <Stop offset="0" stopColor="#3B5BDB" />
+              <Stop offset="0.5" stopColor="#1C2B8F" />
+              <Stop offset="1" stopColor="#0B1250" />
+            </RadialGradient>
             <LinearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
               <Stop offset="0" stopColor={spec.skyTop} />
               <Stop offset="0.5" stopColor={spec.skyMid} />
@@ -3910,27 +3980,46 @@ export default function SpaceCanvas({
             {(spec.theme === "launch" || spec.theme === "earth-orbit") &&
             !(phase === "launch" && launchProgressRef.current < 0.9) ? (
               <G>
-                <Rect
-                  x={0}
-                  y={H * 0.55}
-                  width={W}
-                  height={H * 0.6}
-                  fill="url(#earth)"
+                {/* Earth's limb: the same curve the launch climb ends
+                    on (top at 78% of the height, radius 0.8 x width),
+                    so the hand-off into orbit is seamless. */}
+                <Circle
+                  cx={W * 0.5}
+                  cy={H * 0.78 + W * 0.8}
+                  r={W * 0.8 + 14}
+                  fill="#8EA2FF"
+                  opacity={0.08}
                 />
                 <Circle
-                  cx={W * 0.3}
-                  cy={H * 0.9}
-                  r={14}
-                  fill="#15803D"
-                  opacity={0.6}
+                  cx={W * 0.5}
+                  cy={H * 0.78 + W * 0.8}
+                  r={W * 0.8 + 5}
+                  fill="#8EA2FF"
+                  opacity={0.12}
                 />
                 <Circle
-                  cx={W * 0.7}
-                  cy={H * 0.95}
-                  r={22}
-                  fill="#15803D"
-                  opacity={0.55}
+                  cx={W * 0.5}
+                  cy={H * 0.78 + W * 0.8}
+                  r={W * 0.8}
+                  fill="url(#spEarth)"
+                  stroke="#8EA2FF"
+                  strokeWidth={2}
                 />
+                {/* Faint cloud bands drifting along the limb */}
+                {[0, 1, 2].map((k) => {
+                  const x = (((elapsedRef.current * 0.012 + k * 0.37) % 1) * 1.4 - 0.2) * W;
+                  return (
+                    <Ellipse
+                      key={`cl-${k}`}
+                      cx={x}
+                      cy={H * 0.78 + 14 + k * 9 + Math.pow((x - W / 2) / W, 2) * W * 0.62}
+                      rx={W * 0.09}
+                      ry={3 + k}
+                      fill="#E0E7FF"
+                      opacity={0.14}
+                    />
+                  );
+                })}
               </G>
             ) : null}
 
@@ -4373,176 +4462,119 @@ export default function SpaceCanvas({
                 opacity={shipOpacity}
                 transform={`translate(${shipX},${shipY}) rotate(${shipRotRef.current})`}
               >
-                {/* --- Thrust flame trail (grows with throttle) --- */}
                 {(() => {
+                  // Same rocket as the launch scene (violet nose and
+                  // fins, white body, porthole), so the hand-off from
+                  // the climb into play reads as one ship.
                   const thr = Math.max(0, Math.min(1, ctrl?.throttle ?? 0));
-                  if (thr < 0.06) return null;
-                  // Flicker amplitude + length driven by throttle.
-                  const flick = 1 + Math.sin(elapsedRef.current * 30) * 0.1;
-                  const len = 18 + thr * 42 * flick;
-                  const w = 7 + thr * 3;
+                  const st = externalHud ? readStick() : { pitch: 0, bank: 0 };
+                  const push = Math.max(0, st.pitch);
+                  const t = elapsedRef.current;
+                  const lives = livesRef.current;
+                  // A hurt engine sputters.
+                  const sputter =
+                    lives <= 1 ? 0.75 + 0.25 * Math.abs(Math.sin(t * 23)) : 1;
+                  const flick = 1 + Math.sin(t * 31) * 0.08 + Math.sin(t * 57) * 0.05;
+                  const len = (14 + thr * 30 + push * 16) * flick * sputter;
+                  const fw = 5.5 + thr * 2;
+                  const NZ = 26; // nozzle exit, px below the ship centre
+                  const side = st.bank;
                   return (
                     <G>
+                      {/* Engine glow */}
+                      <Circle cx={0} cy={NZ + 4} r={10 + thr * 6} fill="#F97316" opacity={0.18} />
+                      {/* Flame: outer, mid, core */}
                       <Polygon
-                        points={`-${w * 1.2},16 ${w * 1.2},16 0,${16 + len * 1.15}`}
+                        points={`${-fw},${NZ} ${fw},${NZ} ${fw * 0.35},${NZ + len * 0.7} 0,${NZ + len * 1.1} ${-fw * 0.35},${NZ + len * 0.7}`}
                         fill="#F97316"
-                        opacity={0.85}
+                        opacity={0.8}
                       />
                       <Polygon
-                        points={`-${w * 0.7},16 ${w * 0.7},16 0,${16 + len * 0.85}`}
+                        points={`${-fw * 0.62},${NZ} ${fw * 0.62},${NZ} 0,${NZ + len * 0.78}`}
                         fill="#FDE68A"
                         opacity={0.95}
                       />
                       <Polygon
-                        points={`-${w * 0.35},16 ${w * 0.35},16 0,${16 + len * 0.55}`}
+                        points={`${-fw * 0.3},${NZ} ${fw * 0.3},${NZ} 0,${NZ + len * 0.42}`}
                         fill="#FFFFFF"
-                        opacity={0.95}
                       />
+                      {/* Side thrusters puff opposite the way you steer */}
+                      {Math.abs(side) > 0.25 ? (
+                        <G opacity={Math.min(1, (Math.abs(side) - 0.25) * 2)}>
+                          <Circle
+                            cx={side > 0 ? -9 - Math.abs(Math.sin(t * 40)) * 3 : 9 + Math.abs(Math.sin(t * 40)) * 3}
+                            cy={-6}
+                            r={2.6}
+                            fill="#E0E7FF"
+                            opacity={0.8}
+                          />
+                          <Circle
+                            cx={side > 0 ? -13 : 13}
+                            cy={-5}
+                            r={1.8}
+                            fill="#E0E7FF"
+                            opacity={0.45}
+                          />
+                        </G>
+                      ) : null}
+                      {/* Rocket art, scaled from the launch scene's 60x190 */}
+                      <G transform="scale(0.3) translate(-30,-100)">
+                        <Polygon points="14,120 2,172 14,166" fill="url(#spNose)" />
+                        <Polygon points="46,120 58,172 46,166" fill="url(#spNose)" />
+                        <Path
+                          d="M30 4 C44 26 47 58 46 168 H14 C13 58 16 26 30 4 Z"
+                          fill="url(#spBody)"
+                        />
+                        <Path
+                          d="M30 4 C40 18 44 34 45 46 H15 C16 34 20 18 30 4 Z"
+                          fill="url(#spNose)"
+                        />
+                        <Rect x={14} y={98} width={32} height={5} fill="#3A4590" opacity={0.85} />
+                        <Rect x={14} y={150} width={32} height={4} fill="#3A4590" opacity={0.7} />
+                        <Circle cx={30} cy={70} r={8.5} fill="#0D1440" stroke="#A897FF" strokeWidth={3} />
+                        <Circle cx={27.5} cy={67.5} r={2.4} fill="#FFFFFF" opacity={0.7} />
+                        <Path d="M28.5 132 H31.5 L32.5 170 H27.5 Z" fill="#4A35B8" />
+                        <Path d="M20 168 H40 L44 184 H16 Z" fill="url(#spBell)" />
+                        {/* Damage: scorch after the first hit... */}
+                        {lives <= 2 ? (
+                          <G>
+                            <Circle cx={22} cy={118} r={9} fill="#1F2937" opacity={0.55} />
+                            <Path d="M17 112 L24 120 L19 126" stroke="#111827" strokeWidth={2} fill="none" />
+                          </G>
+                        ) : null}
+                        {/* ...and a torn panel after the second. */}
+                        {lives <= 1 ? (
+                          <G>
+                            <Circle cx={38} cy={84} r={8} fill="#1F2937" opacity={0.6} />
+                            <Path d="M34 78 L42 86 L36 92 L41 97" stroke="#111827" strokeWidth={2} fill="none" />
+                          </G>
+                        ) : null}
+                      </G>
+                      {/* Smoke trail and sparks when damaged */}
+                      {lives <= 2
+                        ? [0, 1, 2].map((k) => {
+                            const ph = (t * 1.6 + k / 3) % 1;
+                            return (
+                              <Circle
+                                key={`smoke-${k}`}
+                                cx={-3 + Math.sin((t + k) * 3) * 2 + ph * 4}
+                                cy={6 + ph * 30}
+                                r={2.5 + ph * 5}
+                                fill="#6B7280"
+                                opacity={(1 - ph) * (lives <= 1 ? 0.55 : 0.35)}
+                              />
+                            );
+                          })
+                        : null}
+                      {lives <= 1 && Math.sin(t * 17) > 0.6 ? (
+                        <G>
+                          <Circle cx={4} cy={-6} r={1.6} fill="#FDE68A" />
+                          <Circle cx={7} cy={-9} r={1} fill="#FFFFFF" />
+                        </G>
+                      ) : null}
                     </G>
                   );
                 })()}
-
-                {/* --- Rocket body (pristine shape) --- */}
-                {livesRef.current > 0 ? (
-                  <G>
-                    {/* Fins (base) */}
-                    <Polygon
-                      points="-11,8 -19,18 -8,14"
-                      fill="#7C3AED"
-                      stroke="#2D1B69"
-                      strokeWidth={1}
-                    />
-                    <Polygon
-                      points="11,8 19,18 8,14"
-                      fill="#7C3AED"
-                      stroke="#2D1B69"
-                      strokeWidth={1}
-                    />
-                    {/* Fuselage */}
-                    <Polygon
-                      points="-8,-20 8,-20 10,10 -10,10"
-                      fill="#E5E7EB"
-                      stroke="#64748B"
-                      strokeWidth={1.2}
-                    />
-                    {/* Nose cone */}
-                    <Polygon
-                      points="-8,-20 8,-20 0,-32"
-                      fill="#F97316"
-                      stroke="#9A3412"
-                      strokeWidth={1.2}
-                    />
-                    {/* Cockpit window */}
-                    <Circle
-                      cx={0}
-                      cy={-10}
-                      r={4}
-                      fill="#67E8F9"
-                      stroke="#0F172A"
-                      strokeWidth={1}
-                    />
-                    <Circle cx={-1.2} cy={-11.2} r={1.1} fill="#F0F9FF" />
-                    {/* Belt detail */}
-                    <Rect x={-10} y={-2} width={20} height={2} fill="#9CA3AF" />
-
-                    {/* --- 1st-bite damage (lives = 2): back-left
-                            third chewed out + O2 bubbles trailing --- */}
-                    {livesRef.current <= 2 ? (
-                      <G>
-                        {/* Bite polygon on back-left third */}
-                        <Polygon
-                          points="-10,4 -2,6 -5,10 -10,10"
-                          fill="#0F0023"
-                        />
-                        <Polygon
-                          points="-11,5 -3,7 -4,9 -10,9"
-                          fill="none"
-                          stroke="#1C1917"
-                          strokeWidth={0.8}
-                        />
-                        {/* O2 bubbles trail — use `elapsedRef` to drift
-                            them backwards and fade */}
-                        {[0, 1, 2, 3].map((i) => {
-                          const t = (elapsedRef.current * 1.4 + i * 0.3) % 1;
-                          return (
-                            <Circle
-                              key={`o2-${i}`}
-                              cx={-8 - t * 6}
-                              cy={10 + t * 28}
-                              r={2.3 + t * 1.8}
-                              fill="#67E8F9"
-                              opacity={0.65 * (1 - t)}
-                              stroke="#22D3EE"
-                              strokeWidth={0.6}
-                            />
-                          );
-                        })}
-                      </G>
-                    ) : null}
-
-                    {/* --- 2nd-bite damage (lives = 1): add mid-right
-                            chunk + grey smoke trail --- */}
-                    {livesRef.current <= 1 ? (
-                      <G>
-                        <Polygon points="10,-6 4,-4 8,2 10,2" fill="#0F0023" />
-                        <Polygon
-                          points="11,-5 5,-3 7,1 10,1"
-                          fill="none"
-                          stroke="#1C1917"
-                          strokeWidth={0.8}
-                        />
-                        {/* Grey smoke puffs */}
-                        {[0, 1, 2, 3, 4].map((i) => {
-                          const t = (elapsedRef.current * 1.1 + i * 0.22) % 1;
-                          return (
-                            <Circle
-                              key={`sm-${i}`}
-                              cx={9 + t * 4}
-                              cy={-3 + t * 34}
-                              r={3 + t * 4}
-                              fill="#64748B"
-                              opacity={0.55 * (1 - t)}
-                            />
-                          );
-                        })}
-                      </G>
-                    ) : null}
-                  </G>
-                ) : (
-                  /* --- Lives = 0 → explosion animation --- */
-                  <G>
-                    {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
-                      const ang = (i / 8) * Math.PI * 2;
-                      const t = Math.min(
-                        1,
-                        (elapsedRef.current - (lastHitAtRef.current || 0)) * 2,
-                      );
-                      const dist = t * 42;
-                      return (
-                        <Circle
-                          key={`ex-${i}`}
-                          cx={Math.cos(ang) * dist}
-                          cy={Math.sin(ang) * dist}
-                          r={6 + t * 10}
-                          fill={i % 2 === 0 ? "#F97316" : "#FDE68A"}
-                          opacity={Math.max(0, 1 - t)}
-                        />
-                      );
-                    })}
-                    <Circle
-                      cx={0}
-                      cy={0}
-                      r={10}
-                      fill="#FFFFFF"
-                      opacity={Math.max(
-                        0,
-                        1 -
-                          (elapsedRef.current - (lastHitAtRef.current || 0)) *
-                            3,
-                      )}
-                    />
-                  </G>
-                )}
               </G>
             ) : null}
 
@@ -4995,6 +5027,43 @@ export default function SpaceCanvas({
           to z-order quirks between react-native-svg and the cockpit
           canopy. Kept intentionally empty here so future additions
           to the overlay are easy to spot. */}
+
+      {/* Stage card (new HUD) — the level's goal and how to do it,
+          for the first few seconds of every level. */}
+      {externalHud &&
+      phase === "play" &&
+      !gameOver &&
+      !crashRef.current &&
+      !lifeLoss &&
+      STAGES[levelN] &&
+      levelTimerRef.current < STAGE_CARD_SEC ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.stageCard,
+            {
+              opacity: Math.min(
+                1,
+                levelTimerRef.current * 4,
+                (STAGE_CARD_SEC - levelTimerRef.current) / 0.6,
+              ),
+              transform: [
+                { translateY: Math.max(0, 1 - levelTimerRef.current * 4) * -8 },
+              ],
+            },
+          ]}
+        >
+          <Text allowFontScaling={false} style={styles.stageEyebrow}>
+            {`LEVEL ${levelN} · ${levelSpec(levelN).name.toUpperCase()}`}
+          </Text>
+          <Text allowFontScaling={false} style={styles.stageGoal}>
+            {STAGES[levelN].goal}
+          </Text>
+          <Text allowFontScaling={false} style={styles.stageHow}>
+            {STAGES[levelN].how}
+          </Text>
+        </View>
+      ) : null}
 
       {/* Level-start flash — pulses "LEVEL N" three times centre-screen
           whenever a new level begins (or the writer jumps via +/-).

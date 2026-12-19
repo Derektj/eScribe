@@ -310,8 +310,9 @@
     // steering: ease the tunnel centre toward the stick
     var bendX = Math.sin(S.fwd * 0.21) * 0.085 * L.bend;
     var bendY = Math.cos(S.fwd * 0.17 + 1.3) * 0.05 * L.bend;
-    var tx = -S.input.x * 0.27 + bendX;
-    var ty = S.input.y * 0.17 + bendY;
+    // reach: the capsule sits low, so steering up travels further than down
+    var tx = -S.input.x * 0.34 + bendX;
+    var ty = S.input.y * (S.input.y < 0 ? 0.36 : 0.2) + bendY;
     var k = 1 - Math.exp(-dt * 5.5);
     var ox = S.steer.x;
     S.steer.x += (tx - S.steer.x) * k;
@@ -341,10 +342,19 @@
       if (!s || s.rel < 0.22 || o.z > gone + 2) { S.objs.splice(i, 1); continue; }
       if (S.phase !== "play" || s.rad < 0.026) continue;
       // the capsule lies sideways: twice as wide as tall
-      var dx = s.x - VESSEL.x, dy = s.y - VESSEL.y;
+      // swept test: fast objects jump far between frames near the lens,
+      // so check the whole path since the last frame, not just this point
+      var qx = s.x, qy = s.y;
+      if (o.lx != null) {
+        var sx = s.x - o.lx, sy = s.y - o.ly, l2 = sx * sx + sy * sy;
+        var tt = l2 > 1e-9 ? clamp(((VESSEL.x - o.lx) * sx + (VESSEL.y - o.ly) * sy) / l2, 0, 1) : 1;
+        qx = o.lx + sx * tt; qy = o.ly + sy * tt;
+      }
+      o.lx = s.x; o.ly = s.y;
+      var dx = qx - VESSEL.x, dy = qy - VESSEL.y;
       var ex = Math.max(0, Math.abs(dx) - 0.04);
       var dist = Math.sqrt(ex * ex + dy * dy);
-      if (dist < s.rad * 0.82 + hitR) {
+      if (dist < Math.min(s.rad, 0.12) * 0.82 + hitR) {
         if (o.kind === "n") {
           burst(s.x, s.y, "61,242,192", 14);
           S.objs.splice(i, 1);
