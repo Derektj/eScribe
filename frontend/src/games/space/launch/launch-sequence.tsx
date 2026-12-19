@@ -23,6 +23,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 import { LinearGradient } from "expo-linear-gradient";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { Checklist, KitProvider, SkipPill, StagePill, StatsBar, THEMES, Toast, useKitFonts } from "@/src/games/salihub/console-kit/kit";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Animated,
@@ -76,7 +79,7 @@ const T = {
 };
 const OUT_MS = 520;
 
-const CHECKS = ["FUEL", "SYSTEMS", "GUIDANCE", "GO FOR LAUNCH"];
+const CHECKS = ["Fuel loaded", "Systems green", "Guidance locked", "Go for launch"];
 
 // Fixed star field (seeded so it never jumps between renders).
 function makeStars(n: number) {
@@ -296,6 +299,8 @@ type Stage = "hold" | "run" | "out" | "done";
 export function SpaceLaunch({ accent }: { accent: string }) {
   const { width: W, height: H } = useWindowDimensions();
   const reduce = useReduceMotion();
+  const ff = useKitFonts();
+  const insets = useSafeAreaInsets();
   const landscape = W > H;
   const [stage, setStage] = useState<Stage>("hold");
   const [checks, setChecks] = useState(0);
@@ -603,6 +608,7 @@ export function SpaceLaunch({ accent }: { accent: string }) {
   const showSkip = seen && stage === "run";
 
   return (
+    <KitProvider theme={THEMES.space}>
     <Animated.View
       style={[StyleSheet.absoluteFill, styles.layer, { opacity: out }]}
     >
@@ -937,53 +943,38 @@ export function SpaceLaunch({ accent }: { accent: string }) {
             { opacity: Animated.multiply(fadeIn, hudOut) },
           ]}
         >
-          <View
-            style={[
-              styles.checks,
-              { left: Math.max(48, W * 0.06), top: H * 0.3 },
-            ]}
-          >
-            {CHECKS.map((c, i) => {
-              const ok = i < checks;
-              return (
-                <View key={c} style={[styles.ck, { opacity: ok ? 1 : 0.42 }]}>
-                  <View style={[styles.ckDot, ok && styles.ckDotOn]}>
-                    <Text
-                      style={[styles.ckTick, { color: ok ? "#06231A" : MUTE }]}
-                    >
-                      ✓
-                    </Text>
-                  </View>
-                  <Text
-                    allowFontScaling={false}
-                    style={[styles.ckText, { color: ok ? INK : MUTE }]}
-                  >
-                    {c}
-                  </Text>
-                </View>
-              );
-            })}
+          <View style={[styles.stageWrap, { top: 10 + insets.top }]}>
+            <StagePill
+              ff={ff}
+              text={count != null ? "T-MINUS" : checks >= CHECKS.length ? "GO FOR LAUNCH" : "PRE-LAUNCH CHECK"}
+            />
           </View>
-          <View
-            style={[
-              styles.title,
-              { right: Math.max(40, W * 0.05), top: H * 0.07 },
-            ]}
-          >
-            <Text allowFontScaling={false} style={styles.titleSmall}>
-              SALI STATION · PAD 07
-            </Text>
-            <Text allowFontScaling={false} style={styles.titleBig}>
-              Ready for launch
-            </Text>
+          <Checklist
+            ff={ff}
+            title="SALI STATION · PAD 07"
+            items={CHECKS}
+            done={checks}
+            style={{ right: 14 + insets.right, top: 66 + insets.top }}
+          />
+          <View style={[styles.stageWrap, { bottom: 14 + insets.bottom }]}>
+            <Toast
+              ff={ff}
+              text={
+                count != null
+                  ? "Main engines igniting. Hold on, Sali."
+                  : checks >= CHECKS.length
+                    ? "All systems go. Clearing the tower arms."
+                    : "Sali's strapped in. Running the pre-launch check."
+              }
+            />
           </View>
           {count != null ? (
             <Animated.View
               style={[
                 styles.countBox,
                 {
-                  right: Math.max(48, W * 0.07),
-                  top: H * 0.32,
+                  right: 240 + insets.right,
+                  top: H * 0.3,
                   opacity: countOp,
                   transform: [{ scale: countPop }],
                 },
@@ -1009,31 +1000,36 @@ export function SpaceLaunch({ accent }: { accent: string }) {
         {alt != null ? (
           <View
             pointerEvents="none"
-            style={[styles.telemetry, { bottom: H * 0.06 }]}
+            style={[styles.stageWrap, { top: 10 + insets.top }]}
           >
-            <Text allowFontScaling={false} style={styles.telText}>
-              ALT <Text style={styles.telVal}>{alt.toFixed(1)} km</Text>
-              {"   ·   "}VEL{" "}
-              <Text style={styles.telVal}>{Math.round(alt * 38 + 40)} m/s</Text>
-            </Text>
+            <StagePill ff={ff} text="LIFT-OFF · ASCENT" />
+          </View>
+        ) : null}
+        {alt != null ? (
+          <View
+            pointerEvents="none"
+            style={[styles.stageWrap, { bottom: 14 + insets.bottom }]}
+          >
+            <StatsBar
+              ff={ff}
+              items={[
+                { label: "ALTITUDE", value: alt.toFixed(1), unit: "km" },
+                { label: "VELOCITY", value: `${Math.round(alt * 38 + 40)}`, unit: "m/s" },
+              ]}
+            />
           </View>
         ) : null}
 
-        {showSkip ? (
-          <Text
-            allowFontScaling={false}
-            style={[
-              styles.skip,
-              { right: Math.max(40, W * 0.05), bottom: H * 0.06 },
-            ]}
-          >
-            Tap to skip
-          </Text>
+        {stage === "run" ? (
+          <View style={{ position: "absolute", right: 14 + insets.right, top: 10 + insets.top }}>
+            <SkipPill ff={ff} onPress={skip} testID="space-skip" label={showSkip ? "Skip" : "Skip"} />
+          </View>
         ) : null}
       </Pressable>
       {/* the accent is kept for API parity with the other entrances */}
       <View style={{ display: "none", backgroundColor: accent }} />
     </Animated.View>
+    </KitProvider>
   );
 }
 
@@ -1095,6 +1091,7 @@ const styles = StyleSheet.create({
     fontWeight: "700",
   },
   telemetry: { position: "absolute", left: 0, right: 0, alignItems: "center" },
+  stageWrap: { position: "absolute", left: 0, right: 0, alignItems: "center" },
   telText: { fontSize: 11, letterSpacing: 1.6, color: MUTE, fontWeight: "600" },
   telVal: { color: INK, fontSize: 13, letterSpacing: 0, fontWeight: "700" },
   skip: { position: "absolute", fontSize: 11, color: MUTE, letterSpacing: 1.2 },
