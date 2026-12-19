@@ -32,7 +32,6 @@ import {
   ActivityIndicator,
   Linking,
   Modal,
-  PixelRatio,
   Platform,
   Pressable,
   ScrollView,
@@ -66,6 +65,7 @@ import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/src/components/app-header";
+import { useFontReady } from "@/src/components/font-preview-image";
 import { EditorScrollRail, type RailHeading } from "@/src/components/editor/editor-scroll-rail";
 import { PaperArt } from "@/src/components/paper-art";
 import { Paywall } from "@/src/components/paywall";
@@ -169,31 +169,8 @@ function tap() {
   if (Platform.OS !== "web") Haptics.selectionAsync().catch(() => {});
 }
 
-// Previews are fetched at the screen's real pixel density (up to 3x) so
-// the letters stay crisp on a Retina phone. The server caps its sizes,
-// so very large previews get a slightly lower density.
-function previewScale(size: number, width: number, height: number) {
-  return Math.max(1, Math.min(3, PixelRatio.get(), 1600 / width, 400 / height, 200 / size));
-}
-// The server draws its text 16 image-pixels from the left edge.
-const SERVER_PAD = 16;
 // Where previews start on screen, in points (lines up with card text).
 const TEXT_X = 14;
-
-function previewUri(family: string, text: string, size: number, width: number, height: number, fg: string, bg: string) {
-  const base = process.env.EXPO_PUBLIC_BACKEND_URL ?? "";
-  const k = previewScale(size, width, height);
-  const params = new URLSearchParams({
-    family,
-    text,
-    size: String(Math.round(size * k)),
-    width: String(Math.round(width * k)),
-    height: String(Math.round(height * k)),
-    fg,
-    bg,
-  });
-  return `${base}/api/fonts/preview.png?${params.toString()}`;
-}
 
 function licenceLabel(code: string) {
   if (code === "APACHE") return "Apache";
@@ -793,10 +770,9 @@ function Squish({
   );
 }
 
-/**
- * A server-drawn line of text in `family`, faded in over a plain-text
- * placeholder so the slot is never empty while the image travels.
- */
+// One line of sample text set in the font itself. Fonts ship inside
+// the app, so this shows the real letters with no internet. Until the
+// family has loaded, the line shows in the system font, dimmed.
 const FontLine = memo(function FontLine({
   family,
   text,
@@ -804,7 +780,6 @@ const FontLine = memo(function FontLine({
   width,
   height,
   fg = INK,
-  bg = CARD_BG,
   placeholderColor,
   placeholderSize,
 }: {
@@ -818,76 +793,27 @@ const FontLine = memo(function FontLine({
   placeholderColor: string;
   placeholderSize?: number;
 }) {
-  const uri = useMemo(() => previewUri(family, text, size, width, height, fg, bg), [family, text, size, width, height, fg, bg]);
-  // Keyed by the image address so a new font starts from a clean slate.
+  const ready = useFontReady(family);
   return (
-    <FontLineImage
-      key={uri}
-      uri={uri}
-      scale={previewScale(size, width, height)}
-      text={text}
-      size={size}
-      width={width}
-      height={height}
-      placeholderColor={placeholderColor}
-      placeholderSize={placeholderSize}
-    />
+    <View style={{ width, height, overflow: "hidden", justifyContent: "center" }}>
+      <Text
+        style={[
+          fontLineStyles.line,
+          ready
+            ? { color: fg, fontFamily: family, fontSize: size }
+            : { color: placeholderColor, fontSize: placeholderSize ?? Math.min(size * 0.72, 22), fontWeight: "600" },
+        ]}
+        numberOfLines={1}
+        allowFontScaling={false}
+      >
+        {text}
+      </Text>
+    </View>
   );
 });
 
-function FontLineImage({
-  uri,
-  scale,
-  text,
-  size,
-  width,
-  height,
-  placeholderColor,
-  placeholderSize,
-}: {
-  uri: string;
-  scale: number;
-  text: string;
-  size: number;
-  width: number;
-  height: number;
-  placeholderColor: string;
-  placeholderSize?: number;
-}) {
-  const o = useSharedValue(0);
-  const [failed, setFailed] = useState(false);
-  const img = useAnimatedStyle(() => ({ opacity: o.value }));
-  const ph = useAnimatedStyle(() => ({ opacity: 1 - o.value }));
-  return (
-    <View style={{ width, height, overflow: "hidden" }}>
-      <Animated.Text
-        style={[
-          fontLineStyles.placeholder,
-          { color: failed ? "#57534E" : placeholderColor, fontSize: placeholderSize ?? Math.min(size * 0.72, 22), lineHeight: height },
-          failed ? null : ph,
-        ]}
-        numberOfLines={1}
-      >
-        {text}
-      </Animated.Text>
-      {failed ? null : (
-        <Animated.Image
-          source={{ uri }}
-          style={[{ width, height, position: "absolute", left: TEXT_X - SERVER_PAD / scale, top: 0 }, img]}
-          onLoad={() => {
-            o.value = withTiming(1, { duration: 220 });
-          }}
-          onError={() => setFailed(true)}
-          accessibilityIgnoresInvertColors
-        />
-      )}
-    </View>
-  );
-}
-
 const fontLineStyles = tierStyles(() => ({
-  // The server pads its text 16px from the left; match it.
-  placeholder: { position: "absolute", left: TEXT_X, right: 0, top: 0, fontWeight: "600" },
+  line: { paddingLeft: TEXT_X },
 }));
 
 const CAT_LABEL: Record<string, string> = {

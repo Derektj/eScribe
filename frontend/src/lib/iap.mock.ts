@@ -13,7 +13,6 @@
 //   5. In `purchaseTier` call `Purchases.purchasePackage(pkg)` — the
 //      "mock unlock" branch below is only reached in dev preview.
 
-import { api } from "./api";
 import { storage } from "@/src/utils/storage";
 
 export { TIER_ORDER } from "./tier";
@@ -29,9 +28,6 @@ export const TIER_INFO: Record<Tier, { name: string; priceUSD: number | null; pr
 };
 
 const PAID_TIER_KEY = "iap.paid_tier";
-const TRIAL_TIER_KEY = "iap.trial_tier";
-const TRIAL_STARTED_KEY = "iap.trial_started";
-const DEVICE_ID_KEY = "device.id";
 // "Active tier" override — set when a writer who owns multiple
 // versions (e.g. Carpet) wants to preview the app as if they were
 // on a lower tier (Blueprint/Author/Studio). Purely cosmetic: the
@@ -40,19 +36,9 @@ const DEVICE_ID_KEY = "device.id";
 // tier they actually own/trial. `null` = no override.
 const ACTIVE_TIER_KEY = "iap.active_tier_override";
 
-// Blueprint tier: 10-day trial. Upgrade tiers (author/studio/carpet):
-// same 10-day gift so writers can genuinely stress-test them.
-const TRIAL_MS = 10 * 24 * 60 * 60 * 1000; // 10 days
-
-async function getOrCreateDeviceId(): Promise<string> {
-  const existing = await storage.getItem<string>(DEVICE_ID_KEY, "");
-  if (existing) return existing;
-  const gen =
-    (globalThis.crypto as any)?.randomUUID?.() ??
-    `d_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-  await storage.setItem(DEVICE_ID_KEY, gen);
-  return gen;
-}
+// Lowest version. Not free: having it still needs a purchase marker
+// (see hasAnyPurchase); this is only the tier a fresh install reports.
+const DEFAULT_TIER: Tier = "blueprint";
 
 type Listener = () => void;
 const listeners = new Set<Listener>();
@@ -62,12 +48,6 @@ function emit() {
 }
 
 async function getStoredTier(): Promise<Tier> {
-  // Default tier for a fresh install. Blueprint is the free entry
-  // tier — writers can upgrade to Author/Studio/Carpet in-app.
-  // (A previous QA session temporarily hard-coded "carpet" here to
-  // speed up High Seas E2E testing; that override has been
-  // reverted so the Writer / Tier chooser actually sticks.)
-  const DEFAULT_TIER: Tier = "blueprint";
   const v = (await storage.getItem<string>(PAID_TIER_KEY, DEFAULT_TIER)) as Tier | null;
   if (v && TIER_ORDER.includes(v)) return v;
   return DEFAULT_TIER;
@@ -91,50 +71,8 @@ async function setStoredActiveTier(t: Tier | null): Promise<void> {
   }
 }
 
-// Shared trial lookup state (see getActiveTrial).
-const TRIAL_CACHE_MS = 60_000;
-const TRIAL_REMOTE_TIMEOUT_MS = 4_000;
-let trialCache: { at: number; value: { tier: Tier; endsAt: number } | null } | null = null;
-let trialInFlight: Promise<{ tier: Tier; endsAt: number } | null> | null = null;
-
-function invalidateTrialCache() {
-  trialCache = null;
-}
-
-async function readLocalTrial(): Promise<{ tier: Tier; endsAt: number } | null> {
-  const tier = (await storage.getItem<string>(TRIAL_TIER_KEY, "")) as Tier | null;
-  const started = await storage.getItem<number>(TRIAL_STARTED_KEY, 0);
-  if (!tier || !started) return null;
-  const endsAt = started + TRIAL_MS;
-  if (Date.now() > endsAt) return null;
-  return { tier, endsAt };
-}
-
-async function resolveActiveTrial(): Promise<{ tier: Tier; endsAt: number } | null> {
-  // Prefer server truth so trials survive reinstall. Fall back to local
-  // (in case the network is down, slow, or the endpoint isn't reachable).
-  try {
-    const deviceId = await getOrCreateDeviceId();
-    const remote = await Promise.race([
-      api.getMyTrial(deviceId),
-      new Promise<"timeout">((resolve) =>
-        setTimeout(() => resolve("timeout"), TRIAL_REMOTE_TIMEOUT_MS),
-      ),
-    ]);
-    if (remote && remote !== "timeout") {
-      const started = new Date(remote.started_at).getTime();
-      const ends = started + TRIAL_MS;
-      // Cache locally too.
-      await storage.setItem(TRIAL_TIER_KEY, remote.tier);
-      await storage.setItem(TRIAL_STARTED_KEY, started);
-      if (Date.now() > ends) return null;
-      return { tier: remote.tier as Tier, endsAt: ends };
-    }
-  } catch {
-    // fall through to local cache
-  }
-  return readLocalTrial();
-}
+export const STORE_UNAVAILABLE =
+  "The App Store / Google Play isn't reachable right now. Check your connection and try again.";
 
 // ---------- Public API ----------
 
@@ -154,61 +92,24 @@ export const iap = {
     return getStoredTier();
   },
 
+  // MEE has no free trial: the client wants every writer to buy a
+  // version before using the app. These stay so callers compile.
   async getActiveTrial(): Promise<{ tier: Tier; endsAt: number } | null> {
-    // Every themed component runs useEntitlements, and every one of
-    // them refreshes on each IAP change. Without sharing, picking a
-    // plan fired dozens of identical /trials/mine calls through the
-    // tunnel, and the Drive list waited on all of them. Now: one
-    // request in flight at a time, a short-lived cache, and a hard
-    // timeout that falls back to the local mirror.
-    if (trialCache && Date.now() - trialCache.at < TRIAL_CACHE_MS) {
-      return trialCache.value;
-    }
-    if (!trialInFlight) {
-      trialInFlight = resolveActiveTrial()
-        .then((value) => {
-          trialCache = { at: Date.now(), value };
-          return value;
-        })
-        .finally(() => {
-          trialInFlight = null;
-        });
-    }
-    return trialInFlight;
+    return null;
   },
 
-  // Kick off the 10-day trial of a specific tier. Only allowed once per
-  // device per tier (server-side); the local flag is a mirror.
-  async startTrial(tier: Tier): Promise<{ ok: boolean; reason?: string; endsAt?: number }> {
-    if (!TIER_ORDER.includes(tier)) return { ok: false, reason: "invalid_tier" };
-    const deviceId = await getOrCreateDeviceId();
-    try {
-      const resp = await api.startTrial(deviceId, tier);
-      const started = new Date(resp.started_at).getTime();
-      await storage.setItem(TRIAL_TIER_KEY, resp.tier);
-      await storage.setItem(TRIAL_STARTED_KEY, started);
-      invalidateTrialCache();
-      emit();
-      if (resp.already_used && resp.tier !== tier) {
-        return { ok: false, reason: "already_used" };
-      }
-      return { ok: !resp.already_used, reason: resp.already_used ? "already_used" : undefined, endsAt: started + TRIAL_MS };
-    } catch {
-      // Server unavailable — fall back to local trial so preview still works.
-      const existing = await storage.getItem<string>(TRIAL_TIER_KEY, "");
-      if (existing) return { ok: false, reason: "already_used" };
-      const now = Date.now();
-      await storage.setItem(TRIAL_TIER_KEY, tier);
-      await storage.setItem(TRIAL_STARTED_KEY, now);
-      invalidateTrialCache();
-      emit();
-      return { ok: true, endsAt: now + TRIAL_MS };
-    }
+  async startTrial(_tier: Tier): Promise<{ ok: boolean; reason?: string; endsAt?: number }> {
+    return { ok: false, reason: "no_trial" };
   },
 
   async isTrialAvailable(): Promise<boolean> {
-    const trial = await this.getActiveTrial();
-    return !trial;
+    return false;
+  },
+
+  // True once a version has been bought (the mock's purchase marker).
+  async hasAnyPurchase(): Promise<boolean> {
+    const stored = await storage.getItem<string>(PAID_TIER_KEY, "");
+    return !!stored;
   },
 
   // Purchase a tier. In dev preview this always succeeds and locally
@@ -224,6 +125,9 @@ export const iap = {
     //   const key = tier === "carpet" ? "carpet_access" : tier === "studio" ? "studio_access" : "author_access";
     //   if (!customerInfo.entitlements.active[key]?.isActive) return { ok: false, reason: "entitlement_missing" };
 
+    // The pretend purchase only exists in development. A store build
+    // without RevenueCat keys must never hand out the app for free.
+    if (!__DEV__) return { ok: false, reason: STORE_UNAVAILABLE };
     // Preview / mock: always keep the highest tier the user has bought.
     const current = await getStoredTier();
     const next = TIER_ORDER.indexOf(tier) > TIER_ORDER.indexOf(current) ? tier : current;
@@ -236,6 +140,7 @@ export const iap = {
     // TODO: real RevenueCat:
     //   const info = await Purchases.restorePurchases();
     //   return highest active entitlement -> tier.
+    if (!__DEV__) return { ok: false, tier: DEFAULT_TIER };
     const t = await getStoredTier();
     emit();
     return { ok: true, tier: t };
@@ -258,9 +163,6 @@ export const iap = {
   // replayed. Wired to a hidden button in Settings when __DEV__.
   async _devReset(): Promise<void> {
     await storage.removeItem(PAID_TIER_KEY);
-    await storage.removeItem(TRIAL_TIER_KEY);
-    await storage.removeItem(TRIAL_STARTED_KEY);
-    invalidateTrialCache();
     await storage.removeItem(ACTIVE_TIER_KEY);
     emit();
   },

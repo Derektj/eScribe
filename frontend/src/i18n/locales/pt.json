@@ -105,7 +105,7 @@
   "start": {
     "eyebrow": "BEM-VINDO A",
     "title": "My eScribe Engine™",
-    "tagline": "Grátis · Tipos de letra open-source · Offline",
+    "tagline": "Tipos de letra open-source · Offline",
     "credit": "Por GCA",
     "eulaLink": "Contrato de licença de utilizador final",
     "subtitle": "Um motor de escrita tranquilo e offline para quem só quer pôr palavras no papel.",
@@ -469,7 +469,6 @@
     "chipKeyboardReady": "Teclado pronto",
     "readyHint": "O seu dispositivo já tem um teclado {{language}} instalado — está pronto para escrever em {{endonym}}.",
     "reservedBody": "Reservado para um idioma futuro. Quando um dicionário chegar aqui, este espaço passa automaticamente a perfil ativo.",
-    "footer": "Os dois espaços reservados guardam lugar para idiomas futuros. Os emblemas de nível indicam em que nível pago cada perfil está previsto abrir — por agora, todos os perfis ativos podem ser selecionados livremente para poder escolher o idioma de configuração antes de melhorar.",
     "cantOpenSettingsTitle": "Não é possível abrir as definições",
     "cantOpenSettingsBody": "Abra a aplicação Definições do dispositivo e procure Idioma e introdução (Android) ou Geral › Teclado (iOS) para adicionar um novo teclado.",
     "keyboardHint": {

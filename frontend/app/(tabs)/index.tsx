@@ -71,7 +71,7 @@ import {
   EditorScrollRail,
   type RailHeading,
 } from "@/src/components/editor/editor-scroll-rail";
-import { api, isServerUnreachable, type DocumentFull } from "@/src/lib/api";
+import { api, type DocumentFull } from "@/src/lib/api";
 import { useBackground } from "@/src/lib/background";
 import { customiseCoverHtml } from "@/src/lib/cover-customize";
 import { combineCoverAndBody } from "@/src/lib/cover-frame";
@@ -696,7 +696,7 @@ export default function DriveScreen() {
     onError: (e: Error) => {
       setBusyMsg(null);
       Alert.alert(
-        isServerUnreachable(e) ? "Server not reachable" : "Could not launch",
+        "Could not launch",
         e.message,
         [
           { text: "OK", style: "cancel" },
@@ -790,7 +790,7 @@ export default function DriveScreen() {
       } catch (e: any) {
         setBusyMsg(null);
         Alert.alert(
-          isServerUnreachable(e) ? "Server not reachable" : "Couldn't open",
+          "Couldn't open",
           `${e?.message ?? "Failed to create the document."}\n\nYou can keep it on this phone as a template and open it later.`,
           [
             { text: "Cancel", style: "cancel" },

@@ -105,7 +105,7 @@
   "start": {
     "eyebrow": "WILLKOMMEN BEI",
     "title": "My eScribe Engine™",
-    "tagline": "Kostenlos · Open-Source-Schriften · Offline",
+    "tagline": "Open-Source-Schriften · Offline",
     "credit": "Präsentiert von GCA",
     "eulaLink": "Endnutzer-Lizenzvereinbarung",
     "subtitle": "Eine ruhige Offline-Schreibumgebung für alle, die einfach Worte zu Papier bringen möchten.",
@@ -469,7 +469,6 @@
     "chipKeyboardReady": "Tastatur bereit",
     "readyHint": "Auf Ihrem Gerät ist bereits eine {{language}}-Tastatur installiert — Sie können auf {{endonym}} schreiben.",
     "reservedBody": "Für eine zukünftige Sprache reserviert. Sobald hier ein Wörterbuch verfügbar ist, wird dieser Platz automatisch zu einem aktiven Profil.",
-    "footer": "Die zwei reservierten Plätze halten Raum für zukünftige Sprachen frei. Stufen-Badges zeigen, ab welcher bezahlten Stufe jedes Profil vorgesehen ist — derzeit sind alle aktiven Profile frei auswählbar, damit Sie Ihre Einrichtungssprache vor dem Upgrade wählen können.",
     "cantOpenSettingsTitle": "Einstellungen können nicht geöffnet werden",
     "cantOpenSettingsBody": "Öffnen Sie die Einstellungen-App Ihres Geräts und suchen Sie nach Sprache & Eingabe (Android) oder Allgemein › Tastatur (iOS), um eine neue Tastatur hinzuzufügen.",
     "keyboardHint": {

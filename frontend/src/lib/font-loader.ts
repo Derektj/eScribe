@@ -1,4 +1,9 @@
-// Loads a Google Font family at runtime.
+// Loads a font family at runtime.
+//
+// Catalogue fonts ship inside the app (assets/fonts, see
+// scripts/export-offline-data.py) and load with no internet. The
+// Google Fonts download below is only a fallback for any family that
+// is not bundled.
 //
 // IMPORTANT: Google Fonts rotates the version-pinned .ttf URLs on their
 // gstatic CDN. Any URL we hard-code (`.../v39/....ttf`) can 404 months
@@ -14,6 +19,7 @@
 // and let the browser do the rest.
 
 import * as FileSystem from "expo-file-system/legacy";
+import { BUNDLED_FONTS } from "@/src/data/bundled-fonts";
 import * as Font from "expo-font";
 import { Platform } from "react-native";
 
@@ -112,18 +118,9 @@ async function downloadThenLoad(
           await FileSystem.deleteAsync(dest, { idempotent: true });
         } catch { /* ignore */ }
       }
-      // Preferred path: hit our backend proxy. It resolves the current
-      // Google Fonts URL server-side with a Safari-4 UA (so Google
-      // serves plain TTF, not EOT/WOFF2) and streams the TrueType
-      // bytes to the device. This bypasses RN Android fetch quirks
-      // around custom User-Agent headers.
-      const backend = process.env.EXPO_PUBLIC_BACKEND_URL;
-      const proxiedUrl = backend
-        ? `${backend}/api/fonts/ttf?family=${encodeURIComponent(family)}`
-        : null;
-      // Fallback chain: backend proxy -> direct resolve -> baked URL.
+      // Not bundled (e.g. a family added later): fetch it straight from
+      // Google Fonts once and keep it on the phone.
       const resolveOrder: string[] = [];
-      if (proxiedUrl) resolveOrder.push(proxiedUrl);
       const resolved = await resolveCurrentTtfUrl(family);
       if (resolved) resolveOrder.push(resolved);
       if (fallbackUrl && !resolveOrder.includes(fallbackUrl)) {
@@ -180,6 +177,17 @@ export async function loadGoogleFont(
   ttfUrl?: string,
 ): Promise<boolean> {
   if (loaded.has(family)) return true;
+  // Every catalogue font ships inside the app, so it works offline.
+  const bundled = BUNDLED_FONTS[family];
+  if (bundled) {
+    try {
+      await Font.loadAsync({ [family]: bundled });
+      loaded.add(family);
+      return true;
+    } catch (e) {
+      if (__DEV__) console.warn("[fonts] bundled load failed", family, e);
+    }
+  }
   if (Platform.OS === "web") {
     ensureWebFontLink(family);
     loaded.add(family);
