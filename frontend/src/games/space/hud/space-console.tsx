@@ -471,13 +471,17 @@ export const SpaceConsole = forwardRef<MGCGameRef, SpaceConsoleProps>(
     const [knob] = useState(() => new Animated.ValueXY({ x: 0, y: 0 }));
     useEffect(() => {
       const R = PAD / 2;
-      const travel = R - 28;
+      // A longer throw than the knob's room inside the ring, so small
+      // thumb moves give small, precise steering (the game adds a
+      // response curve on top).
+      const travel = Math.max(40, R * 0.75);
       const onMove = (x: number, y: number) => {
         const d = Math.hypot(x, y);
         const k = d > travel ? travel / d : 1;
         const kx = x * k;
         const ky = y * k;
-        knob.setValue({ x: kx, y: ky });
+        const room = (R - 28) / travel;
+        knob.setValue({ x: kx * room, y: ky * room });
         setStick(-ky / travel, kx / travel);
       };
       const onRelease = (moved: boolean) => {

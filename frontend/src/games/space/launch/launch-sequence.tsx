@@ -75,9 +75,14 @@ const T = {
   space: 6500,
   streaks: 7000,
   earth: 7400,
-  out: 8200,
+  settle: 8200,
+  out: 9150,
 };
-const OUT_MS = 520;
+const OUT_MS = 450;
+const SETTLE_MS = 950;
+// The in-game rocket's height (px): the launch rocket shrinks to
+// exactly this and to the game's start spot, so the two are one ship.
+const GAME_ROCKET_H = 57;
 
 const CHECKS = ["Fuel loaded", "Systems green", "Guidance locked", "Go for launch"];
 
@@ -326,6 +331,9 @@ export function SpaceLaunch({ accent }: { accent: string }) {
   const [hudOut] = useState(() => new Animated.Value(1));
   const [beat] = useState(() => new Animated.Value(0));
   const [out] = useState(() => new Animated.Value(1));
+  const [settle] = useState(() => new Animated.Value(0));
+  const [telem] = useState(() => new Animated.Value(1));
+  const [orbit, setOrbit] = useState(false);
 
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const ticks = useRef<ReturnType<typeof setInterval>[]>([]);
@@ -517,8 +525,20 @@ export function SpaceLaunch({ accent }: { accent: string }) {
       tm(earth, 1, 900).start();
       tm(streak, 0, 900).start();
     });
+    // Orbit insertion: the camera stops chasing, the rocket eases
+    // down and shrinks into its in-game size and spot over Earth's
+    // limb (the game draws the same limb), then the scene fades.
+    at(T.settle, () => {
+      setOrbit(true);
+      tm(settle, 1, SETTLE_MS, Easing.inOut(Easing.cubic)).start();
+      tm(telem, 0, 500).start();
+      tm(shakeAmp, 0, 500).start();
+      haptic("light");
+    });
     at(T.out, () => setStage("out"));
   }, [
+    settle,
+    telem,
     stage,
     reduce,
     fadeIn,
@@ -586,10 +606,23 @@ export function SpaceLaunch({ accent }: { accent: string }) {
     inputRange: [0, 1],
     outputRange: [0, H * 1.5],
   });
+  // Where the climb leaves the rocket's centre, and where the game
+  // holds its ship (centre of the screen).
+  const climbCentre = ry - H * 0.42 + H * 0.22 + rh / 2;
   const rocketY = Animated.add(
-    rise.interpolate({ inputRange: [0, 1], outputRange: [0, -H * 0.42] }),
-    camera.interpolate({ inputRange: [0, 1], outputRange: [0, H * 0.22] }),
+    Animated.add(
+      rise.interpolate({ inputRange: [0, 1], outputRange: [0, -H * 0.42] }),
+      camera.interpolate({ inputRange: [0, 1], outputRange: [0, H * 0.22] }),
+    ),
+    settle.interpolate({
+      inputRange: [0, 1],
+      outputRange: [0, H * 0.5 - climbCentre],
+    }),
   );
+  const rocketScale = settle.interpolate({
+    inputRange: [0, 1],
+    outputRange: [1, GAME_ROCKET_H / rh],
+  });
   const flameScaleY = Animated.add(
     flame.interpolate({
       inputRange: [0, 0.55, 1],
@@ -908,7 +941,7 @@ export function SpaceLaunch({ accent }: { accent: string }) {
               top: ry,
               width: rw,
               height: rh,
-              transform: [{ translateY: rocketY }],
+              transform: [{ translateY: rocketY }, { scale: rocketScale }],
             }}
           >
             <Animated.View
@@ -1002,13 +1035,13 @@ export function SpaceLaunch({ accent }: { accent: string }) {
             pointerEvents="none"
             style={[styles.stageWrap, { top: 10 + insets.top }]}
           >
-            <StagePill ff={ff} text="LIFT-OFF · ASCENT" />
+            <StagePill ff={ff} text={orbit ? "ORBIT REACHED" : "LIFT-OFF · ASCENT"} />
           </View>
         ) : null}
         {alt != null ? (
-          <View
+          <Animated.View
             pointerEvents="none"
-            style={[styles.stageWrap, { bottom: 14 + insets.bottom }]}
+            style={[styles.stageWrap, { bottom: 14 + insets.bottom, opacity: telem }]}
           >
             <StatsBar
               ff={ff}
@@ -1017,7 +1050,7 @@ export function SpaceLaunch({ accent }: { accent: string }) {
                 { label: "VELOCITY", value: `${Math.round(alt * 38 + 40)}`, unit: "m/s" },
               ]}
             />
-          </View>
+          </Animated.View>
         ) : null}
 
         {stage === "run" ? (
