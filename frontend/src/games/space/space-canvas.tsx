@@ -248,6 +248,13 @@ export default function SpaceCanvas({
   const beeps = useBeeps();
 
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  // The game loop's step() is captured once when play starts, so it
+  // must read the live size through this ref. Reading `size` there
+  // froze the first layout (e.g. portrait before the landscape lock),
+  // and hits were then judged against a different picture than the
+  // one on screen.
+  const sizeRef = useRef<{ w: number; h: number } | null>(null);
+  sizeRef.current = size;
   const [levelN, setLevelN] = useState(firstLevel);
   // Mirror `levelN` in a ref so the long-lived `step()` closure
   // (which only re-binds on `phase` change) always reads the
@@ -1834,7 +1841,7 @@ export default function SpaceCanvas({
   }
   /** Knock the ship away from whatever hit it. */
   function knockBack(fromPxX: number, fromPxY: number) {
-    const safe = size ?? { w: 1, h: 1 };
+    const safe = sizeRef.current ?? { w: 1, h: 1 };
     const dx = shipXRef.current * safe.w - fromPxX;
     const dy = shipYRef.current * safe.h - fromPxY;
     const d = Math.max(1, Math.hypot(dx, dy));
@@ -1846,7 +1853,7 @@ export default function SpaceCanvas({
    *  for CRASH_SEC, then the result screen opens with `msg`. */
   function crashShip(msg: string) {
     if (crashRef.current || fatalMsgRef.current) return;
-    const safe = size ?? { w: 1, h: 1 };
+    const safe = sizeRef.current ?? { w: 1, h: 1 };
     const x = shipXRef.current * safe.w;
     const y = shipYRef.current * safe.h;
     crashRef.current = { at: elapsedRef.current, msg, x, y };
@@ -1900,7 +1907,7 @@ export default function SpaceCanvas({
   }
 
   function updateBurstsAndCull(dt: number): number {
-    const safe = size ?? { w: 1, h: 1 };
+    const safe = sizeRef.current ?? { w: 1, h: 1 };
     const shipPxX = shipXRef.current * safe.w;
     const shipPxY = shipYRef.current * safe.h;
     const nextBursts: Burst[] = [];
@@ -1960,7 +1967,7 @@ export default function SpaceCanvas({
     levelN: number,
     dt: number,
   ) {
-    const safe = size ?? { w: 1, h: 1 };
+    const safe = sizeRef.current ?? { w: 1, h: 1 };
     const shipPxX = shipXRef.current * safe.w;
     const shipPxY = shipYRef.current * safe.h;
     const nextSprites: Sprite[] = [];
