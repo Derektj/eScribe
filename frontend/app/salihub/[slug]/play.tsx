@@ -19,6 +19,7 @@ import { RaceStart } from "@/src/games/land/launch/race-start";
 import { AirConsole } from "@/src/games/air/hud/air-console";
 import { InnardsConsole } from "@/src/games/innards/tunnel/innards-console";
 import { HighSeasConsole } from "@/src/games/high-seas/race/high-seas-console";
+import { UnderwaterConsole } from "@/src/games/underwater/dive/underwater-console";
 import { go } from "@/src/games/salihub/nav";
 import Feather from "@react-native-vector-icons/feather";
 import { Stack, router, useLocalSearchParams } from "expo-router";
@@ -321,6 +322,29 @@ export default function SaliPlayScreen() {
           onRestart={isMission ? () => startMission(run.mission.n) : undefined}
           onMissions={isMission ? toMissions : undefined}
         />
+      ) : game.slug === "underwater" ? (
+        // Underwater: ship-side launch, then a WebGL dive in the SALI-1
+        // sub, from hanmackay's approved redesign (see
+        // src/games/underwater/dive/). One dive = three levels.
+        <UnderwaterConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 3}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          mission={isMission ? run.mission : undefined}
+          onMissionEnd={onMissionEnd}
+          onControlChange={setCtrl}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        />
       ) : (
         <MGCConsole
           key={`${gameSlug}-${run.key}`}
@@ -464,7 +488,8 @@ export default function SaliPlayScreen() {
         <RaceStart key={`entrance-${run.key}`} />
       ) : game.slug === "air" ? null /* the takeoff is Air's entrance (AirConsole) */ : game.slug ===
         "innards" ? null /* the hospital intro is Innards' entrance (InnardsConsole) */ : game.slug ===
-        "high-seas" ? null /* the race rules card and start lights are High Seas' entrance */ : (
+        "high-seas" ? null /* the race rules card and start lights are High Seas' entrance */ : game.slug ===
+        "underwater" ? null /* the ship-side launch is Underwater's entrance (UnderwaterConsole) */ : (
         <PlayEntrance
           key={`entrance-${run.key}`}
           slug={game.slug}

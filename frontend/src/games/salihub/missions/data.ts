@@ -354,9 +354,9 @@ export const MISSION_SETS: Record<string, MissionSet> = {
       {
         n: 1,
         name: "Shakedown",
-        line: "Off the cradle, a surface test, then the shallows.",
+        line: "Off the ship, along the reef, through the arch.",
         brief:
-          "The cradle lowers and the sub detaches. Get a feel for the controls on the surface and lock the mothership's beacon. Then descend past friendly schools as the floor rises and falls.",
+          "The A-frame swings SALI-1 over the stern and lets go. Follow the sunlit reef to the coral garden, dodge the jellyfish on the drop-off, then thread the valleys to the reef arch.",
         first: 1,
         last: 3,
         difficulty: 1,
@@ -366,7 +366,7 @@ export const MISSION_SETS: Record<string, MissionSet> = {
         name: "Into the Dark",
         line: "Sharks in the canyon, a giant squid, a deep chase.",
         brief:
-          "Lights on, sharks shadowing: keep the line. A giant squid locks on and you can't fight back, only weave. Then full thrust into the canyon, dodging rock and watching the mirror.",
+          "Lights on, sharks crossing: keep to the middle of the canyon. A giant squid strikes from the walls and you can't fight back, only weave. Then deep into the dark past tethered mines to the wreck.",
         first: 4,
         last: 6,
         difficulty: 2,
@@ -376,7 +376,7 @@ export const MISSION_SETS: Record<string, MissionSet> = {
         name: "Breaking Surface",
         line: "A pike siege, an emergency ascent and a trawler's net.",
         brief:
-          "Your lights draw a pike school and the canopy begins to crack. Rush up fast as the pike fall away with the pressure. Surface in a trawler's net and torch through before enforcement closes in.",
+          "Your lights draw a pike school that darts across your path. Blow ballast and race the rising floor up to the light. Then find the gap in each of the trawler's nets and slip through to open water.",
         first: 7,
         last: 9,
         difficulty: 4,
