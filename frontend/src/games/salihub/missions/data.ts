@@ -156,9 +156,9 @@ export const MISSION_SETS: Record<string, MissionSet> = {
       {
         n: 2,
         name: "Low and Fast",
-        line: "A tight canyon, a jamming drone and a flock in the intake.",
+        line: "Desert spires, a jamming drone and a flock in the intake.",
         brief:
-          "Thread the canyon close to the walls. A drone tags on and tries to jam your avionics. Then a sudden flock fouls the intake and the engine starts to limp.",
+          "Weave low between the desert spires: close passes pay. A drone tags on and tries to jam your avionics. Then a sudden flock fouls the intake and the engine starts to limp.",
         first: 4,
         last: 6,
         difficulty: 2,

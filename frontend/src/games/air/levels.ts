@@ -12,14 +12,14 @@
 //     stuck" alert and clamps the slider.
 //   • L3 pays a per-tick ground-proximity bonus when the writer
 //     flies near the valley floor.
-//   • L4 pays a per-tick wall-proximity bonus for canyon hugging.
+//   • L4 pays a bonus for each close, clean pass by a desert spire.
 //   • L9 pays a time-survived bonus against the drone swarm.
 
 export type AirTheme =
   | "takeoff"        // L1 ATC clearance + takeoff roll
   | "circuit"        // L2 Airfield circuits + coord lock
   | "valley"         // L3 Hug the ground
-  | "canyon"         // L4 Hug the walls
+  | "canyon"         // L4 Desert spires (open desert)
   | "ewar"           // L5 Drone latches → jamming
   | "birdstrike"     // L6 Engine damage + flock
   | "dogfight-1"     // L7 Single drone dogfight
@@ -51,7 +51,7 @@ export type AirLevelSpec = {
     jammer?: number;
     tracer?: number;
     ground?: boolean;    // valley ground band renders
-    canyon?: boolean;    // canyon walls render
+    spires?: boolean;    // L4 desert rock spires to weave through
   };
   intro: string;  // Cockpit AI / ATC line shown in the brief banner.
 };
@@ -63,7 +63,7 @@ export const AIR_LEVELS: readonly AirLevelSpec[] = [
     name: "Takeoff",
     blurb: "Tower clearance, five-second roll, nose up.",
     startThrottle: 0.3,
-    scoreRate: 0,
+    scoreRate: 1,
     skyTop: "#60A5FA",
     skyMid: "#93C5FD",
     skyBottom: "#DBEAFE",
@@ -97,15 +97,15 @@ export const AIR_LEVELS: readonly AirLevelSpec[] = [
   {
     n: 4,
     theme: "canyon",
-    name: "Canyon Pass",
-    blurb: "Thread the canyon. Closer to the walls pays more.",
+    name: "Desert Spires",
+    blurb: "Weave between the rock spires. Close passes pay.",
     startThrottle: 0.55,
     scoreRate: 5,
     skyTop: "#B45309",
     skyMid: "#F59E0B",
     skyBottom: "#FEF3C7",
-    sprites: { canyon: true, bird: 0.2 },
-    intro: "Canyon mouth. Bank tight, graze the walls, stay whole.",
+    sprites: { spires: true, bird: 0.12 },
+    intro: "Open desert. Slip between the spires: close, but clean.",
   },
   {
     n: 5,
@@ -143,7 +143,7 @@ export const AIR_LEVELS: readonly AirLevelSpec[] = [
     skyTop: "#0F172A",
     skyMid: "#1E1B4B",
     skyBottom: "#312E81",
-    sprites: { drone: 0.45, tracer: 0.8 },
+    sprites: { drone: 0.45, tracer: 0.5 },
     intro: "Bandit six o'clock, closing. Weapons free, evade.",
   },
   {
@@ -156,7 +156,7 @@ export const AIR_LEVELS: readonly AirLevelSpec[] = [
     skyTop: "#0B1120",
     skyMid: "#1E1B4B",
     skyBottom: "#4C1D95",
-    sprites: { drone: 0.7, tracer: 1.2 },
+    sprites: { drone: 0.65, tracer: 0.95 },
     intro: "Second bandit. Declare mayday, head for base.",
   },
   {
@@ -169,7 +169,7 @@ export const AIR_LEVELS: readonly AirLevelSpec[] = [
     skyTop: "#000000",
     skyMid: "#1E1B4B",
     skyBottom: "#7C2D12",
-    sprites: { drone: 1.2, tracer: 1.6 },
+    sprites: { drone: 1.0, tracer: 1.3 },
     intro: "Swarm inbound. Fly for your life — every second scores.",
   },
   {

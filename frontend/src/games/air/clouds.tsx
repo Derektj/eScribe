@@ -84,8 +84,8 @@ const BANKS = Array.from({ length: 6 }, (_, i) => {
     x: R(),
     depth,
     sprite: i % 3,
-    w: [0.2, 0.3, 0.42][depth] * (0.85 + R() * 0.3),
-    lift: [0.05, 0.11, 0.2][depth] + R() * 0.05,
+    w: [0.15, 0.21, 0.28][depth] * (0.85 + R() * 0.3),
+    lift: [0.04, 0.09, 0.15][depth] + R() * 0.04,
     drift: [0.006, 0.012, 0.022][depth],
     o: [0.75, 0.9, 1][depth],
     flip: R() < 0.5,
@@ -211,7 +211,7 @@ export function rushWisps(W: number, H: number, cx: number, horizon: number, tra
     const y = horizon + Math.sin(p.ang) * p.spread * H * 0.75 * r - H * 0.02;
     const ww = (W * 0.03 + W * 0.75 * r) * p.size;
     const hh = ww * WISP_AR;
-    const o = Math.min(1, k * 5) * (1 - r) * (pal === "night" ? 0.5 : 0.7);
+    const o = Math.min(1, k * 5) * (1 - r) * (pal === "night" ? 0.4 : 0.5);
     if (o < 0.02) continue;
     out.push(sprite(`w${i}`, SPR[pal].wisp[p.sprite], x - ww / 2, y - hh / 2, ww, hh, o));
   }

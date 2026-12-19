@@ -6,9 +6,9 @@
 // they accelerate like real perspective). The horizon banks and
 // pitches with the jet, so the whole world answers the stick.
 //
-// Levels keep their own skies (canyon amber, night violet, swarm
+// Levels keep their own skies (desert amber, night violet, swarm
 // red); the ground below the horizon follows the level: cloud deck,
-// green valley, desert canyon floor, or a dark deck at night.
+// green valley, open desert with mesas, or a dark deck at night.
 //
 // The takeoff (./launch/takeoff.tsx) ends on exactly this picture
 // for Level 1, so the hand-off is a dissolve, never a cut.
@@ -29,6 +29,7 @@ import Svg, {
 
 import JovicJet, { JET_VB_H, JET_VB_W } from "./art/jovic-jet";
 import { cloudSea, rushWisps, skyBanks } from "./clouds";
+import { desertGround, desertSpires, type Spire } from "./desert";
 import { jetWidth } from "./hud/bus";
 import type { AirLevelSpec } from "./levels";
 
@@ -117,47 +118,6 @@ function valleyFloor(w: number, h: number, travel: number, alt: number) {
   return <G key="valley">{out}</G>;
 }
 
-/** L4 canyon: sunlit sandstone walls whose faces sit exactly where
- *  the game's walls are (20% in from each side at the jet's depth),
- *  leaning away toward the horizon, with strata rushing past. */
-function canyonWalls(w: number, h: number, travel: number) {
-  const out = [];
-  const wallX = w * 0.2;
-  for (const side of [-1, 1]) {
-    const edge = side < 0 ? wallX : w - wallX;
-    const far = side < 0 ? wallX + w * 0.07 : w - wallX - w * 0.07;
-    const outer = side < 0 ? -20 : w + 20;
-    out.push(
-      <Polygon
-        key={`cw${side}`}
-        points={`${outer},${-20} ${far},${-20} ${far},${h * 0.32} ${edge},${h * 0.5} ${edge - side * w * 0.03},${h + 20} ${outer},${h + 20}`}
-        fill={side < 0 ? "#B8652A" : "#9C4F1E"}
-      />,
-    );
-    // Lit rim along the inner edge.
-    out.push(
-      <Polygon
-        key={`cr${side}`}
-        points={`${far},${-20} ${far - side * 6},${-20} ${far - side * 6},${h * 0.32} ${edge - side * 6},${h * 0.5} ${edge - side * w * 0.03 - side * 6},${h + 20} ${edge - side * w * 0.03},${h + 20} ${edge},${h * 0.5} ${far},${h * 0.32}`}
-        fill="#F2B26B"
-        opacity={0.9}
-      />,
-    );
-    // Strata bands sliding past (perspective: faster lower down).
-    for (let i = 0; i < 9; i++) {
-      const k = (i / 9 + travel * 0.6) % 1;
-      const y = h * 0.15 + k * k * h * 1.0;
-      const th = 2 + k * 9;
-      const x0 = side < 0 ? -20 : edge - side * 10;
-      const x1 = side < 0 ? edge - 10 : w + 20;
-      out.push(
-        <Rect key={`cs${side}${i}`} x={Math.min(x0, x1)} y={y} width={Math.abs(x1 - x0)} height={th} fill="#7A3A15" opacity={0.18 + k * 0.2} />,
-      );
-    }
-  }
-  return <G key="canyon">{out}</G>;
-}
-
 type Props = {
   w: number;
   h: number;
@@ -181,9 +141,11 @@ type Props = {
   showJet: boolean;
   thrust: number;
   blink: boolean;
+  /** Level 4 rock spires. */
+  spires?: Spire[];
 };
 
-function AirSceneImpl({ w, h, spec, t, travel, bank, pitch, planeX, planeY = 0.5, alt, shake, showJet, thrust, blink }: Props) {
+function AirSceneImpl({ w, h, spec, t, travel, bank, pitch, planeX, planeY = 0.5, alt, shake, showJet, thrust, blink, spires }: Props) {
   const sx = shake ? Math.sin(t * 90) * shake : 0;
   const sy = shake ? Math.cos(t * 77) * shake * 0.6 : 0;
   const L = lookFor(spec);
@@ -242,6 +204,11 @@ function AirSceneImpl({ w, h, spec, t, travel, bank, pitch, planeX, planeY = 0.5
 
           {L.ground === "clouds" || L.ground === "night" ? (
             cloudSea(w, h, horizon, travel, L.deck, L.puff)
+          ) : L.ground === "desert" ? (
+            <G>
+              <Rect x={cx - big} y={horizon} width={big * 2} height={big} fill="url(#asGround)" />
+              {desertGround(w, h, cx, big, horizon, travel)}
+            </G>
           ) : (
             <G>
               <Rect x={cx - big} y={horizon} width={big * 2} height={big} fill="url(#asGround)" />
@@ -257,7 +224,7 @@ function AirSceneImpl({ w, h, spec, t, travel, bank, pitch, planeX, planeY = 0.5
                     y={y0}
                     width={big * 2}
                     height={Math.max(1, y1 - y0)}
-                    fill={L.ground === "valley" ? "#FFFFFF" : "#5B3416"}
+                    fill="#FFFFFF"
                     opacity={0.07}
                   />
                 );
@@ -265,21 +232,24 @@ function AirSceneImpl({ w, h, spec, t, travel, bank, pitch, planeX, planeY = 0.5
               {/* Distant ridge */}
               <Polygon
                 points={`${cx - big},${horizon} ${cx - w * 0.4},${horizon - h * 0.05} ${cx - w * 0.15},${horizon - h * 0.02} ${cx + w * 0.1},${horizon - h * 0.06} ${cx + w * 0.38},${horizon - h * 0.025} ${cx + big},${horizon - h * 0.04} ${cx + big},${horizon + 1} ${cx - big},${horizon + 1}`}
-                fill={L.ground === "valley" ? "#8FAF9A" : "#D49A62"}
+                fill="#8FAF9A"
                 opacity={0.85}
               />
             </G>
           )}
           <Rect x={cx - big} y={horizon - h * 0.035} width={big * 2} height={h * 0.07} fill="url(#asHaze)" />
+          {spires && spires.length
+            ? desertSpires(spires, w, h, cx, horizon, h * planeY + jh * 0.9, L.low)
+            : null}
         </G>
 
         </G>
         {spec.sprites?.ground ? valleyFloor(w, h, travel, alt) : null}
-        {spec.sprites?.canyon ? canyonWalls(w, h, travel) : null}
 
         {/* Vapour rushing past: born at the vanishing point, it
-            grows and accelerates outward, faster with airspeed. */}
-        {rushWisps(w, h, cx, horizon, travel, L.puff)}
+            grows and accelerates outward, faster with airspeed.
+            (Not over the open desert: no cloud down there.) */}
+        {L.ground === "desert" ? null : rushWisps(w, h, cx, horizon, travel, L.puff)}
       </Svg>
 
       {!showJet ? <CockpitHud w={w} h={h} bank={bank} pitch={pitch} planeX={planeX} planeY={planeY} /> : null}
@@ -292,6 +262,7 @@ function AirSceneImpl({ w, h, spec, t, travel, bank, pitch, planeX, planeY = 0.5
           pitch={pitch}
           thrust={thrust}
           blink={blink}
+          t={t}
         />
       ) : null}
     </>
@@ -356,6 +327,7 @@ function JetSprite({
   pitch,
   thrust,
   blink,
+  t,
 }: {
   left: number;
   top: number;
@@ -364,7 +336,11 @@ function JetSprite({
   pitch: number;
   thrust: number;
   blink: boolean;
+  t: number;
 }) {
+  // A living airframe: gentle turbulence bob and sway, never still.
+  const bob = Math.sin(t * 1.9) * 2.2 + Math.sin(t * 3.7) * 0.8;
+  const sway = Math.sin(t * 1.3) * 1.2;
   return (
     <View
       pointerEvents="none"
@@ -375,8 +351,8 @@ function JetSprite({
         width,
         opacity: blink ? 0.35 : 1,
         transform: [
-          { translateY: -pitch * 10 },
-          { rotate: `${bank * 40}deg` },
+          { translateY: -pitch * 10 + bob },
+          { rotate: `${bank * 40 + sway}deg` },
           { scaleY: 1 - Math.abs(pitch) * 0.08 },
         ],
       }}

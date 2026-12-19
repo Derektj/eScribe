@@ -23,6 +23,8 @@ import Svg, {
   Defs,
   Ellipse,
   G,
+  Image as SvgImage,
+  LinearGradient as SvgLinearGradient,
   Line,
   Path,
   Polygon,
@@ -118,12 +120,13 @@ const SpaceBackdrop = memo(function SpaceBackdrop({ width, height }: BackdropPro
 // Air — dusk at altitude above a cloud deck                          //
 // ----------------------------------------------------------------- //
 
+const AIR_DECK = [
+  require("../../../../assets/images/air/clouds/deck-1-day.png"),
+  require("../../../../assets/images/air/clouds/deck-2-day.png"),
+];
+
 const AirBackdrop = memo(function AirBackdrop({ width: W, height: H }: BackdropProps) {
   const deck = H * 0.78;
-  const puffs = Array.from({ length: 16 }, (_, i) => ({
-    x: (i / 15) * W + (seeded(i + 40) - 0.5) * 30,
-    r: 34 + seeded(i + 50) * 46,
-  }));
   return (
     <Base bg={["#0A2747", "#0B4F86", "#3A8FC7"]}>
       <Svg width={W} height={H} style={StyleSheet.absoluteFill}>
@@ -132,6 +135,10 @@ const AirBackdrop = memo(function AirBackdrop({ width: W, height: H }: BackdropP
             <Stop offset="0" stopColor="#F7D58F" stopOpacity="0.55" />
             <Stop offset="1" stopColor="#F7D58F" stopOpacity="0" />
           </RadialGradient>
+          <SvgLinearGradient id="airDeckFade" x1="0" y1="0" x2="0" y2="1">
+            <Stop offset="0" stopColor="#E6EFF8" stopOpacity="0" />
+            <Stop offset="1" stopColor="#E6EFF8" stopOpacity="0.85" />
+          </SvgLinearGradient>
         </Defs>
         <Circle cx={W * 0.82} cy={deck - 10} r={Math.max(W, H) * 0.32} fill="url(#sun)" />
         {/* A high contrail crossing the sky. */}
@@ -155,24 +162,29 @@ const AirBackdrop = memo(function AirBackdrop({ width: W, height: H }: BackdropP
           strokeWidth={9}
           strokeLinecap="round"
         />
-        {/* Cloud deck below: two soft layers. */}
-        <G opacity={0.2}>
-          {puffs.map((p, i) => (
-            <Circle key={`b${i}`} cx={p.x} cy={deck + 30} r={p.r} fill="#FFFFFF" />
-          ))}
-        </G>
-        <G opacity={0.32}>
-          {puffs.map((p, i) => (
-            <Circle
-              key={`f${i}`}
-              cx={p.x + 22}
-              cy={deck + 70}
-              r={p.r * 0.9}
-              fill="#FFFFFF"
-            />
-          ))}
-          <Rect x={0} y={deck + 70} width={W} height={H} fill="#FFFFFF" />
-        </G>
+        {/* Cloud deck below: painted cumulus tops (Air's own sprites). */}
+        {[0, 1].map((row) =>
+          Array.from({ length: row ? 4 : 6 }, (_, i) => {
+            const n = row ? 4 : 6;
+            const cw = (W / n) * (row ? 1.9 : 1.5);
+            const ch = cw * (176 / 512);
+            const x = (i / n) * W - cw * 0.25 + (seeded(i + row * 10 + 40) - 0.5) * 40;
+            const y = deck + (row ? 70 : 10) - ch * 0.6;
+            return (
+              <SvgImage
+                key={`c${row}-${i}`}
+                href={AIR_DECK[(i + row) % 2]}
+                x={x}
+                y={y}
+                width={cw}
+                height={ch}
+                opacity={row ? 0.95 : 0.6}
+                preserveAspectRatio="none"
+              />
+            );
+          }),
+        )}
+        <Rect x={0} y={deck + 20} width={W} height={H - deck} fill="url(#airDeckFade)" />
       </Svg>
     </Base>
   );
