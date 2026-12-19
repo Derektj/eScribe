@@ -563,7 +563,7 @@
     "chipKeyboardReady": "Keyboard ready",
     "readyHint": "Your device already has a {{language}} keyboard installed — you're ready to type in {{endonym}}.",
     "reservedBody": "Reserved for a future language. Once a dictionary lands here, this slot promotes to a live profile automatically.",
-    "footer": "The two reserved slots hold space for future languages. Tier badges show which paid tier each profile is slated to open at — for now every live profile is freely selectable so you can pick your setup language before upgrading.",
+    "footer": "The two reserved slots hold space for future languages. Each language opens with the version on its badge: English with Blueprint, French, Spanish and Portuguese with Author, Russian and Hindi with Studio, German and Chinese with Carpet.",
     "cantOpenSettingsTitle": "Can't open settings",
     "cantOpenSettingsBody": "Open your device's Settings app and look for Language & Input (Android) or General › Keyboard (iOS) to add a new keyboard.",
     "keyboardHint": {
@@ -592,7 +592,12 @@
       "zh": "Chinese",
       "__A": "Reserved A",
       "__B": "Reserved B"
-    }
+    },
+    "lockedTitle": "{{language}} comes with {{tier}}",
+    "lockedBody": "{{language}} opens with {{tier}} ({{version}}). Pick that version or higher to use it.",
+    "lockedNotNow": "Not now",
+    "lockedSeeVersions": "See versions",
+    "lockedButton": "Opens with {{tier}}"
   },
   "editor": {
     "titlePlaceholder": "Untitled document",

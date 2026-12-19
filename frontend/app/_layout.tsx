@@ -16,6 +16,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { BootSplash, shouldSkipBootSplash } from "@/src/components/boot-splash";
 import { ErrorBoundary } from "@/src/components/error-boundary";
+import { LanguageTierGuard } from "@/src/components/language-tier-guard";
 import { LicenseGuard } from "@/src/components/license-guard";
 import { NavHistoryTracker } from "@/src/components/nav-history-tracker";
 import { SwipeBack } from "@/src/components/swipe-back";
@@ -205,6 +206,7 @@ export default function RootLayout() {
                     </Stack>
                     <SwipeBack />
                     <LicenseGuard />
+                    <LanguageTierGuard />
                     <NavHistoryTracker />
                     {!splashDone ? (
                       <BootSplash onDone={() => setSplashDone(true)} />

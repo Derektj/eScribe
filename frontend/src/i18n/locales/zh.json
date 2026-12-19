@@ -469,7 +469,6 @@
     "chipKeyboardReady": "键盘已就绪",
     "readyHint": "你的设备已安装 {{language}} 键盘 — 可以使用 {{endonym}} 输入了。",
     "reservedBody": "为未来语言预留。词典加入后，此位置会自动升级为已启用的配置。",
-    "footer": "两个预留位置为未来语言保留空间。档位标识显示每个配置计划在哪个付费档位开放 — 目前所有已启用配置都可自由选择，因此你可以在升级前选择设置语言。",
     "cantOpenSettingsTitle": "无法打开设置",
     "cantOpenSettingsBody": "请打开设备的“设置”应用，然后查找“语言和输入”（Android）或“通用 › 键盘”（iOS）以添加新键盘。",
     "keyboardHint": {

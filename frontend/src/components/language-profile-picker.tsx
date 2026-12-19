@@ -10,8 +10,10 @@
 // dedicated /languages screen still lists them for transparency.
 
 import Feather from "@react-native-vector-icons/feather";
+import { router } from "expo-router";
 import { memo, useMemo } from "react";
 import {
+  Alert,
   Modal,
   Pressable,
   StyleSheet,
@@ -24,6 +26,9 @@ import {
   LANGUAGE_PROFILES,
   useActiveLanguageProfile,
 } from "@/src/lib/language-profiles";
+import { TIER_INFO } from "@/src/lib/iap";
+import { useLicense } from "@/src/lib/license";
+import { tierVersion } from "@/src/lib/tier";
 import { colors } from "@/src/theme";
 
 interface LanguageProfilePickerProps {
@@ -52,7 +57,8 @@ function LanguageProfilePickerBase({
   visible,
   onClose,
 }: LanguageProfilePickerProps) {
-  const { activeId, setActive } = useActiveLanguageProfile();
+  const { activeId, setActive, isUnlocked } = useActiveLanguageProfile();
+  const lic = useLicense();
 
   // Only live profiles (blank/reserved slots are hidden here).
   const rows = useMemo(
@@ -84,17 +90,40 @@ function LanguageProfilePickerBase({
 
           <Text style={styles.subtitle}>
             Tap a profile to switch the app language. Each row reads in its
-            own language.
+            own language. Locked languages open with the version shown.
           </Text>
 
           <View style={styles.list}>
             {rows.map((p) => {
               const isActive = p.id === activeId || (!activeId && p.id === "en");
+              const locked = !isUnlocked(p.id);
+              const tierName = TIER_INFO[p.slatedTier].name;
               return (
                 <TouchableOpacity
                   key={p.id}
-                  style={[styles.row, isActive && styles.rowActive]}
+                  style={[styles.row, isActive && styles.rowActive, locked && styles.rowLocked]}
                   onPress={async () => {
+                    if (locked) {
+                      // Languages open with their version: send the
+                      // writer to Versions rather than switching.
+                      Alert.alert(
+                        `${p.name} comes with ${tierName}`,
+                        `${p.name} opens with ${tierName} (${tierVersion(p.slatedTier)}). Pick that version or higher to use it.`,
+                        [
+                          { text: "Not now", style: "cancel" },
+                          {
+                            text: "See versions",
+                            onPress: () => {
+                              onClose();
+                              router.push(
+                                `/versions?firstRun=${lic.hasLicense ? "0" : "1"}` as any,
+                              );
+                            },
+                          },
+                        ],
+                      );
+                      return;
+                    }
                     await setActive(p.id);
                     onClose();
                   }}
@@ -120,7 +149,12 @@ function LanguageProfilePickerBase({
                       </Text>
                     ) : null}
                   </View>
-                  {isActive ? (
+                  {locked ? (
+                    <View style={styles.lockChip}>
+                      <Feather name="lock" size={11} color={colors.muted} />
+                      <Text style={styles.lockChipText}>{tierName}</Text>
+                    </View>
+                  ) : isActive ? (
                     <Feather
                       name="check"
                       size={16}
@@ -146,6 +180,19 @@ function LanguageProfilePickerBase({
 export const LanguageProfilePicker = memo(LanguageProfilePickerBase);
 
 const styles = StyleSheet.create({
+  rowLocked: {
+    opacity: 0.6,
+  },
+  lockChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+  },
+  lockChipText: {
+    fontSize: 11,
+    fontWeight: "600",
+    color: colors.muted,
+  },
   backdrop: {
     flex: 1,
     backgroundColor: "rgba(0,0,0,0.45)",

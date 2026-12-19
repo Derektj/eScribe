@@ -10,7 +10,7 @@
 // setup selection, not a paywall surface.
 
 import Feather from "@react-native-vector-icons/feather";
-import { Stack } from "expo-router";
+import { router, Stack } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
@@ -31,6 +31,7 @@ import {
   useActiveLanguageProfile,
   useKeyboardAvailability,
 } from "@/src/lib/language-profiles";
+import { TIER_INFO } from "@/src/lib/iap";
 import { tierVersion } from "@/src/lib/tier";
 import { colors } from "@/src/theme";
 
@@ -62,9 +63,29 @@ export default function LanguagesScreen() {
   const handleActivate = useCallback(
     async (profile: LanguageProfile) => {
       if (profile.status !== "live") return;
+      if (!api.isUnlocked(profile.id)) {
+        // Languages open with their version.
+        const tierName = TIER_INFO[profile.slatedTier].name;
+        Alert.alert(
+          t("languages.lockedTitle", { language: profile.name, tier: tierName }),
+          t("languages.lockedBody", {
+            language: profile.name,
+            tier: tierName,
+            version: tierVersion(profile.slatedTier),
+          }),
+          [
+            { text: t("languages.lockedNotNow"), style: "cancel" },
+            {
+              text: t("languages.lockedSeeVersions"),
+              onPress: () => router.push("/versions?firstRun=0" as any),
+            },
+          ],
+        );
+        return;
+      }
       await api.setActive(profile.id);
     },
-    [api],
+    [api, t],
   );
 
   const openDeviceSettings = useCallback(async () => {
@@ -156,6 +177,7 @@ export default function LanguagesScreen() {
                 key={profile.id}
                 profile={profile}
                 isActive={api.activeId === profile.id}
+                locked={profile.status === "live" && !api.isUnlocked(profile.id)}
                 keyboardReady={keyboardReady}
                 onActivate={() => handleActivate(profile)}
                 onOpenKeyboardSettings={openDeviceSettings}
@@ -181,6 +203,8 @@ export default function LanguagesScreen() {
 type ProfileCardProps = {
   profile: LanguageProfile;
   isActive: boolean;
+  // Above the writer's tier: the Activate button becomes a lock.
+  locked: boolean;
   // True when the device already has a locale matching this
   // profile's language code (i.e. an OS keyboard is almost
   // certainly installed). Only meaningful for specialized-script
@@ -194,6 +218,7 @@ type ProfileCardProps = {
 function ProfileCard({
   profile,
   isActive,
+  locked,
   keyboardReady,
   onActivate,
   onOpenKeyboardSettings,
@@ -357,19 +382,27 @@ function ProfileCard({
               style={({ pressed }) => [
                 styles.primaryBtn,
                 {
-                  backgroundColor: isActive ? colors.success : colors.brandPrimary,
+                  backgroundColor: isActive
+                    ? colors.success
+                    : locked
+                      ? colors.muted
+                      : colors.brandPrimary,
                   opacity: isActive ? 1 : pressed ? 0.85 : 1,
                 },
               ]}
               testID={`language-${profile.id}-activate`}
             >
               <Feather
-                name={isActive ? "check" : "play"}
+                name={isActive ? "check" : locked ? "lock" : "play"}
                 size={12}
                 color="#fff"
               />
               <Text style={styles.primaryBtnText}>
-                {isActive ? t("common.active") : t("common.activate")}
+                {isActive
+                  ? t("common.active")
+                  : locked
+                    ? t("languages.lockedButton", { tier: TIER_INFO[profile.slatedTier].name })
+                    : t("common.activate")}
               </Text>
             </Pressable>
           </View>

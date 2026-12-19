@@ -469,7 +469,6 @@
     "chipKeyboardReady": "Clavier prêt",
     "readyHint": "Votre appareil possède déjà un clavier {{language}} — vous êtes prêt à écrire en {{endonym}}.",
     "reservedBody": "Réservé à une future langue. Lorsqu’un dictionnaire sera disponible ici, cet emplacement deviendra automatiquement un profil actif.",
-    "footer": "Les deux emplacements réservés gardent de la place pour de futures langues. Les badges de formule indiquent à quelle formule payante chaque profil est destiné — pour l’instant, chaque profil actif est librement sélectionnable afin que vous puissiez choisir votre langue de configuration avant d’améliorer votre formule.",
     "cantOpenSettingsTitle": "Impossible d’ouvrir les réglages",
     "cantOpenSettingsBody": "Ouvrez l’app Réglages de votre appareil et recherchez Langue et saisie (Android) ou Général › Clavier (iOS) pour ajouter un nouveau clavier.",
     "keyboardHint": {

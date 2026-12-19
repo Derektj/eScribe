@@ -469,7 +469,6 @@
     "chipKeyboardReady": "Teclado listo",
     "readyHint": "Tu dispositivo ya tiene instalado un teclado de {{language}} — ya puedes escribir en {{endonym}}.",
     "reservedBody": "Reservado para un idioma futuro. Cuando llegue un diccionario aquí, esta casilla pasará automáticamente a ser un perfil activo.",
-    "footer": "Las dos casillas reservadas guardan espacio para futuros idiomas. Los distintivos de nivel muestran en qué nivel de pago está previsto abrir cada perfil — por ahora todos los perfiles activos se pueden elegir gratis para que puedas configurar el idioma antes de mejorar.",
     "cantOpenSettingsTitle": "No se pueden abrir los ajustes",
     "cantOpenSettingsBody": "Abre la app Ajustes de tu dispositivo y busca Idioma e introducción de texto (Android) o General › Teclado (iOS) para añadir un teclado nuevo.",
     "keyboardHint": {
