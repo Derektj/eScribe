@@ -92,7 +92,11 @@ export const L11_SLINGSHOT_TARGET = 0.9;    // throttle needed for a clean exit
 // through L2 first.
 export const L12_PLASMA_AT = 10;            // seconds into the level
 export const L12_PLASMA_DURATION = 5.5;     // seconds HUD stays occluded
-export const L12_FUEL_BURN_PER_SEC = 0.045; // ~22s to empty tank at full throttle
+// Burn is RATE * (0.5 + throttle). At 0.045 the default 55% throttle
+// emptied the tank at ~21 s, before the 22 s level (longer with the
+// plasma tagon) could finish, so Level 12 could not be won.
+// 0.03: ~22 s at full throttle, ~32 s at 55%.
+export const L12_FUEL_BURN_PER_SEC = 0.03;
 export const L12_SHAKE_WINDOW = 12;         // seconds to shake the plasma-tagon
 export const L12_SHAKE_THRESHOLD = 1.8;     // tougher than L5/L6 — you're flying blind
 export const L12_CORRIDOR_WIDTH_LOCKED = 0.26;

@@ -269,7 +269,9 @@ export default function SpaceCanvas({
   // and hits were then judged against a different picture than the
   // one on screen.
   const sizeRef = useRef<{ w: number; h: number } | null>(null);
-  sizeRef.current = size;
+  useEffect(() => {
+    sizeRef.current = size;
+  }, [size]);
   const [levelN, setLevelN] = useState(firstLevel);
   // Mirror `levelN` in a ref so the long-lived `step()` closure
   // (which only re-binds on `phase` change) always reads the
