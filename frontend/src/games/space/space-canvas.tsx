@@ -2620,10 +2620,11 @@ export default function SpaceCanvas({
     if (kind !== "ink" && levelTimerRef.current < LEVEL_GRACE_SEC) return;
     const now = elapsedRef.current;
     const last = spawnTimersRef.current[bucket] ?? 0;
-    // Density ramps ~12% per level beyond L1 — so L8's wreckage
-    // field hurls ~2× the per-second budget of L3's asteroid belt
-    // at the writer, without needing a per-level spec edit.
-    const densityMult = 1 + (levelNRef.current - 1) * 0.12;
+    // Density ramps ~6% per level beyond L1. It was 12%, which made
+    // L8's wreckage field ~4.4 hazards a second inside the narrow lane
+    // the new HUD leaves the ship (x 0.24-0.78): even a perfect
+    // auto-pilot could not get through it.
+    const densityMult = 1 + (levelNRef.current - 1) * 0.06;
     if (now - last < 1 / (rate * densityMult)) return;
     spawnTimersRef.current[bucket] = now;
     const id = nextSpriteIdRef.current++;
