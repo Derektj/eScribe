@@ -263,6 +263,15 @@ export default function SpaceCanvas({
   const beeps = useBeeps();
 
   const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  // The game loop's step() is captured once when play starts, so it
+  // must read the live size through this ref. Reading `size` there
+  // froze the first layout (e.g. portrait before the landscape lock),
+  // and hits were then judged against a different picture than the
+  // one on screen.
+  const sizeRef = useRef<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    sizeRef.current = size;
+  }, [size]);
   const [levelN, setLevelN] = useState(firstLevel);
   // Mirror `levelN` in a ref so the long-lived `step()` closure
   // (which only re-binds on `phase` change) always reads the
@@ -1881,7 +1890,7 @@ export default function SpaceCanvas({
   }
   /** Knock the ship away from whatever hit it. */
   function knockBack(fromPxX: number, fromPxY: number) {
-    const safe = size ?? { w: 1, h: 1 };
+    const safe = sizeRef.current ?? { w: 1, h: 1 };
     const dx = shipXRef.current * safe.w - fromPxX;
     const dy = shipYRef.current * safe.h - fromPxY;
     const d = Math.max(1, Math.hypot(dx, dy));
@@ -1893,7 +1902,7 @@ export default function SpaceCanvas({
    *  for CRASH_SEC, then the result screen opens with `msg`. */
   function crashShip(msg: string) {
     if (crashRef.current || fatalMsgRef.current) return;
-    const safe = size ?? { w: 1, h: 1 };
+    const safe = sizeRef.current ?? { w: 1, h: 1 };
     const x = shipXRef.current * safe.w;
     const y = shipYRef.current * safe.h;
     crashRef.current = { at: elapsedRef.current, msg, x, y };
@@ -1949,7 +1958,7 @@ export default function SpaceCanvas({
   }
 
   function updateBurstsAndCull(dt: number): number {
-    const safe = size ?? { w: 1, h: 1 };
+    const safe = sizeRef.current ?? { w: 1, h: 1 };
     const shipPxX = shipXRef.current * safe.w;
     const shipPxY = shipYRef.current * safe.h;
     const nextBursts: Burst[] = [];
@@ -2009,7 +2018,7 @@ export default function SpaceCanvas({
     levelN: number,
     dt: number,
   ) {
-    const safe = size ?? { w: 1, h: 1 };
+    const safe = sizeRef.current ?? { w: 1, h: 1 };
     const shipPxX = shipXRef.current * safe.w;
     const shipPxY = shipYRef.current * safe.h;
     const nextSprites: Sprite[] = [];
@@ -2662,10 +2671,11 @@ export default function SpaceCanvas({
     if (kind !== "ink" && levelTimerRef.current < LEVEL_GRACE_SEC) return;
     const now = elapsedRef.current;
     const last = spawnTimersRef.current[bucket] ?? 0;
-    // Density ramps ~12% per level beyond L1 — so L8's wreckage
-    // field hurls ~2× the per-second budget of L3's asteroid belt
-    // at the writer, without needing a per-level spec edit.
-    const densityMult = 1 + (levelNRef.current - 1) * 0.12;
+    // Density ramps ~6% per level beyond L1. It was 12%, which made
+    // L8's wreckage field ~4.4 hazards a second inside the narrow lane
+    // the new HUD leaves the ship (x 0.24-0.78): even a perfect
+    // auto-pilot could not get through it.
+    const densityMult = 1 + (levelNRef.current - 1) * 0.06;
     if (now - last < 1 / (rate * densityMult)) return;
     spawnTimersRef.current[bucket] = now;
     const id = nextSpriteIdRef.current++;
