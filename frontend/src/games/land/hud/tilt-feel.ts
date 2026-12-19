@@ -14,6 +14,8 @@
 //   • Flat-phone guard. When the phone is laid nearly flat the roll
 //     angle turns to noise, so the last good reading is held instead
 //     of letting the car twitch.
+//   • Flip-proof. Turning the phone round to the other landscape side
+//     keeps steering the right way without recalibrating.
 //   • Rate limit. Steering can't swing from full left to full right in
 //     one reading, so a bump of the hand never jerks the car.
 
@@ -62,7 +64,10 @@ export class LandTiltFilter {
     const mag = Math.hypot(g.x, g.y, g.z) || 1;
     // Phone nearly flat: hold the last good angle.
     if (Math.hypot(g.x, g.y) / mag > 0.3) {
-      const raw = wrapAngle(readAngles(g).roll - neutralRoll);
+      let raw = wrapAngle(readAngles(g).roll - neutralRoll);
+      // Phone flipped to the other landscape side since calibrating:
+      // the hold is now half a turn away, so measure from there.
+      if (Math.abs(raw) > 1.9) raw = wrapAngle(raw - Math.PI);
       if (!this.primed) {
         this.angle = raw;
         this.primed = true;

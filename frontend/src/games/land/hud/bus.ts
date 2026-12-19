@@ -35,6 +35,8 @@ export type LandTelemetry = {
   pos: string;
   /** 0..1 car damage. */
   damage: number;
+  /** The race has ended (finish, wreck or Round clear): engine off. */
+  over: boolean;
 };
 
 const EMPTY: LandTelemetry = {
@@ -51,6 +53,7 @@ const EMPTY: LandTelemetry = {
   cockpit: false,
   pos: "",
   damage: 0,
+  over: false,
 };
 
 let current: LandTelemetry = EMPTY;

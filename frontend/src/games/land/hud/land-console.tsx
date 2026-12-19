@@ -306,7 +306,15 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
     }, [paused]);
 
     // ---- F1 engine: runs while racing, revs with the gearbox.
-    const racing = prefsLoaded && !paused && hud.lives > 0;
+    const racing = prefsLoaded && !paused && hud.lives > 0 && !tele.over;
+    // Race over: let go of everything so nothing carries into the
+    // results or the next race.
+    useEffect(() => {
+      if (!tele.over) return;
+      setPedal("gas", false);
+      setPedal("brake", false);
+      setBoost(false);
+    }, [tele.over]);
     useEffect(() => {
       if (!racing) {
         stopF1();
@@ -673,9 +681,9 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
                   <ScorePill score={hud.score} lives={hud.lives} ff={ff} hit={hit} />
                 </TopRow>
 
-                {/* ---- under the score: race position and lap */}
+                {/* ---- under the level pill: race position and lap (kept clear of Horn/Boost) */}
                 {posNow || tele.lap ? (
-                  <View style={[styles.infoCol, { right: lay.r, top: lay.t + (lay.compact ? 52 : 58) }]} pointerEvents="none">
+                  <View style={[styles.infoCol, { left: lay.l, top: lay.t + (lay.compact ? 52 : 58) }]} pointerEvents="none">
                     {posNow ? <InfoPill ff={ff} text={`P${posNow.replace(/^P/, "")} / ${posOf}`} dotColor={K.amber} /> : null}
                     {tele.lap && !narrow ? <InfoPill ff={ff} text={tele.lap.toUpperCase()} /> : null}
                   </View>
@@ -1148,7 +1156,7 @@ function BoostAction({
 // ---------------------------------------------------------------- styles
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: C.deep, overflow: "hidden", ...(Platform.OS === "web" ? ({ userSelect: "none" } as object) : null) },
-  infoCol: { position: "absolute", alignItems: "flex-end", gap: 8 },
+  infoCol: { position: "absolute", alignItems: "flex-start", gap: 8 },
   rightCol: { position: "absolute", alignItems: "flex-end", gap: 14 },
   btnRow: { flexDirection: "row", alignItems: "flex-end", gap: 14 },
   pedalRow: { flexDirection: "row", alignItems: "flex-end", gap: 14 },

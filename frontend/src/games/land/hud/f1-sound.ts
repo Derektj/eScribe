@@ -24,7 +24,18 @@ landSound.subscribe(() => {
 });
 const ENGINE_VOL = 0.42;
 
-type Cue = "upshift" | "downshift" | "boost" | "horn";
+type Cue =
+  | "upshift"
+  | "downshift"
+  | "boost"
+  | "horn"
+  | "crash"
+  | "bump"
+  | "pass"
+  | "chime"
+  | "alert"
+  | "warn"
+  | "launch";
 
 let engine: AudioPlayer | null = null;
 const cues: Partial<Record<Cue, AudioPlayer>> = {};
@@ -33,6 +44,30 @@ const CUE_VOL: Record<Cue, number> = {
   downshift: 0.3,
   boost: 0.5,
   horn: 0.55,
+  crash: 0.75,
+  bump: 0.6,
+  pass: 0.45,
+  chime: 0.4,
+  alert: 0.4,
+  warn: 0.4,
+  launch: 0.45,
+};
+
+// Sources, created on first use. Race beeps (lap chime, warnings,
+// lights) come through here too, so Land's mute and volume in Pause
+// and the Games switch silence every sound in the race.
+const SRC: Record<Cue, () => number> = {
+  upshift: () => require("@/assets/sounds/salihub/land/upshift.m4a"),
+  downshift: () => require("@/assets/sounds/salihub/land/downshift.m4a"),
+  boost: () => require("@/assets/sounds/salihub/land/boost.m4a"),
+  horn: () => require("@/assets/sounds/salihub/land/horn.m4a"),
+  crash: () => require("@/assets/sounds/salihub/land/crash.m4a"),
+  bump: () => require("@/assets/sounds/salihub/land/bump.m4a"),
+  pass: () => require("@/assets/sounds/salihub/land/pass.m4a"),
+  chime: () => require("@/assets/sounds/beep-chime.wav"),
+  alert: () => require("@/assets/sounds/beep-alert.wav"),
+  warn: () => require("@/assets/sounds/beep-warn.wav"),
+  launch: () => require("@/assets/sounds/beep-launch.wav"),
 };
 
 function make(src: number, vol: number, loop = false): AudioPlayer | null {
@@ -49,26 +84,9 @@ function make(src: number, vol: number, loop = false): AudioPlayer | null {
 function players() {
   if (!engine)
     engine = make(require("@/assets/sounds/salihub/land/engine.wav"), 0, true);
-  if (!cues.upshift)
-    cues.upshift = make(
-      require("@/assets/sounds/salihub/land/upshift.m4a"),
-      CUE_VOL.upshift,
-    ) ?? undefined;
-  if (!cues.downshift)
-    cues.downshift = make(
-      require("@/assets/sounds/salihub/land/downshift.m4a"),
-      CUE_VOL.downshift,
-    ) ?? undefined;
-  if (!cues.boost)
-    cues.boost = make(
-      require("@/assets/sounds/salihub/land/boost.m4a"),
-      CUE_VOL.boost,
-    ) ?? undefined;
-  if (!cues.horn)
-    cues.horn = make(
-      require("@/assets/sounds/salihub/land/horn.m4a"),
-      CUE_VOL.horn,
-    ) ?? undefined;
+  for (const c of Object.keys(SRC) as Cue[]) {
+    if (!cues[c]) cues[c] = make(SRC[c](), CUE_VOL[c]) ?? undefined;
+  }
 }
 
 let running = false;
@@ -131,6 +149,7 @@ export function stopF1() {
 }
 
 /** Play a short cue. */
+export type LandCue = Cue;
 export function f1Cue(c: Cue) {
   if (!gamesOn() || master() <= 0) return;
   players();

@@ -170,18 +170,21 @@ export const depthP = (y: number) => Math.pow(Math.max(0, y), 1.5);
 /** Player's row in the game (see checkCollisions). */
 export const PLAYER_Y = 0.7;
 
-export function makeView(w: number, h: number) {
+export function makeView(w: number, h: number, cam = 0.5) {
   const hz = h * HORIZON;
   const ground = h - hz;
   const roadHalf = (p: number) => w * (0.032 + 0.37 * p);
   const sy = (p: number) => hz + ground * p;
   /** Game lane x (road edges at 0.14 and 0.86) -> screen x at depth p. */
-  const sx = (x: number, p: number) => w / 2 + ((x - 0.5) / 0.36) * roadHalf(p);
+  /** Road centre on screen at depth p: the chase camera follows the
+   *  car across the road, so the road slides the other way. */
+  const cxAt = (p: number) => w / 2 - ((cam - 0.5) / 0.36) * roadHalf(p);
+  const sx = (x: number, p: number) => cxAt(p) + ((x - 0.5) / 0.36) * roadHalf(p);
   const playerP = depthP(PLAYER_Y);
   // Car size at the player's row; everything else scales by depth.
   const carW = Math.min(w * 0.18, h * 0.34);
   const scaleAt = (p: number) => p / playerP;
-  return { hz, ground, roadHalf, sy, sx, playerP, carW, scaleAt };
+  return { hz, ground, roadHalf, sy, sx, cxAt, playerP, carW, scaleAt };
 }
 export type View = ReturnType<typeof makeView>;
 
@@ -414,6 +417,10 @@ export type SceneProps = {
   finishY?: number | null;
   /** Last lap: the line gets the FINISH gantry. */
   finishGantry?: boolean;
+  /** Chase camera's lane position (follows the car). */
+  cam?: number;
+  /** Our sideways speed, for the car's yaw into a turn. */
+  yaw?: number;
 };
 
 const DASH = 50; // world units per dash cycle (1000 / 20)
@@ -448,9 +455,9 @@ function stream(
 
 export function LandScene(props: SceneProps) {
   const { w, h, level, wet, scroll, carX, steer, speed } = props;
-  const v = makeView(w, h);
+  const v = makeView(w, h, props.cam ?? 0.5);
   const pal = paletteFor(level, wet);
-  const { hz, sy, sx, roadHalf } = v;
+  const { hz, sy, sx, roadHalf, cxAt } = v;
   // Strip depth u (even spacing in the world) -> screen depth p.
   const P = (u: number) => u * u;
 
@@ -464,7 +471,7 @@ export function LandScene(props: SceneProps) {
   });
 
   // --- road edges + kerbs
-  const edge = (side: -1 | 1, p: number) => w / 2 + side * roadHalf(p);
+  const edge = (side: -1 | 1, p: number) => cxAt(p) + side * roadHalf(p);
   const roadPath = `M${edge(-1, 0)} ${hz} L${edge(1, 0)} ${hz} L${edge(1, 1.05)} ${sy(1.05)} L${edge(-1, 1.05)} ${sy(1.05)} Z`;
   let kerbRed = "";
   let kerbWhite = "";
@@ -491,13 +498,14 @@ export function LandScene(props: SceneProps) {
     const p1 = P(u1);
     const hw0 = Math.max(0.4, w * 0.0035 * (0.3 + p0 * 2));
     const hw1 = Math.max(0.4, w * 0.0035 * (0.3 + p1 * 2));
-    const cx = w / 2;
-    dashes += `M${cx - hw0} ${sy(p0)} L${cx + hw0} ${sy(p0)} L${cx + hw1} ${sy(p1)} L${cx - hw1} ${sy(p1)} Z `;
+    const cx0 = cxAt(p0);
+    const cx1 = cxAt(p1);
+    dashes += `M${cx0 - hw0} ${sy(p0)} L${cx0 + hw0} ${sy(p0)} L${cx1 + hw1} ${sy(p1)} L${cx1 - hw1} ${sy(p1)} Z `;
   });
 
   // --- fence: posts and a rail on both sides, beyond the kerbs
   let fence = "";
-  const fenceX = (side: -1 | 1, p: number) => w / 2 + side * roadHalf(p) * 1.55;
+  const fenceX = (side: -1 | 1, p: number) => cxAt(p) + side * roadHalf(p) * 1.55;
   stream(scroll, POST, N_POST, (u0) => {
     const p = P(u0);
     const ph = h * 0.06 * (0.15 + p * 1.2);
@@ -520,9 +528,9 @@ export function LandScene(props: SceneProps) {
     for (const side of [-1, 1] as const) {
       const j = id * 2 + (side > 0 ? 1 : 0);
       const far = 2.2 + (((((j * 7) % 5) + 5) % 5) / 5) * 0.9;
-      trees.push({ x: w / 2 + side * roadHalf(p) * far, y: sy(p), s: 0.12 + p * 1.25, id: j });
+      trees.push({ x: cxAt(p) + side * roadHalf(p) * far, y: sy(p), s: 0.12 + p * 1.25, id: j });
       if (((j % 2) + 2) % 2 === 0) {
-        trees.push({ x: w / 2 + side * roadHalf(p) * (far + 1.3), y: sy(p) - 1, s: (0.12 + p * 1.25) * 0.75, id: j + 10000 });
+        trees.push({ x: cxAt(p) + side * roadHalf(p) * (far + 1.3), y: sy(p) - 1, s: (0.12 + p * 1.25) * 0.75, id: j + 10000 });
       }
     }
   });
@@ -647,7 +655,8 @@ export function LandScene(props: SceneProps) {
             opacity={0.22}
           />
         ) : null}
-        {/* L3 chicanes: red/white blocks weaving across the road */}
+        {/* L3 chicanes: a red/white racing line painted flat on the
+            road (paint, not an obstacle) weaving through the bends */}
         {props.chicanes
           ? (() => {
               const out: ReactNode[] = [];
@@ -655,10 +664,11 @@ export function LandScene(props: SceneProps) {
                 const p = P(u0);
                 const swing = Math.sin(scroll / 100 + id * 0.9) * 0.18;
                 const bw = roadHalf(p) * 0.28;
-                const bh = Math.max(1.5, h * 0.03 * p);
+                const bh = Math.max(1, h * 0.012 * p);
                 out.push(
                   <Rect
                     key={`ch${id}`}
+                    opacity={0.7}
                     x={sx(0.5 + swing, p) - bw / 2}
                     y={sy(p) - bh}
                     width={bw}
@@ -674,13 +684,13 @@ export function LandScene(props: SceneProps) {
         {/* L4 water spot and hairpin line */}
         {props.water ? (
           <G opacity={0.75}>
-            <Ellipse cx={w / 2} cy={sy(depthP(0.47))} rx={roadHalf(depthP(0.47)) * 0.8} ry={Math.max(3, h * 0.025)} fill="#38BDF8" />
-            <Ellipse cx={w / 2 - roadHalf(depthP(0.47)) * 0.2} cy={sy(depthP(0.47)) - 1} rx={roadHalf(depthP(0.47)) * 0.3} ry={Math.max(1, h * 0.006)} fill="#E0F2FE" opacity={0.8} />
+            <Ellipse cx={cxAt(depthP(0.47))} cy={sy(depthP(0.47))} rx={roadHalf(depthP(0.47)) * 0.8} ry={Math.max(3, h * 0.025)} fill="#38BDF8" />
+            <Ellipse cx={cxAt(depthP(0.47)) - roadHalf(depthP(0.47)) * 0.2} cy={sy(depthP(0.47)) - 1} rx={roadHalf(depthP(0.47)) * 0.3} ry={Math.max(1, h * 0.006)} fill="#E0F2FE" opacity={0.8} />
           </G>
         ) : null}
         {props.hairpin ? (
           <Path
-            d={`M${sx(0.2, depthP(0.25))} ${sy(depthP(0.25))} Q ${w / 2} ${sy(depthP(0.4))} ${sx(0.8, depthP(0.25))} ${sy(depthP(0.25))}`}
+            d={`M${sx(0.2, depthP(0.25))} ${sy(depthP(0.25))} Q ${cxAt(depthP(0.4))} ${sy(depthP(0.4))} ${sx(0.8, depthP(0.25))} ${sy(depthP(0.25))}`}
             stroke="#F97316"
             strokeWidth={3}
             strokeDasharray="6 4"
@@ -692,14 +702,14 @@ export function LandScene(props: SceneProps) {
           <G>
             <Rect x={edge(-1, 0.05) - 4} y={sy(0.05) - h * 0.14} width={3} height={h * 0.14} fill="#3A3330" />
             <Rect x={edge(1, 0.05) + 1} y={sy(0.05) - h * 0.14} width={3} height={h * 0.14} fill="#3A3330" />
-            <Rect x={w / 2 - w * 0.07} y={sy(0.05) - h * 0.15} width={w * 0.14} height={h * 0.05} rx={4} fill="#1F1B1A" />
+            <Rect x={cxAt(0.05) - w * 0.07} y={sy(0.05) - h * 0.15} width={w * 0.14} height={h * 0.05} rx={4} fill="#1F1B1A" />
             {[0, 1, 2].map((i) => {
               const on = props.lightsStage >= i + 1;
               const col = i === 0 ? "#FF3B2E" : i === 1 ? "#FBBF24" : "#22C55E";
               return (
                 <G key={i}>
-                  {on ? <Circle cx={w / 2 + (i - 1) * w * 0.04} cy={sy(0.05) - h * 0.125} r={h * 0.028} fill={col} opacity={0.35} /> : null}
-                  <Circle cx={w / 2 + (i - 1) * w * 0.04} cy={sy(0.05) - h * 0.125} r={h * 0.015} fill={on ? col : "#3A2421"} />
+                  {on ? <Circle cx={cxAt(0.05) + (i - 1) * w * 0.04} cy={sy(0.05) - h * 0.125} r={h * 0.028} fill={col} opacity={0.35} /> : null}
+                  <Circle cx={cxAt(0.05) + (i - 1) * w * 0.04} cy={sy(0.05) - h * 0.125} r={h * 0.015} fill={on ? col : "#3A2421"} />
                 </G>
               );
             })}
@@ -738,7 +748,7 @@ export function LandScene(props: SceneProps) {
           </G>
         ) : null}
         {props.showPlayer ? (
-          <G opacity={props.invuln ? 0.55 : 1} transform={`translate(${px} ${py}) scale(${k}) rotate(${steer * 3 + (bounce ? Math.sin(now / 30) * bounce * 4 : 0)})`}>
+          <G opacity={props.invuln ? 0.55 : 1} transform={`translate(${px} ${py}) scale(${k}) rotate(${(props.yaw ?? steer * 0.9) * 7 + (bounce ? Math.sin(now / 30) * bounce * 4 : 0)})`}>
             <CarRear
               flame={props.boost ? 1 : Math.max(0, speed - 0.6)}
               brake={props.brake}
