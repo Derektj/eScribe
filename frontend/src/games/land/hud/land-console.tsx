@@ -6,13 +6,14 @@
 // lives are untouched. Driver input goes to the game through
 // ./bus (wheel, pedals, boost), outside React, so steering is smooth.
 //
-// Layout (landscape, inside the safe areas, cream shell):
-//   top        pause · level + progress · checkpoint · score + lives
-//   left       F1 steering wheel (drag to turn, springs back)
-//              Tilt: a tilt gauge instead of the wheel
-//   centre     the race, full screen like Space (only a
-//              small speed / gear / fuel readout at its foot)
+// Layout: the shared SaliHub glass console (salihub/console-kit,
+// taken from the approved Underwater console), inside safe areas:
+//   top        pause · level + bar · objective · score + hearts,
+//              race position and lap pills under the score
+//   left       glass steering wheel (drag to turn, springs back);
+//              Tilt turns the same wheel
 //   right      Horn + Boost above, Brake + tall Gas pedal below
+//   bottom     SPEED · GEAR · FUEL · CAR
 //
 // Before the first race: "How do you want to drive?" (Touch / Tilt),
 // remembered. Tilt asks motion permission on that tap, then
@@ -20,9 +21,8 @@
 // rest: controls, sensitivity, recalibrate, camera, haptics, restart
 // and exit. Portrait pauses the race and asks to rotate.
 
-import Feather from "@react-native-vector-icons/feather";
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useFonts } from "expo-font";
+import { LinearGradient } from "expo-linear-gradient";
 import { DeviceMotion } from "expo-sensors";
 import * as ScreenOrientation from "expo-screen-orientation";
 import React, {
@@ -36,7 +36,6 @@ import {
   Animated,
   Easing,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   View,
@@ -44,14 +43,7 @@ import {
 } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, {
-  Circle,
-  G,
-  Line,
-  Path,
-  Rect,
-  Text as SvgText,
-} from "react-native-svg";
+import Svg, { Path } from "react-native-svg";
 
 import {
   MGCContext,
@@ -83,7 +75,41 @@ import {
   setSteer,
   useLandTelemetry,
 } from "./bus";
-import { f1Cue, startF1, stopF1, warmF1 } from "./f1-sound";
+import {
+  BottomCenter,
+  CalibrateScreen,
+  Cap,
+  ChoiceSheet,
+  F,
+  type FF,
+  Glass,
+  HitVignette,
+  InfoPill,
+  K,
+  KitProvider,
+  LevelPill,
+  MenuButton,
+  ObjectivePill,
+  PauseButton,
+  PauseMenu,
+  RotateScreen,
+  RoundAction,
+  ScorePill,
+  Seg,
+  SetLabel,
+  StatsBar,
+  StepScale,
+  THEMES,
+  Toast,
+  TopCenter,
+  TopLeft,
+  TopRow,
+  WheelArt,
+  kitLayout,
+  useKitFonts,
+  useKitTheme,
+} from "@/src/games/salihub/console-kit/kit";
+import { f1Cue, landSound, startF1, stopF1, warmF1 } from "./f1-sound";
 import { LandTiltFilter } from "./tilt-feel";
 
 type HudState = { score: number; lives: number };
@@ -93,33 +119,7 @@ function mergeHud(prev: HudState, p: Partial<HudState>): HudState {
 }
 
 // ---------------------------------------------------------------- tokens
-export const C = {
-  cream: "#F3ECDF",
-  paper: "#FBF7F0",
-  ink: "#2B2522",
-  inkSoft: "#5A4E47",
-  mute: "#8C8075",
-  line: "rgba(43,37,34,0.13)",
-  rust: "#A44D33",
-  rustDeep: "#82391F",
-  rustTint: "rgba(164,77,51,0.12)",
-  graphite: "#25211F",
-  steel: "#3B3532",
-  amber: "#E2A13A",
-  red: "#C8452F",
-  green: "#3E8E5A",
-  led: { g: "#4BD37B", r: "#F0503C", b: "#4AA3FF", off: "#3A3431" },
-};
-const F = {
-  med: "SpaceGrotesk-Medium",
-  semi: "SpaceGrotesk-SemiBold",
-  bold: "SpaceGrotesk-Bold",
-};
-const FONT_FILES = {
-  [F.med]: require("@/assets/fonts/salihub/SpaceGrotesk_500Medium.ttf"),
-  [F.semi]: require("@/assets/fonts/salihub/SpaceGrotesk_600SemiBold.ttf"),
-  [F.bold]: require("@/assets/fonts/salihub/SpaceGrotesk_700Bold.ttf"),
-};
+export const C = { deep: THEMES.land.deep };
 const TOTAL_LEVELS = 12;
 
 // Wheel: degrees of lock each way, and the steering curve (a little
@@ -184,8 +184,7 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
     },
     ref,
   ) {
-    const [fontsLoaded, fontErr] = useFonts(FONT_FILES);
-    const fontsOk = fontsLoaded || fontErr != null;
+    const ff = useKitFonts();
     const { width: W, height: H } = useWindowDimensions();
     const insets = useSafeAreaInsets();
     const portrait = H > W;
@@ -623,335 +622,219 @@ export const LandConsole = forwardRef<MGCGameRef, LandConsoleProps>(
       boostKey.set(fireBoost);
     });
 
-    // ---- layout
-    const padL = Math.max(12, insets.left + 6);
-    const padR = Math.max(12, insets.right + 6);
-    const padT = Math.max(8, insets.top + 4);
-    const padB = Math.max(8, insets.bottom + 4);
-    const TB = 48; // top bar
-    const GAP = 10;
-    const colH = H - padT - TB - GAP - padB;
-    const LC = Math.round(Math.max(150, Math.min(250, H * 0.48)));
-    const RC = Math.round(Math.max(146, Math.min(210, H * 0.41)));
-    const winT = padT + TB + GAP;
-    const wheelD = Math.round(Math.min(LC - 4, colH * 0.86, 220));
-    const gasH = Math.round(Math.max(120, Math.min(colH * 0.6, 200)));
-    const gasW = Math.round(Math.max(56, Math.min(RC * 0.42, 74)));
-    const brakeW = Math.round(gasW * 1.12);
-    const brakeH = Math.round(gasH * 0.66);
-    const btnD = Math.round(Math.max(48, Math.min(60, colH * 0.2)));
-
+    // ---- layout (the Underwater console's, from the kit)
+    const lay = kitLayout(insets, H);
+    const wheelD = lay.compact ? 136 : 160;
+    const gasH = Math.round(Math.max(112, Math.min(lay.compact ? 150 : 196, H - lay.t - 116 - insets.bottom)));
+    const brakeH = Math.round(gasH * 0.62);
     const label = levelLabel
       ? levelLabel(level)
       : `LAND · ${level} / ${TOTAL_LEVELS}`;
-    const ff = (f: string) =>
-      fontsOk ? { fontFamily: f } : { fontWeight: "700" as const };
     const showHud = !entering && !portrait;
+    const narrow = W < 760;
+    const [posNow, posOf] = tele.pos ? tele.pos.split(" / ") : [null, null];
+    const tiltDeg = tiltDial.interpolate({ inputRange: [-1, 1], outputRange: ["-120deg", "120deg"] });
+    const wheelDeg = rot.interpolate({ inputRange: [-180, 180], outputRange: ["-180deg", "180deg"] });
 
     return (
       <MGCContext.Provider value={ctx}>
-        <View style={styles.root}>
-          {/* ---- the race, full screen (HUD floats over it) */}
-          <View
-            style={StyleSheet.absoluteFill}
-          >
+        <KitProvider theme={THEMES.land}>
+          <View style={styles.root}>
+            {/* ---- the race, full screen (HUD floats over it) */}
             <View style={StyleSheet.absoluteFill}>{children}</View>
-            <Animated.View
-              pointerEvents="none"
-              style={[StyleSheet.absoluteFill, styles.hitEdge, { opacity: hit }]}
-            />
-            {showHud && !tele.cockpit ? (
-              <View pointerEvents="none" style={styles.readWrap}>
-                <View style={styles.read}>
-                  {tele.pos ? (
-                    <>
-                      <Text allowFontScaling={false} style={[styles.readPos, ff(F.bold)]}>
-                        {tele.pos.split(" / ")[0]}
-                      </Text>
-                      <Text allowFontScaling={false} style={[styles.readUnit, ff(F.med)]}>
-                        / {tele.pos.split(" / ")[1]}
-                      </Text>
-                      <View style={styles.readDot} />
-                    </>
-                  ) : null}
-                  <Text allowFontScaling={false} style={[styles.readBig, ff(F.bold)]}>
-                    {Math.abs(tele.kmh)}
-                  </Text>
-                  <Text allowFontScaling={false} style={[styles.readUnit, ff(F.med)]}>
-                    km/h
-                  </Text>
-                  <View style={styles.readDot} />
-                  <Text allowFontScaling={false} style={[styles.readUnit, ff(F.semi)]}>
-                    {tele.reversing ? "R" : tele.gear <= 0 ? "N" : `G${tele.gear}`}
-                  </Text>
-                  <View style={styles.readDot} />
-                  <Text allowFontScaling={false} style={[styles.readUnit, ff(F.med)]}>
-                    Fuel {Math.round(tele.fuel * 100)}%
-                  </Text>
-                  <View style={styles.readDot} />
-                  <Text allowFontScaling={false} style={[styles.readUnit, ff(F.med)]}>
-                    Car
-                  </Text>
-                  <View style={styles.dmgTrack}>
-                    <View
-                      style={[
-                        styles.dmgFill,
-                        {
-                          width: `${Math.round((1 - tele.damage) * 100)}%`,
-                          backgroundColor:
-                            tele.damage >= 0.65
-                              ? "#EF4444"
-                              : tele.damage >= 0.35
-                                ? "#F59E0B"
-                                : "#4ADE80",
-                        },
-                      ]}
-                    />
-                  </View>
-                </View>
-              </View>
-            ) : null}
-          </View>
+            <HitVignette opacity={hit} id="landhit" />
 
-          {/* ---- top bar */}
-          {showHud ? (
-            <View
-              style={[
-                styles.top,
-                { left: padL, right: padR, top: padT, height: TB },
-              ]}
-            >
-              <Pressable
-                onPress={() => {
-                  hapticSelection();
-                  setUserPaused(true);
-                }}
-                style={styles.round44}
-                accessibilityRole="button"
-                accessibilityLabel="Pause"
-                testID="land-pause"
-                hitSlop={6}
-              >
-                <Svg width={14} height={14}>
-                  <Rect x={2} y={1} width={3.6} height={12} rx={1.4} fill={C.ink} />
-                  <Rect x={8.4} y={1} width={3.6} height={12} rx={1.4} fill={C.ink} />
-                </Svg>
-              </Pressable>
-              <View style={styles.lvlCard}>
-                <Text allowFontScaling={false} numberOfLines={1} style={[styles.lvl, ff(F.bold)]}>
-                  {label}
-                </Text>
-                <View style={styles.bar}>
-                  <View
-                    style={[
-                      styles.barFill,
-                      { width: `${Math.round(tele.progress * 100)}%` },
-                    ]}
-                  />
-                </View>
-              </View>
-              <View style={styles.objWrap} pointerEvents="none">
-                {tele.line ? (
-                  <View style={styles.obj}>
-                    <Text allowFontScaling={false} numberOfLines={1} style={[styles.objText, ff(F.med)]}>
-                      {W < 720 && tele.dist != null ? "Checkpoint" : tele.line}
-                    </Text>
-                    {tele.dist != null ? (
-                      <Text allowFontScaling={false} style={[styles.objVal, ff(F.bold)]}>
-                        {tele.dist} m
-                      </Text>
-                    ) : tele.secs != null ? (
-                      <Text allowFontScaling={false} style={[styles.objVal, ff(F.bold)]}>
-                        {tele.secs}s
-                      </Text>
+            {showHud ? (
+              <>
+                {/* ---- top row */}
+                <TopRow l={lay.l} r={lay.r} t={lay.t}>
+                  <TopLeft>
+                    <PauseButton
+                      testID="land-pause"
+                      onPress={() => {
+                        hapticSelection();
+                        warmF1();
+                        setUserPaused(true);
+                      }}
+                    />
+                    <LevelPill label={label} progress={tele.progress} ff={ff} compact={lay.compact} />
+                  </TopLeft>
+                  <TopCenter>
+                    {tele.line ? (
+                      <ObjectivePill
+                        ff={ff}
+                        compact={lay.compact}
+                        narrow={narrow}
+                        text={narrow && tele.dist != null ? "Checkpoint" : tele.line}
+                        num={tele.dist != null ? `${tele.dist} m` : tele.secs != null ? `${tele.secs}s` : null}
+                      />
                     ) : null}
-                    {tele.lap && W >= 720 ? (
-                      <Text allowFontScaling={false} style={[styles.objLap, ff(F.semi)]}>
-                        {tele.lap}
-                      </Text>
-                    ) : null}
+                  </TopCenter>
+                  <ScorePill score={hud.score} lives={hud.lives} ff={ff} hit={hit} />
+                </TopRow>
+
+                {/* ---- under the score: race position and lap */}
+                {posNow || tele.lap ? (
+                  <View style={[styles.infoCol, { right: lay.r, top: lay.t + (lay.compact ? 52 : 58) }]} pointerEvents="none">
+                    {posNow ? <InfoPill ff={ff} text={`P${posNow.replace(/^P/, "")} / ${posOf}`} dotColor={K.amber} /> : null}
+                    {tele.lap && !narrow ? <InfoPill ff={ff} text={tele.lap.toUpperCase()} /> : null}
                   </View>
                 ) : null}
-              </View>
-              <View style={styles.scoreCard} pointerEvents="none">
-                <Text allowFontScaling={false} style={[styles.scoreLabel, ff(F.semi)]}>
-                  SCORE{" "}
-                  <Text style={[styles.scoreVal, ff(F.bold)]}>
-                    {hud.score.toLocaleString()}
-                  </Text>
-                </Text>
-                <View style={styles.hearts}>
-                  {[0, 1, 2].map((i) => (
-                    <Svg key={i} width={15} height={14} viewBox="0 0 24 22">
-                      <Path
-                        d="M12 21 C5 15 1 11 1 6.5 1 3.4 3.5 1 6.6 1 8.8 1 10.8 2.2 12 4 13.2 2.2 15.2 1 17.4 1 20.5 1 23 3.4 23 6.5 23 11 19 15 12 21Z"
-                        fill={i < hud.lives ? C.rust : "rgba(43,37,34,0.14)"}
-                      />
-                    </Svg>
-                  ))}
+
+                {/* ---- left: glass wheel (drag) or the same wheel turned by tilt */}
+                {tiltMode ? (
+                  <View style={{ position: "absolute", left: 22 + lay.l, bottom: 6 + lay.b, alignItems: "center" }} pointerEvents="none">
+                    <View style={{ width: wheelD, height: wheelD }}>
+                      <WheelArt size={wheelD} rotate={tiltDeg} />
+                    </View>
+                    <Cap ff={ff} style={{ marginTop: 4 }}>
+                      Tilt to steer
+                    </Cap>
+                  </View>
+                ) : (
+                  <SteeringWheel
+                    rot={rot}
+                    size={wheelD}
+                    rotate={wheelDeg}
+                    left={lay.l}
+                    bottom={lay.b}
+                    colW={wheelD + 60}
+                    colH={H - lay.t - 70 - lay.b}
+                    disabled={paused}
+                    ff={ff}
+                  />
+                )}
+
+                {/* ---- right: horn + boost above, brake + gas below */}
+                <View style={[styles.rightCol, { right: 14 + lay.r, bottom: 6 + lay.b }]} pointerEvents="box-none">
+                  <View style={styles.btnRow} pointerEvents="box-none">
+                    <HoldAction ff={ff} size={54} label="Horn" caption="Horn" testID="land-horn" onPress={honk}>
+                      <Svg width={20} height={16} viewBox="0 0 24 20">
+                        <Path d="M2 7 H7 L15 2 V18 L7 13 H2 Z" fill={K.ink} />
+                        <Path d="M18 6 Q21 10 18 14" stroke={K.ink} strokeWidth={2} fill="none" strokeLinecap="round" />
+                      </Svg>
+                    </HoldAction>
+                    <BoostAction
+                      ff={ff}
+                      ring={boostRing}
+                      state={boostState}
+                      enabled={tele.boostable}
+                      onPress={fireBoost}
+                    />
+                  </View>
+                  <View style={styles.pedalRow} pointerEvents="box-none">
+                    <GlassPedal ff={ff} kind="brake" height={brakeH} label={tele.reversing ? "REV" : "BRAKE"} disabled={paused} />
+                    <GlassPedal ff={ff} kind="gas" height={gasH} label="GAS" disabled={paused} />
+                  </View>
                 </View>
-              </View>
-            </View>
-          ) : null}
 
-          {/* ---- left: wheel or tilt gauge */}
-          {showHud ? (
-            <View
-              style={[
-                styles.leftCol,
-                { left: padL, top: winT, bottom: padB, width: LC },
-              ]}
-            >
-              {tiltMode ? (
-                <TiltGauge ff={ff} dial={tiltDial} size={Math.min(LC - 16, 150)} />
-              ) : (
-                <SteeringWheel
-                  rot={rot}
-                  size={wheelD}
-                  colW={LC}
-                  colH={colH}
-                  disabled={paused}
-                />
-              )}
-            </View>
-          ) : null}
+                {/* ---- bottom: note over the race readout */}
+                <BottomCenter b={lay.b}>
+                  {note && !paused ? <Toast text={note} ff={ff} onPress={() => setNote(null)} /> : null}
+                  {!tele.cockpit ? (
+                    <StatsBar
+                      ff={ff}
+                      compact={lay.compact || narrow}
+                      items={[
+                        { label: "SPEED", value: `${Math.abs(tele.kmh)}`, unit: "km/h" },
+                        { label: "GEAR", value: tele.reversing ? "R" : tele.gear <= 0 ? "N" : `${tele.gear}` },
+                        { label: "FUEL", value: `${Math.round(tele.fuel * 100)}`, unit: "%", warn: tele.fuel <= 0.2 },
+                        { label: "CAR", value: `${Math.round((1 - tele.damage) * 100)}`, unit: "%", warn: tele.damage >= 0.65 },
+                      ]}
+                    />
+                  ) : null}
+                </BottomCenter>
+              </>
+            ) : null}
 
-          {/* ---- right: horn, boost, brake, gas */}
-          {showHud ? (
-            <View
-              style={[
-                styles.rightCol,
-                { right: padR, top: winT, bottom: padB, width: RC },
-              ]}
-            >
-              <View style={styles.btnRow}>
-                <RoundButton
+            {/* ---- overlays */}
+            {portrait && !entering ? (
+              <RotateScreen text="Rotate your phone to race Land" sub="Your race is paused." ff={ff} />
+            ) : choiceOpen && !portrait ? (
+              <ChoiceSheet
+                ff={ff}
+                testPrefix="land"
+                title="How do you want to drive?"
+                initial="touch"
+                choices={[
+                  { key: "touch", icon: "disc", title: "Touch", body: "Turn the wheel with your left thumb. Hold Gas and Brake on the right.", tag: "RECOMMENDED" },
+                  { key: "tilt", icon: "smartphone", title: "Tilt", body: "Turn the phone like a steering wheel. Your comfy hold becomes straight ahead.", tag: "MOTION SENSOR" },
+                ]}
+                goLabel={(m) => (m === "tilt" ? "Calibrate & race" : "Let's race")}
+                onPick={(m) => {
+                  haptic("medium");
+                  void chooseMode(m);
+                }}
+              />
+            ) : calibrating && !portrait ? (
+              <CalibrateScreen count={calibCount} ff={ff} title="Hold it like a wheel" sub="Find a comfy grip. This position becomes straight ahead." />
+            ) : userPaused && !portrait ? (
+              <PauseMenu
+                ff={ff}
+                prefix="land"
+                onResume={() => {
+                  hapticSelection();
+                  setUserPaused(false);
+                }}
+                actions={[
+                  ...(onRestart ? [{ text: "Restart race", onPress: onRestart, testID: "land-restart" }] : []),
+                  ...(onMissions ? [{ text: "Round select", onPress: onMissions, testID: "land-missions" }] : []),
+                  ...(onBack ? [{ text: "Exit to SaliHub", onPress: onBack, testID: "land-exit" }] : []),
+                ]}
+                sound={landSound}
+                onWarmSound={warmF1}
+                haptics={{ on: prefs.haptics, onChange: (v) => savePrefs({ ...prefs, haptics: v }) }}
+                steering={{
+                  mode: tiltMode ? "tilt" : "touch",
+                  touchLabel: "Wheel",
+                  touchA11y: "Steer with the wheel",
+                  onMode: (m) => {
+                    if (m === prefs.mode) return;
+                    hapticSelection();
+                    void chooseMode(m);
+                    if (m === "tilt") setUserPaused(false);
+                  },
+                }}
+              >
+                {tiltMode ? (
+                  <>
+                    <SetLabel ff={ff}>TILT SENSITIVITY</SetLabel>
+                    <StepScale value={prefs.sens} ff={ff} testID="land-sens" onChange={(v) => savePrefs({ ...prefs, sens: v })} />
+                  </>
+                ) : null}
+                <SetLabel ff={ff}>CAMERA</SetLabel>
+                <Seg
                   ff={ff}
-                  size={btnD}
-                  label="HORN"
-                  testID="land-horn"
-                  onPress={honk}
-                  icon="horn"
+                  testID="land-camera"
+                  items={[
+                    { key: "chase", label: "Chase", on: !tele.cockpit, onPress: () => (tele.cockpit ? (hapticSelection(), sendLandAction("camera")) : undefined) },
+                    { key: "cockpit", label: "Cockpit", on: tele.cockpit, onPress: () => (!tele.cockpit ? (hapticSelection(), sendLandAction("camera")) : undefined) },
+                  ]}
                 />
-                <BoostButton
-                  ff={ff}
-                  size={btnD + 8}
-                  ring={boostRing}
-                  state={boostState}
-                  enabled={tele.boostable}
-                  onPress={fireBoost}
-                />
-              </View>
-              <View style={styles.pedalRow}>
-                <Pedal
-                  ff={ff}
-                  kind="brake"
-                  width={brakeW}
-                  height={brakeH}
-                  label={tele.reversing ? "REV" : "BRAKE"}
-                  disabled={paused}
-                />
-                <Pedal
-                  ff={ff}
-                  kind="gas"
-                  width={gasW}
-                  height={gasH}
-                  label="GAS"
-                  disabled={paused}
-                />
-              </View>
-            </View>
-          ) : null}
-
-          {/* ---- overlays */}
-          {portrait && !entering ? (
-            <View style={[StyleSheet.absoluteFill, styles.cover]}>
-              <RotateIcon />
-              <Text allowFontScaling={false} style={[styles.coverTitle, ff(F.bold)]}>
-                Rotate your phone
-              </Text>
-              <Text allowFontScaling={false} style={[styles.coverSub, ff(F.med)]}>
-                Land races in landscape. Your race is paused.
-              </Text>
-            </View>
-          ) : choiceOpen && !portrait ? (
-            <ChoiceSheet
-              ff={ff}
-              onPick={(m) => {
-                haptic("medium");
-                void chooseMode(m);
-              }}
-            />
-          ) : calibrating && !portrait ? (
-            <View style={[StyleSheet.absoluteFill, styles.cover]}>
-              <Text allowFontScaling={false} style={[styles.coverTitle, ff(F.bold)]}>
-                Hold it like a wheel
-              </Text>
-              <Text allowFontScaling={false} style={[styles.coverSub, ff(F.med)]}>
-                Find a comfy grip. This position becomes straight ahead.
-              </Text>
-              <View style={styles.calRing}>
-                <Text allowFontScaling={false} style={[styles.calNum, ff(F.bold)]}>
-                  {calibCount > 0 ? calibCount : "✓"}
-                </Text>
-              </View>
-              <Text allowFontScaling={false} style={[styles.coverSub, ff(F.med)]}>
-                Hold still…
-              </Text>
-            </View>
-          ) : userPaused && !portrait ? (
-            <PausePanel
-              ff={ff}
-              label={label}
-              prefs={prefs}
-              cockpit={tele.cockpit}
-              onResume={() => {
-                hapticSelection();
-                setUserPaused(false);
-              }}
-              onRestart={onRestart}
-              onMissions={onMissions}
-              onExit={onBack}
-              onMode={(m) => {
-                if (m === prefs.mode) return;
-                hapticSelection();
-                void chooseMode(m);
-                if (m === "tilt") setUserPaused(false);
-              }}
-              onSens={(v) => savePrefs({ ...prefs, sens: v })}
-              onRecal={() => {
-                hapticSelection();
-                setUserPaused(false);
-                setNeutral(null);
-                startCalibration();
-              }}
-              onCamera={() => {
-                hapticSelection();
-                sendLandAction("camera");
-              }}
-              onHaptics={(v) => savePrefs({ ...prefs, haptics: v })}
-            />
-          ) : null}
-
-          {note && !paused ? (
-            <Pressable
-              onPress={() => setNote(null)}
-              style={[styles.note, { top: winT + 8 }]}
-            >
-              <Text allowFontScaling={false} style={[styles.noteText, ff(F.med)]}>
-                {note}
-              </Text>
-            </Pressable>
-          ) : null}
-        </View>
+                {tiltMode ? (
+                  <MenuButton
+                    text="Recalibrate tilt"
+                    ff={ff}
+                    testID="land-recal"
+                    style={{ height: 40, marginTop: 6 }}
+                    onPress={() => {
+                      hapticSelection();
+                      setUserPaused(false);
+                      setNeutral(null);
+                      startCalibration();
+                    }}
+                  />
+                ) : null}
+              </PauseMenu>
+            ) : null}
+          </View>
+        </KitProvider>
       </MGCContext.Provider>
     );
   },
 );
 
 // ---------------------------------------------------------------- pieces
-type FF = (f: string) => object;
-
 /** Wheel drag maths, kept in a small controller object. */
 class WheelCtl {
   private base = 0;
@@ -1018,26 +901,35 @@ class WheelCtl {
   }
 }
 
-/** F1 steering wheel: drag anywhere on the left side to turn it.
- *  It follows the thumb around its centre (like a real wheel), up to
- *  LOCK degrees each way, and springs back to centre on release. */
+/** Glass steering wheel: drag anywhere near it to turn. It follows
+ *  the thumb around its centre (like a real wheel), up to LOCK
+ *  degrees each way, and springs back to centre on release. */
 function SteeringWheel({
   rot,
   size,
+  rotate,
+  left,
+  bottom,
   colW,
   colH,
   disabled,
+  ff,
 }: {
   rot: Animated.Value;
   size: number;
+  rotate: Animated.AnimatedInterpolation<string>;
+  left: number;
+  bottom: number;
   colW: number;
   colH: number;
   disabled: boolean;
+  ff: FF;
 }) {
-  // The touch area is the whole column; the wheel sits low in it,
-  // under the thumb.
+  // The touch area is a tall column; the wheel sits low in it, under
+  // the thumb, with its caption below.
+  const capH = 20;
   const cx = colW / 2;
-  const cy = colH - size * 0.5 - 6;
+  const cy = colH - capH - size / 2;
   const [ctl] = useState(() => new WheelCtl(rot));
   useEffect(() => {
     ctl.sync(cx, cy, size);
@@ -1058,162 +950,40 @@ function SteeringWheel({
         .onFinalize(() => ctl.release()),
     [ctl, disabled],
   );
-
   return (
     <GestureDetector gesture={gesture}>
       <View
-        style={StyleSheet.absoluteFill}
+        style={{ position: "absolute", left, bottom, width: colW, height: colH }}
         testID="land-wheel"
         accessibilityLabel="Steering wheel. Drag around to steer, let go to straighten."
       >
-        <Animated.View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            left: cx - size / 2,
-            top: cy - size / 2,
-            width: size,
-            height: size,
-            transform: [
-              {
-                rotate: rot.interpolate({
-                  inputRange: [-180, 180],
-                  outputRange: ["-180deg", "180deg"],
-                }),
-              },
-            ],
-          }}
-        >
-          <WheelArt size={size} />
-          <ShiftLights size={size} />
-        </Animated.View>
+        <View pointerEvents="none" style={{ position: "absolute", left: cx - size / 2, top: cy - size / 2, width: size, height: size }}>
+          <WheelArt size={size} rotate={rotate} />
+        </View>
+        <View pointerEvents="none" style={{ position: "absolute", left: 0, right: 0, bottom: 0, height: capH, justifyContent: "flex-end" }}>
+          <Cap ff={ff}>Steer</Cap>
+        </View>
       </View>
     </GestureDetector>
   );
 }
 
-// The wheel itself: carbon body, two rubber grips with rust
-// stitching, a centre display, rotary dials and paddle hints.
-function WheelArt({ size }: { size: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="12 30 176 140">
-      {/* paddles behind */}
-      <Rect x={18} y={60} width={26} height={70} rx={8} fill="#57504B" />
-      <Rect x={156} y={60} width={26} height={70} rx={8} fill="#57504B" />
-      {/* body */}
-      <Path
-        d="M38 52 Q100 40 162 52 L176 70 Q188 104 176 140 Q170 156 150 160 L128 158 Q100 170 72 158 L50 160 Q30 156 24 140 Q12 104 24 70 Z"
-        fill={C.graphite}
-      />
-      {/* carbon weave hint */}
-      {Array.from({ length: 9 }).map((_, i) => (
-        <Line
-          key={i}
-          x1={44 + i * 14}
-          y1={56}
-          x2={34 + i * 14}
-          y2={156}
-          stroke="#2F2A27"
-          strokeWidth={4}
-        />
-      ))}
-      {/* grips */}
-      <Path
-        d="M24 70 Q12 104 24 140 Q30 156 50 160 L56 150 Q42 140 40 104 Q42 74 50 62 Z"
-        fill="#3D3633"
-      />
-      <Path
-        d="M176 70 Q188 104 176 140 Q170 156 150 160 L144 150 Q158 140 160 104 Q158 74 150 62 Z"
-        fill="#3D3633"
-      />
-      <Path
-        d="M31 78 Q22 104 31 134"
-        stroke={C.rust}
-        strokeWidth={1.6}
-        strokeDasharray="3 3"
-        fill="none"
-      />
-      <Path
-        d="M169 78 Q178 104 169 134"
-        stroke={C.rust}
-        strokeWidth={1.6}
-        strokeDasharray="3 3"
-        fill="none"
-      />
-      {/* centre display */}
-      <Rect x={70} y={74} width={60} height={42} rx={6} fill="#0E1312" stroke="#4A433F" strokeWidth={1.5} />
-      {/* rotary dials and buttons */}
-      <Circle cx={62} cy={132} r={8} fill="#4A433F" stroke="#1A1716" strokeWidth={2} />
-      <Line x1={62} y1={132} x2={62} y2={125} stroke={C.amber} strokeWidth={2} />
-      <Circle cx={138} cy={132} r={8} fill="#4A433F" stroke="#1A1716" strokeWidth={2} />
-      <Line x1={138} y1={132} x2={143} y2={127} stroke={C.amber} strokeWidth={2} />
-      <Circle cx={88} cy={138} r={5} fill={C.rust} />
-      <Circle cx={112} cy={138} r={5} fill="#3F7FBF" />
-      <Circle cx={60} cy={92} r={5} fill="#E8E2D8" />
-      <Circle cx={140} cy={92} r={5} fill="#5BB07A" />
-      {/* top centre mark */}
-      <Rect x={97} y={46} width={6} height={10} rx={2} fill={C.rust} />
-    </Svg>
-  );
-}
-
-// Shift lights + gear digit, redrawn only when they change.
-function ShiftLights({ size }: { size: number }) {
-  const [lit, setLit] = useState(0);
-  const [gear, setGear] = useState(0);
-  useEffect(() => {
-    const id = setInterval(() => {
-      const l = readLive();
-      const n = l.gear <= 0 ? 0 : Math.round(Math.max(0, (l.rpm - 0.45) / 0.55) * 15);
-      setLit(n);
-      setGear(l.gear);
-    }, 60);
-    return () => clearInterval(id);
-  }, []);
-  const colour = (i: number) =>
-    i >= lit ? C.led.off : i < 5 ? C.led.g : i < 10 ? C.led.r : C.led.b;
-  return (
-    <Svg
-      width={size}
-      height={size}
-      viewBox="12 30 176 140"
-      style={StyleSheet.absoluteFill}
-    >
-      <G>
-        {Array.from({ length: 15 }).map((_, i) => (
-          <Circle key={i} cx={58 + i * 6} cy={66} r={2.3} fill={colour(i)} />
-        ))}
-      </G>
-      <SvgText
-        x={100}
-        y={107}
-        fontSize={28}
-        fontWeight="700"
-        fill="#7CF0A4"
-        textAnchor="middle"
-      >
-        {gear < 0 ? "R" : gear === 0 ? "N" : String(gear)}
-      </SvgText>
-    </Svg>
-  );
-}
-
-/** Hold-to-press pedal (multi-touch). Presses down while held. */
-function Pedal({
+/** Hold-to-press glass pedal: tall Gas, shorter Brake. It fills with
+ *  the accent while held. */
+function GlassPedal({
   ff,
   kind,
-  width,
   height,
   label,
   disabled,
 }: {
   ff: FF;
   kind: "gas" | "brake";
-  width: number;
   height: number;
   label: string;
   disabled: boolean;
 }) {
+  const th = useKitTheme();
   const [down, setDown] = useState(false);
   const [press] = useState(() => new Animated.Value(0));
   const gesture = useMemo(
@@ -1227,70 +997,52 @@ function Pedal({
           setPedal(kind, true);
           setDown(true);
           if (kind === "brake") haptic("light");
-          Animated.timing(press, {
-            toValue: 1,
-            duration: 70,
-            useNativeDriver: true,
-          }).start();
+          Animated.timing(press, { toValue: 1, duration: 70, useNativeDriver: true }).start();
         })
         .onFinalize(() => {
           setPedal(kind, false);
           setDown(false);
-          Animated.spring(press, {
-            toValue: 0,
-            useNativeDriver: true,
-            friction: 6,
-          }).start();
+          Animated.spring(press, { toValue: 0, useNativeDriver: true, friction: 6 }).start();
         }),
     [kind, press, disabled],
   );
   const gas = kind === "gas";
-  const ribs = Math.max(4, Math.floor((height - 40) / 18));
+  const w = gas ? 58 : 62;
   return (
     <GestureDetector gesture={gesture}>
       <View
-        style={{ width, height: height + 8, justifyContent: "flex-end" }}
+        style={{ alignItems: "center" }}
         testID={`land-${kind}`}
         accessibilityRole="button"
         accessibilityLabel={gas ? "Gas. Hold to accelerate." : "Brake. Hold to slow down, hold when stopped to reverse."}
       >
         <Animated.View
-          style={[
-            styles.pedal,
-            {
-              width,
-              height,
-              borderColor: down ? C.rust : "rgba(0,0,0,0.25)",
-              transform: [
-                {
-                  translateY: press.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [0, 5],
-                  }),
-                },
-                {
-                  scaleY: press.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [1, 0.965],
-                  }),
-                },
-              ],
-            },
-            down && styles.pedalDown,
-          ]}
+          style={{
+            width: w,
+            height,
+            transform: [{ scale: press.interpolate({ inputRange: [0, 1], outputRange: [1, 0.96] }) }],
+          }}
         >
-          <View
-            style={[
-              styles.pedalCap,
-              { backgroundColor: gas ? C.rust : "#6E625B" },
-            ]}
-          />
-          <View style={styles.ribs}>
-            {Array.from({ length: ribs }).map((_, i) => (
-              <View key={i} style={styles.rib} />
+          <Glass style={StyleSheet.absoluteFill} radius={w / 2} pointerEvents="none" />
+          {down ? (
+            <View pointerEvents="none" style={[styles.pedalFill, { shadowColor: gas ? th.accent : K.amber }]}>
+              <LinearGradient
+                colors={gas ? [th.accentHi, th.accent] : ["#ffe3a3", K.amber]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 0, y: 1 }}
+                style={[StyleSheet.absoluteFill, { borderRadius: (w - 6) / 2 }]}
+              />
+            </View>
+          ) : null}
+          <View pointerEvents="none" style={styles.ribs}>
+            {Array.from({ length: Math.max(3, Math.floor((height - 50) / 22)) }).map((_, i) => (
+              <View key={i} style={[styles.rib, down && { backgroundColor: "rgba(0,0,0,0.14)" }]} />
             ))}
           </View>
-          <Text allowFontScaling={false} style={[styles.pedalText, ff(F.bold)]}>
+          <Text
+            allowFontScaling={false}
+            style={[styles.pedalText, ff(F.bold), down && { color: gas ? th.onAccent : K.onAmber }]}
+          >
             {label}
           </Text>
         </Animated.View>
@@ -1299,96 +1051,23 @@ function Pedal({
   );
 }
 
-function RoundButton({
+/** Round glass button that fires on touch-down (no tap delay). */
+function HoldAction({
   ff,
   size,
   label,
-  onPress,
+  caption,
   testID,
-  icon,
+  onPress,
+  children,
 }: {
   ff: FF;
   size: number;
   label: string;
-  onPress: () => void;
+  caption: string;
   testID: string;
-  icon: "horn";
-}) {
-  const [press] = useState(() => new Animated.Value(0));
-  const [tap] = useState(() => new Latest(onPress));
-  useEffect(() => {
-    tap.set(onPress);
-  });
-  const gesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .runOnJS(true)
-        .minDistance(0)
-        .onBegin(() => {
-          tap.call();
-          press.setValue(1);
-        })
-        .onFinalize(() => {
-          Animated.spring(press, {
-            toValue: 0,
-            useNativeDriver: true,
-          }).start();
-        }),
-    [press, tap],
-  );
-  return (
-    <GestureDetector gesture={gesture}>
-      <Animated.View
-        testID={testID}
-        accessibilityRole="button"
-        accessibilityLabel={label}
-        style={[
-          styles.roundBtn,
-          {
-            width: size,
-            height: size,
-            borderRadius: size / 2,
-            transform: [
-              {
-                scale: press.interpolate({
-                  inputRange: [0, 1],
-                  outputRange: [1, 0.92],
-                }),
-              },
-            ],
-          },
-        ]}
-      >
-        {icon === "horn" ? (
-          <Svg width={20} height={16} viewBox="0 0 24 20">
-            <Path d="M2 7 H7 L15 2 V18 L7 13 H2 Z" fill={C.ink} />
-            <Path d="M18 6 Q21 10 18 14" stroke={C.ink} strokeWidth={2} fill="none" strokeLinecap="round" />
-          </Svg>
-        ) : null}
-        <Text allowFontScaling={false} style={[styles.roundText, ff(F.bold)]}>
-          {label}
-        </Text>
-      </Animated.View>
-    </GestureDetector>
-  );
-}
-
-const AnimatedCircle = Animated.createAnimatedComponent(Circle);
-
-function BoostButton({
-  ff,
-  size,
-  ring,
-  state,
-  enabled,
-  onPress,
-}: {
-  ff: FF;
-  size: number;
-  ring: Animated.Value;
-  state: "ready" | "on" | "cool";
-  enabled: boolean;
   onPress: () => void;
+  children: React.ReactNode;
 }) {
   const [tap] = useState(() => new Latest(onPress));
   useEffect(() => {
@@ -1402,776 +1081,80 @@ function BoostButton({
         .onBegin(() => tap.call()),
     [tap],
   );
-  const r = size / 2 - 4;
-  const circ = 2 * Math.PI * r;
-  const ready = state === "ready" && enabled;
   return (
     <GestureDetector gesture={gesture}>
-      <View
-        testID="land-boost"
-        accessibilityRole="button"
-        accessibilityLabel={
-          state === "ready" ? "Boost ready" : state === "on" ? "Boosting" : "Boost recharging"
-        }
-        style={[
-          styles.boost,
-          {
-            width: size,
-            height: size,
-            borderRadius: size / 2,
-            backgroundColor: state === "on" ? C.rust : C.graphite,
-            opacity: enabled ? 1 : 0.55,
-          },
-        ]}
-      >
-        <Svg width={size} height={size} style={StyleSheet.absoluteFill}>
-          <Circle
-            cx={size / 2}
-            cy={size / 2}
-            r={r}
-            stroke="rgba(255,255,255,0.12)"
-            strokeWidth={3}
-            fill="none"
-          />
-          <AnimatedCircle
-            cx={size / 2}
-            cy={size / 2}
-            r={r}
-            stroke={ready ? C.amber : state === "on" ? "#FFE2C4" : C.amber}
-            strokeWidth={3}
-            fill="none"
-            strokeLinecap="round"
-            strokeDasharray={`${circ} ${circ}`}
-            strokeDashoffset={ring.interpolate({
-              inputRange: [0, 1],
-              outputRange: [circ, 0],
-            })}
-            transform={`rotate(-90 ${size / 2} ${size / 2})`}
-          />
-        </Svg>
-        <Text
-          allowFontScaling={false}
-          style={[
-            styles.boostText,
-            ff(F.bold),
-            { color: ready ? C.amber : "#F4E9DC" },
-          ]}
-        >
-          BOOST
-        </Text>
+      <View testID={testID}>
+        <RoundAction size={size} label={label} caption={caption} ff={ff}>
+          {children}
+        </RoundAction>
       </View>
     </GestureDetector>
   );
 }
 
-function TiltGauge({
+function BoostAction({
   ff,
-  dial,
-  size,
+  ring,
+  state,
+  enabled,
+  onPress,
 }: {
   ff: FF;
-  dial: Animated.Value;
-  size: number;
+  ring: Animated.Value;
+  state: "ready" | "on" | "cool";
+  enabled: boolean;
+  onPress: () => void;
 }) {
-  return (
-    <View style={styles.tiltWrap} pointerEvents="none">
-      <View style={{ width: size, height: size * 0.62 }}>
-        <Svg width={size} height={size * 0.62} viewBox="0 0 100 62">
-          <Path
-            d="M10 56 A40 40 0 0 1 90 56"
-            stroke={C.line}
-            strokeWidth={6}
-            fill="none"
-            strokeLinecap="round"
-          />
-          <Line x1={50} y1={10} x2={50} y2={18} stroke={C.rust} strokeWidth={2} />
-        </Svg>
-        <Animated.View
-          style={{
-            position: "absolute",
-            left: size / 2 - 1.5,
-            top: size * 0.62 * 0.9 - size * 0.4,
-            width: 3,
-            height: size * 0.4,
-            borderRadius: 2,
-            backgroundColor: C.rust,
-            transform: [
-              { translateY: size * 0.2 },
-              {
-                rotate: dial.interpolate({
-                  inputRange: [-1, 1],
-                  outputRange: ["-80deg", "80deg"],
-                }),
-              },
-              { translateY: -size * 0.2 },
-            ],
-          }}
-        />
-      </View>
-      <Text allowFontScaling={false} style={[styles.tiltTitle, ff(F.bold)]}>
-        TILT STEERING
-      </Text>
-      <Text allowFontScaling={false} style={[styles.tiltSub, ff(F.med)]}>
-        Turn the phone like a wheel
-      </Text>
-    </View>
-  );
-}
-
-function RotateIcon() {
-  const [a] = useState(() => new Animated.Value(0));
+  // The recharge ring reads the Animated value as a number.
+  const [charge, setCharge] = useState(1);
   useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.delay(500),
-        Animated.timing(a, {
-          toValue: 1,
-          duration: 900,
-          easing: Easing.inOut(Easing.cubic),
-          useNativeDriver: true,
-        }),
-        Animated.delay(700),
-        Animated.timing(a, { toValue: 0, duration: 0, useNativeDriver: true }),
-      ]),
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [a]);
-  return (
-    <Animated.View
-      style={[
-        styles.phoneIcon,
-        {
-          transform: [
-            {
-              rotate: a.interpolate({
-                inputRange: [0, 1],
-                outputRange: ["0deg", "-90deg"],
-              }),
-            },
-          ],
-        },
-      ]}
-    />
+    const id = ring.addListener(({ value }) => setCharge(Math.round(value * 40) / 40));
+    return () => ring.removeListener(id);
+  }, [ring]);
+  const [tap] = useState(() => new Latest(onPress));
+  useEffect(() => {
+    tap.set(onPress);
+  });
+  const gesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .runOnJS(true)
+        .minDistance(0)
+        .onBegin(() => tap.call()),
+    [tap],
   );
-}
-
-function ChoiceSheet({ ff, onPick }: { ff: FF; onPick: (m: Mode) => void }) {
-  const [pick, setPick] = useState<Mode>("touch");
-  const card = (m: Mode, title: string, body: string, tag: string) => {
-    const on = pick === m;
-    return (
-      <Pressable
-        onPress={() => {
-          hapticSelection();
-          setPick(m);
-        }}
-        style={[styles.card, on && styles.cardOn]}
-        accessibilityRole="radio"
-        accessibilityState={{ selected: on }}
-        testID={`land-choose-${m}`}
-      >
-        <View style={styles.cardIcon}>
-          {m === "touch" ? (
-            <Svg width={28} height={28} viewBox="0 0 28 28">
-              <Circle cx={14} cy={14} r={11} stroke={C.rust} strokeWidth={2.4} fill="none" />
-              <Path d="M3.5 14 H24.5 M14 14 V25" stroke={C.rust} strokeWidth={2.4} />
-              <Circle cx={14} cy={14} r={3} fill={C.rust} />
-            </Svg>
-          ) : (
-            <Svg width={28} height={28} viewBox="0 0 28 28">
-              <Rect
-                x={4}
-                y={8}
-                width={20}
-                height={12}
-                rx={3}
-                stroke={C.rust}
-                strokeWidth={2.2}
-                fill="none"
-                transform="rotate(-16 14 14)"
-              />
-              <Path d="M5 24 Q14 28 23 24" stroke={C.rust} strokeWidth={2.2} fill="none" />
-            </Svg>
-          )}
-        </View>
-        <Text allowFontScaling={false} style={[styles.cardTitle, ff(F.bold)]}>
-          {title}
-        </Text>
-        <Text allowFontScaling={false} style={[styles.cardBody, ff(F.med)]}>
-          {body}
-        </Text>
-        <Text allowFontScaling={false} style={[styles.cardTag, ff(F.semi)]}>
-          {tag}
-        </Text>
-      </Pressable>
-    );
-  };
+  const ready = state === "ready" && enabled;
   return (
-    <View style={[StyleSheet.absoluteFill, styles.cover]}>
-      <Text allowFontScaling={false} style={[styles.coverTitle, ff(F.bold), { fontSize: 24 }]}>
-        How do you want to drive?
-      </Text>
-      <Text allowFontScaling={false} style={[styles.coverSub, ff(F.med)]}>
-        You can change this anytime from Pause.
-      </Text>
-      <View style={styles.cards}>
-        {card(
-          "touch",
-          "Touch",
-          "An F1 wheel under your left thumb. Drag it round to steer, let go to straighten.",
-          "RECOMMENDED",
-        )}
-        {card(
-          "tilt",
-          "Tilt",
-          "Turn your phone like a wheel. Pedals stay on screen. Your hold becomes straight first.",
-          "MOTION SENSOR",
-        )}
-      </View>
-      <Pressable
-        onPress={() => onPick(pick)}
-        style={styles.primary}
-        accessibilityRole="button"
-        testID="land-choose-go"
-      >
-        <Text allowFontScaling={false} style={[styles.primaryText, ff(F.bold)]}>
-          {pick === "tilt" ? "Calibrate & race" : "Let's race"}
-        </Text>
-      </Pressable>
-    </View>
-  );
-}
-
-function PausePanel({
-  ff,
-  label,
-  prefs,
-  cockpit,
-  onResume,
-  onRestart,
-  onMissions,
-  onExit,
-  onMode,
-  onSens,
-  onRecal,
-  onCamera,
-  onHaptics,
-}: {
-  ff: FF;
-  label: string;
-  prefs: Prefs;
-  cockpit: boolean;
-  onResume: () => void;
-  onRestart?: () => void;
-  onMissions?: () => void;
-  onExit?: () => void;
-  onMode: (m: Mode) => void;
-  onSens: (v: number) => void;
-  onRecal: () => void;
-  onCamera: () => void;
-  onHaptics: (v: boolean) => void;
-}) {
-  const tilt = prefs.mode === "tilt";
-  const seg = (on: boolean, text: string, press: () => void, id: string) => (
-    <Pressable onPress={press} style={[styles.segBtn, on && styles.segOn]} testID={id}>
-      <Text allowFontScaling={false} style={[styles.segText, ff(F.semi), on && { color: "#fff" }]}>
-        {text}
-      </Text>
-    </Pressable>
-  );
-  const sensSteps = [0, 0.25, 0.5, 0.75, 1];
-  return (
-    <View style={[StyleSheet.absoluteFill, styles.dim]}>
-      <Pressable
-        style={StyleSheet.absoluteFill}
-        onPress={onResume}
-        accessibilityLabel="Close pause menu"
-        testID="land-pause-scrim"
-      />
-      <View style={styles.panel}>
-        <Pressable
-          onPress={onResume}
-          hitSlop={10}
-          style={styles.closeX}
-          accessibilityRole="button"
-          accessibilityLabel="Close"
-          testID="land-pause-close"
+    <GestureDetector gesture={gesture}>
+      <View testID="land-boost" accessibilityLabel={state === "ready" ? "Boost ready" : state === "on" ? "Boosting" : "Boost recharging"}>
+        <RoundAction
+          size={66}
+          label="Boost"
+          caption={state === "on" ? "Boosting" : ready ? "Boost" : "Charging"}
+          ff={ff}
+          active={state === "on"}
+          disabled={!enabled}
+          charge={state === "ready" ? undefined : charge}
         >
-          <Feather name="x" size={18} color={C.inkSoft} />
-        </Pressable>
-        <Text allowFontScaling={false} style={[styles.panelEyebrow, ff(F.semi)]}>
-          PAUSED · {label}
-        </Text>
-        <View style={styles.panelCols}>
-          <View style={styles.col}>
-            <Pressable onPress={onResume} style={[styles.big, styles.bigP]} testID="land-resume">
-              <Text allowFontScaling={false} style={[styles.bigText, ff(F.bold), { color: "#fff" }]}>
-                Resume
-              </Text>
-            </Pressable>
-            {onRestart ? (
-              <Pressable onPress={onRestart} style={styles.big}>
-                <Text allowFontScaling={false} style={[styles.bigText, ff(F.semi)]}>
-                  Restart round
-                </Text>
-              </Pressable>
-            ) : null}
-            {onMissions ? (
-              <Pressable onPress={onMissions} style={styles.big}>
-                <Text allowFontScaling={false} style={[styles.bigText, ff(F.semi)]}>
-                  Round select
-                </Text>
-              </Pressable>
-            ) : null}
-            {onExit ? (
-              <Pressable onPress={onExit} style={styles.big} testID="land-exit">
-                <Text allowFontScaling={false} style={[styles.bigText, ff(F.semi)]}>
-                  Exit to Land
-                </Text>
-              </Pressable>
-            ) : null}
-          </View>
-          <View style={styles.col}>
-            <View style={styles.row}>
-              <Text allowFontScaling={false} style={[styles.rowText, ff(F.med)]}>
-                Steering
-              </Text>
-              <View style={styles.seg}>
-                {seg(!tilt, "Touch", () => onMode("touch"), "land-mode-touch")}
-                {seg(tilt, "Tilt", () => onMode("tilt"), "land-mode-tilt")}
-              </View>
-            </View>
-            {tilt ? (
-              <>
-                <View style={styles.row}>
-                  <Text allowFontScaling={false} style={[styles.rowText, ff(F.med)]}>
-                    Sensitivity
-                  </Text>
-                  <View style={styles.sensRow}>
-                    {sensSteps.map((v) => (
-                      <Pressable
-                        key={v}
-                        onPress={() => {
-                          hapticSelection();
-                          onSens(v);
-                        }}
-                        hitSlop={6}
-                        style={styles.sensHit}
-                        accessibilityLabel={`Sensitivity ${v * 4 + 1} of 5`}
-                      >
-                        <View
-                          style={[
-                            styles.sensPip,
-                            { height: 8 + v * 14 },
-                            prefs.sens >= v && { backgroundColor: C.rust },
-                          ]}
-                        />
-                      </Pressable>
-                    ))}
-                  </View>
-                </View>
-                <Pressable onPress={onRecal} style={styles.row} testID="land-recal">
-                  <Text allowFontScaling={false} style={[styles.rowText, ff(F.med)]}>
-                    Recalibrate tilt
-                  </Text>
-                  <Feather name="rotate-ccw" size={16} color={C.rust} />
-                </Pressable>
-              </>
-            ) : null}
-            <View style={styles.row}>
-              <Text allowFontScaling={false} style={[styles.rowText, ff(F.med)]}>
-                Camera
-              </Text>
-              <View style={styles.seg}>
-                {seg(!cockpit, "Chase", () => cockpit && onCamera(), "land-cam-chase")}
-                {seg(cockpit, "Cockpit", () => !cockpit && onCamera(), "land-cam-cockpit")}
-              </View>
-            </View>
-            <View style={styles.row}>
-              <Text allowFontScaling={false} style={[styles.rowText, ff(F.med)]}>
-                Haptics
-              </Text>
-              <View style={styles.seg}>
-                {seg(prefs.haptics, "On", () => onHaptics(true), "land-hap-on")}
-                {seg(!prefs.haptics, "Off", () => onHaptics(false), "land-hap-off")}
-              </View>
-            </View>
-          </View>
-        </View>
+          <Text allowFontScaling={false} style={[styles.boostText, ff(F.bold), { color: state === "on" ? K.onAmber : ready ? K.amber : K.ink }]}>
+            BOOST
+          </Text>
+        </RoundAction>
       </View>
-    </View>
+    </GestureDetector>
   );
 }
 
 // ---------------------------------------------------------------- styles
-const shadow = {
-  shadowColor: "#3B2A20",
-  shadowOpacity: 0.12,
-  shadowRadius: 10,
-  shadowOffset: { width: 0, height: 3 },
-  elevation: 2,
-};
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: C.cream,
-    overflow: "hidden",
-    // web: no text selection while racing
-    userSelect: "none",
-  } as object,
-  top: {
-    position: "absolute",
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-  },
-  round44: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
-    backgroundColor: "rgba(251,247,240,0.92)",
-    borderWidth: 1,
-    borderColor: C.line,
-    alignItems: "center",
-    justifyContent: "center",
-    ...shadow,
-  },
-  lvlCard: {
-    height: 44,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    backgroundColor: "rgba(251,247,240,0.92)",
-    borderWidth: 1,
-    borderColor: C.line,
-    justifyContent: "center",
-    gap: 6,
-    maxWidth: 230,
-    ...shadow,
-  },
-  lvl: { color: C.ink, fontSize: 12, letterSpacing: 1.3 },
-  bar: {
-    width: 128,
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: "rgba(43,37,34,0.1)",
-    overflow: "hidden",
-  },
-  barFill: { height: "100%", backgroundColor: C.rust, borderRadius: 3 },
-  objWrap: { flex: 1, alignItems: "center" },
-  obj: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    height: 40,
-    paddingHorizontal: 16,
-    borderRadius: 20,
-    backgroundColor: C.ink,
-    maxWidth: "100%",
-  },
-  objText: { color: "#F4EDE2", fontSize: 13, flexShrink: 1 },
-  objVal: {
-    color: "#F2B38E",
-    fontSize: 13,
-    fontVariant: ["tabular-nums"],
-    flexShrink: 0,
-  },
-  objLap: {
-    color: "rgba(244,237,226,0.55)",
-    fontSize: 11,
-    letterSpacing: 1.2,
-    flexShrink: 0,
-  },
-  scoreCard: {
-    height: 44,
-    paddingHorizontal: 14,
-    borderRadius: 14,
-    backgroundColor: "rgba(251,247,240,0.92)",
-    borderWidth: 1,
-    borderColor: C.line,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 12,
-    ...shadow,
-  },
-  scoreLabel: { color: C.mute, fontSize: 11, letterSpacing: 1.4 },
-  scoreVal: {
-    color: C.ink,
-    fontSize: 17,
-    letterSpacing: 0,
-    fontVariant: ["tabular-nums"],
-  },
-  hearts: { flexDirection: "row", gap: 3 },
-  window: {
-    position: "absolute",
-    borderRadius: 22,
-    overflow: "hidden",
-    borderWidth: 3,
-    borderColor: C.ink,
-    backgroundColor: "#E2E8F0",
-  },
-  hitEdge: {
-    borderWidth: 14,
-    borderColor: "rgba(200,69,47,0.5)",
-    borderRadius: 18,
-  },
-  readWrap: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 8,
-    alignItems: "center",
-  },
-  read: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 7,
-    height: 28,
-    paddingHorizontal: 12,
-    borderRadius: 14,
-    backgroundColor: "rgba(31,27,25,0.78)",
-  },
-  readBig: {
-    color: "#fff",
-    fontSize: 16,
-    fontVariant: ["tabular-nums"],
-    minWidth: 30,
-    textAlign: "right",
-  },
-  readUnit: { color: "rgba(255,255,255,0.78)", fontSize: 11 },
-  readPos: { color: "#FDE68A", fontSize: 16, fontVariant: ["tabular-nums"] },
-  dmgTrack: {
-    width: 46,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: "rgba(255,255,255,0.18)",
-    overflow: "hidden",
-  },
-  dmgFill: { height: 6, borderRadius: 3 },
-  readDot: {
-    width: 3,
-    height: 3,
-    borderRadius: 2,
-    backgroundColor: "rgba(255,255,255,0.4)",
-  },
-  leftCol: { position: "absolute" },
-  rightCol: {
-    position: "absolute",
-    justifyContent: "flex-end",
-    alignItems: "center",
-    gap: 14,
-  },
-  btnRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 14,
-  },
-  pedalRow: {
-    flexDirection: "row",
-    alignItems: "flex-end",
-    justifyContent: "center",
-    gap: 12,
-  },
-  pedal: {
-    borderRadius: 16,
-    backgroundColor: C.steel,
-    borderWidth: 2,
-    overflow: "hidden",
-    alignItems: "center",
-    justifyContent: "space-between",
-    paddingBottom: 10,
-    ...shadow,
-    shadowOpacity: 0.25,
-  },
-  pedalDown: {
-    backgroundColor: "#4A2A20",
-    shadowOpacity: 0.05,
-  },
-  pedalCap: { alignSelf: "stretch", height: 6 },
-  ribs: { alignSelf: "stretch", gap: 9, paddingHorizontal: 10, paddingTop: 4 },
-  rib: {
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: "rgba(255,255,255,0.12)",
-  },
-  pedalText: { color: "#F4E9DC", fontSize: 11, letterSpacing: 1.4 },
-  roundBtn: {
-    backgroundColor: C.paper,
-    borderWidth: 1,
-    borderColor: C.line,
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 2,
-    ...shadow,
-  },
-  roundText: { color: C.ink, fontSize: 9, letterSpacing: 1.2 },
-  boost: {
-    alignItems: "center",
-    justifyContent: "center",
-    ...shadow,
-    shadowOpacity: 0.25,
-  },
-  boostText: { fontSize: 11, letterSpacing: 1.4 },
-  tiltWrap: {
-    position: "absolute",
-    left: 0,
-    right: 0,
-    bottom: 12,
-    alignItems: "center",
-    gap: 6,
-  },
-  tiltTitle: { color: C.ink, fontSize: 11, letterSpacing: 1.6 },
-  tiltSub: { color: C.mute, fontSize: 11, textAlign: "center" },
-  cover: {
-    backgroundColor: "rgba(243,236,223,0.97)",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 14,
-    zIndex: 80,
-    elevation: 80,
-  },
-  coverTitle: { color: C.ink, fontSize: 21 },
-  coverSub: { color: C.mute, fontSize: 13 },
-  phoneIcon: {
-    width: 40,
-    height: 70,
-    borderRadius: 9,
-    borderWidth: 3,
-    borderColor: C.rust,
-  },
-  calRing: {
-    width: 96,
-    height: 96,
-    borderRadius: 48,
-    borderWidth: 2,
-    borderColor: C.rust,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  calNum: { color: C.ink, fontSize: 40 },
-  cards: { flexDirection: "row", gap: 16 },
-  card: {
-    width: 230,
-    borderRadius: 22,
-    padding: 18,
-    gap: 8,
-    backgroundColor: C.paper,
-    borderWidth: 1.5,
-    borderColor: C.line,
-  },
-  cardOn: { borderColor: C.rust, backgroundColor: "#FFF9F2" },
-  cardIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
-    backgroundColor: C.rustTint,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  cardTitle: { color: C.ink, fontSize: 17 },
-  cardBody: { color: C.inkSoft, fontSize: 12, lineHeight: 17 },
-  cardTag: { color: C.rust, fontSize: 10, letterSpacing: 1.8 },
-  primary: {
-    minWidth: 200,
-    height: 48,
-    borderRadius: 24,
-    paddingHorizontal: 28,
-    backgroundColor: C.rust,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  primaryText: { color: "#fff", fontSize: 15 },
-  dim: {
-    backgroundColor: "rgba(43,37,34,0.45)",
-    alignItems: "center",
-    justifyContent: "center",
-    zIndex: 80,
-    elevation: 80,
-  },
-  closeX: {
-    position: "absolute",
-    top: 10,
-    right: 10,
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(43,37,34,0.06)",
-    zIndex: 2,
-  },
-  panel: {
-    width: 560,
-    maxWidth: "92%",
-    borderRadius: 24,
-    padding: 16,
-    paddingHorizontal: 20,
-    gap: 10,
-    backgroundColor: C.paper,
-    borderWidth: 1,
-    borderColor: C.line,
-  },
-  panelEyebrow: { color: C.mute, fontSize: 11, letterSpacing: 2 },
-  panelCols: { flexDirection: "row", gap: 14 },
-  col: { flex: 1, gap: 6 },
-  big: {
-    minHeight: 44,
-    borderRadius: 14,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: "rgba(43,37,34,0.06)",
-  },
-  bigP: { backgroundColor: C.rust },
-  bigText: { color: C.ink, fontSize: 14 },
-  row: {
-    minHeight: 44,
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    backgroundColor: "rgba(43,37,34,0.04)",
-  },
-  rowText: { color: C.ink, fontSize: 13 },
-  seg: {
-    flexDirection: "row",
-    backgroundColor: "rgba(43,37,34,0.07)",
-    borderRadius: 999,
-    padding: 3,
-  },
-  segBtn: {
-    minWidth: 54,
-    height: 32,
-    paddingHorizontal: 10,
-    borderRadius: 16,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  segOn: { backgroundColor: C.rust },
-  segText: { color: C.inkSoft, fontSize: 12 },
-  sensRow: { flexDirection: "row", alignItems: "flex-end", gap: 4 },
-  sensHit: {
-    width: 22,
-    height: 32,
-    alignItems: "center",
-    justifyContent: "flex-end",
-  },
-  sensPip: {
-    width: 8,
-    borderRadius: 3,
-    backgroundColor: "rgba(43,37,34,0.15)",
-  },
-  note: {
-    position: "absolute",
-    alignSelf: "center",
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-    backgroundColor: C.paper,
-    borderWidth: 1,
-    borderColor: C.rust,
-    zIndex: 60,
-  },
-  noteText: { color: C.rust, fontSize: 12 },
+  root: { flex: 1, backgroundColor: C.deep, overflow: "hidden", ...(Platform.OS === "web" ? ({ userSelect: "none" } as object) : null) },
+  infoCol: { position: "absolute", alignItems: "flex-end", gap: 8 },
+  rightCol: { position: "absolute", alignItems: "flex-end", gap: 14 },
+  btnRow: { flexDirection: "row", alignItems: "flex-end", gap: 14 },
+  pedalRow: { flexDirection: "row", alignItems: "flex-end", gap: 14 },
+  pedalFill: { position: "absolute", left: 3, right: 3, top: 3, bottom: 3, borderRadius: 999, overflow: "hidden", shadowOpacity: 0.55, shadowRadius: 12, shadowOffset: { width: 0, height: 0 } },
+  ribs: { position: "absolute", left: 14, right: 14, top: 18, bottom: 34, justifyContent: "space-evenly" },
+  rib: { height: 2, borderRadius: 1, backgroundColor: "rgba(255,255,255,0.16)" },
+  pedalText: { position: "absolute", left: 0, right: 0, bottom: 12, textAlign: "center", color: K.ink, fontSize: 11.5, letterSpacing: 1.2 },
+  boostText: { fontSize: 11.5, letterSpacing: 1.1 },
 });

@@ -11,7 +11,17 @@
 
 import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 
+import { createSoundStore } from "@/src/games/salihub/console-kit/theme";
 import { gamesOn, subscribe } from "@/src/games/salihub/sound-prefs";
+
+/** Space's own mute + volume (pause menu), on top of the Games switch. */
+export const spaceSound = createSoundStore("mee.space.sound.v1");
+const master = () => spaceSound.master();
+spaceSound.subscribe(() => {
+  if (!running) return;
+  target = levelFor(lastThrottle < 0 ? 0.5 : lastThrottle);
+  ease();
+});
 
 let engine: AudioPlayer | null = null;
 let up: AudioPlayer | null = null;
@@ -70,7 +80,7 @@ function ease() {
 }
 
 function levelFor(throttle: number) {
-  return 0.1 + 0.4 * Math.max(0, Math.min(1, throttle));
+  return (0.1 + 0.4 * Math.max(0, Math.min(1, throttle))) * master();
 }
 
 /** Start (or resume) the engine at this throttle. */
@@ -119,8 +129,9 @@ export function engineThrottle(throttle: number) {
   lastCue = now;
   anchor = throttle;
   const cue = d > 0 ? up : down;
-  if (!cue) return;
+  if (!cue || master() <= 0) return;
   try {
+    cue.volume = 0.5 * master();
     cue.seekTo(0);
     cue.play();
   } catch {}

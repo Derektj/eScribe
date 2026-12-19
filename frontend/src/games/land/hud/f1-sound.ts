@@ -13,7 +13,16 @@
 
 import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 
+import { createSoundStore } from "@/src/games/salihub/console-kit/theme";
 import { gamesOn, subscribe } from "@/src/games/salihub/sound-prefs";
+
+/** Land's own mute + volume (pause menu), on top of the Games switch. */
+export const landSound = createSoundStore("mee.land.sound.v1");
+const master = () => landSound.master();
+landSound.subscribe(() => {
+  if (running) volTarget = ENGINE_VOL * master();
+});
+const ENGINE_VOL = 0.42;
 
 type Cue = "upshift" | "downshift" | "boost" | "horn";
 
@@ -107,7 +116,7 @@ export function startF1(rpm: () => number) {
     });
   if (!gamesOn() || !engine) return;
   running = true;
-  volTarget = 0.42;
+  volTarget = ENGINE_VOL * master();
   try {
     if (!engine.playing) engine.play();
   } catch {}
@@ -123,12 +132,12 @@ export function stopF1() {
 
 /** Play a short cue. */
 export function f1Cue(c: Cue) {
-  if (!gamesOn()) return;
+  if (!gamesOn() || master() <= 0) return;
   players();
   const p = cues[c];
   if (!p) return;
   try {
-    p.volume = CUE_VOL[c];
+    p.volume = CUE_VOL[c] * master();
     p.seekTo(0);
     p.play();
   } catch {}

@@ -35,7 +35,9 @@ import {
 } from "react-native";
 import Svg, { Circle, Defs, Path, RadialGradient, Rect, Stop } from "react-native-svg";
 
-import { useFonts } from "expo-font";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { Checklist, F, KitProvider, SkipPill, StagePill, THEMES, Toast, useKitFonts } from "@/src/games/salihub/console-kit/kit";
 import { useReduceMotion } from "@/src/games/salihub/heroes/motion";
 import { gamesOn } from "@/src/games/salihub/sound-prefs";
 import { paintRoot, setEntering } from "@/src/games/salihub/transition/entrance";
@@ -59,16 +61,7 @@ const T = {
   end: 7900,
 };
 const OUT_MS = 520;
-const CHECKS = ["TYRES WARM", "ERS CHARGED", "BRAKES TO TEMP", "RACE MODE"];
-
-const F = {
-  med: "SpaceGrotesk-Medium",
-  bold: "SpaceGrotesk-Bold",
-};
-const FONT_FILES = {
-  [F.med]: require("@/assets/fonts/salihub/SpaceGrotesk_500Medium.ttf"),
-  [F.bold]: require("@/assets/fonts/salihub/SpaceGrotesk_700Bold.ttf"),
-};
+const CHECKS = ["Tyres warm", "ERS charged", "Brakes to temp", "Race mode"];
 
 // Seeded crowd so it never jumps between renders.
 function makeCrowd(n: number) {
@@ -301,8 +294,8 @@ type Stage = "hold" | "run" | "out" | "done";
 export function RaceStart() {
   const { width: W, height: H } = useWindowDimensions();
   const reduce = useReduceMotion();
-  const [fontsLoaded, fontErr] = useFonts(FONT_FILES);
-  const fontsOk = fontsLoaded || fontErr != null;
+  const ff = useKitFonts();
+  const insets = useSafeAreaInsets();
   const landscape = W > H;
   const [stage, setStage] = useState<Stage>("hold");
   const [checks, setChecks] = useState(0);
@@ -479,8 +472,6 @@ export function RaceStart() {
 
   if (stage === "done") return null;
   const { groundY, trackH, carW, carH, carX, carY, standW, standH, gantryW } = geo;
-  const ff = (f: string) => (fontsOk ? { fontFamily: f } : { fontWeight: "700" as const });
-  const small = W < 760;
   const shakeY = Animated.multiply(tremble, Animated.multiply(trembleAmp, 1.6));
   const shakeX = Animated.multiply(tremble, Animated.multiply(trembleAmp, 0.8));
   const carRun = launch.interpolate({ inputRange: [0, 1], outputRange: [0, W * 1.05] });
@@ -508,6 +499,7 @@ export function RaceStart() {
   };
 
   return (
+    <KitProvider theme={THEMES.land}>
     <Animated.View style={[StyleSheet.absoluteFill, styles.layer, { opacity: out }]}>
       <Pressable style={StyleSheet.absoluteFill} onPress={skip} accessibilityLabel="Skip the start">
         {/* golden-hour sky */}
@@ -664,33 +656,26 @@ export function RaceStart() {
             {[0, 1, 2, 3, 4].map(pod)}
           </Animated.View>
 
-          {/* checks + title */}
-          <Animated.View style={[styles.checks, { left: Math.max(24, W * 0.04), top: H * 0.06, opacity: hudOut }]}>
-            {CHECKS.map((c, i) => {
-              const done = checks > i;
-              return (
-                <View key={c} style={styles.checkRow}>
-                  <View style={[styles.tick, done && styles.tickOn]}>
-                    {done ? (
-                      <Svg width={12} height={12} viewBox="0 0 12 12">
-                        <Path d="M2 6.5 L5 9 L10 3" stroke="#fff" strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" />
-                      </Svg>
-                    ) : null}
-                  </View>
-                  <Text allowFontScaling={false} style={[styles.checkText, ff(F.bold), small && { fontSize: 11, letterSpacing: 1.4 }, !done && { opacity: 0.35 }]}>
-                    {c}
-                  </Text>
-                </View>
-              );
-            })}
+          {/* SaliHub launch overlay: stage pill, glass checklist, caption */}
+          <Animated.View pointerEvents="none" style={[styles.stageWrap, { top: 10 + insets.top, opacity: hudOut }]}>
+            <StagePill ff={ff} text={lights >= 5 ? "HOLD IT…" : lights > 0 ? `LIGHTS ${lights} OF 5` : checks >= CHECKS.length ? "FORMATION COMPLETE" : "PRE-RACE CHECK"} />
           </Animated.View>
-          <Animated.View style={[styles.title, { right: Math.max(24, W * 0.04), top: H * 0.06, opacity: hudOut }]}>
-            <Text allowFontScaling={false} style={[styles.eyebrow, ff(F.bold), small && { fontSize: 9, letterSpacing: 1.8 }]}>
-              SALI CIRCUIT · GRID 01
-            </Text>
-            <Text allowFontScaling={false} style={[styles.headline, ff(F.bold), small && { fontSize: 20 }]}>
-              {lights >= 5 ? "Hold it…" : lights > 0 ? "Lights on" : "Formation complete"}
-            </Text>
+          <Animated.View pointerEvents="none" style={{ position: "absolute", right: 14 + insets.right, top: 66 + insets.top, width: 196, opacity: hudOut }}>
+            <Checklist ff={ff} title="SALI CIRCUIT · GRID 01" items={CHECKS} done={checks} style={{ position: "relative" }} />
+          </Animated.View>
+          <Animated.View pointerEvents="none" style={[styles.captionWrap, { bottom: 14 + insets.bottom, opacity: hudOut }]}>
+            <Toast
+              ff={ff}
+              text={
+                lights >= 5
+                  ? "All five lit. Wait for lights out…"
+                  : lights > 0
+                    ? "Lights coming on. Foot ready on the gas."
+                    : checks >= CHECKS.length
+                      ? "Formation lap complete. Sali's on the grid."
+                      : "Sali's strapped in. Running the pre-race check."
+              }
+            />
           </Animated.View>
 
           {/* LIGHTS OUT */}
@@ -711,13 +696,14 @@ export function RaceStart() {
           </Animated.View>
         </Animated.View>
 
-        {showSkip ? (
-          <Text allowFontScaling={false} style={[styles.skip, ff(F.med), { right: Math.max(24, W * 0.04), bottom: H * 0.06 }]}>
-            Tap to skip
-          </Text>
+        {stage === "run" ? (
+          <View style={{ position: "absolute", right: 14 + insets.right, top: 10 + insets.top }}>
+            <SkipPill ff={ff} onPress={skip} testID="land-skip" label={showSkip ? "Skip" : "Skip"} />
+          </View>
         ) : null}
       </Pressable>
     </Animated.View>
+    </KitProvider>
   );
 }
 
@@ -772,6 +758,8 @@ const styles = StyleSheet.create({
   eyebrow: { color: MUTE, fontSize: 11, letterSpacing: 2.6 },
   headline: { color: INK, fontSize: 26 },
   banner: { position: "absolute", left: 0, right: 0, alignItems: "center" },
-  bannerText: { color: RUST, fontSize: 44, letterSpacing: 4 },
+  bannerText: { color: "#ffffff", fontSize: 52, letterSpacing: 5, textShadowColor: "rgba(0,0,0,0.45)", textShadowRadius: 18, textShadowOffset: { width: 0, height: 4 } },
+  stageWrap: { position: "absolute", left: 0, right: 0, alignItems: "center" },
+  captionWrap: { position: "absolute", left: 0, right: 0, alignItems: "center" },
   skip: { position: "absolute", color: MUTE, fontSize: 13, letterSpacing: 1.5 },
 });
