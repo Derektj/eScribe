@@ -81,21 +81,21 @@
     { // 1 · golden dawn
       zen: [0.15, 0.26, 0.55], hor: [1.0, 0.62, 0.40], sunC: [1.0, 0.68, 0.38], sunAz: 0.22, sunEl: 0.05,
       fog: [0.95, 0.66, 0.52], deep: [0.02, 0.07, 0.15], shal: [0.10, 0.44, 0.48],
-      cld: [1.0, 0.80, 0.64], clds: [0.44, 0.40, 0.58], cov: 0.34, swell: 1.0, chop: 1.0, glit: 1.5,
+      cld: [1.0, 0.80, 0.64], clds: [0.44, 0.40, 0.58], cov: 0.34, swell: 1.4, chop: 1.0, glit: 1.5,
       storm: 0, rays: 0.42, mist: 0.55, refl: 0.9, expo: 0.88, gain: [1.06, 0.98, 0.90], lift: [0.008, 0.0, 0.015], grain: 0.025,
       land: [0.30, 0.22, 0.30], rim: 0.45, lights: 0.6, spray: [1.0, 0.93, 0.86], birds: "#3a2a3a", rain: 0, flash: 0
     },
     { // 2 · bright midday
       zen: [0.04, 0.22, 0.64], hor: [0.55, 0.78, 0.95], sunC: [1.0, 0.97, 0.90], sunAz: 0.3, sunEl: 0.36,
       fog: [0.64, 0.81, 0.94], deep: [0.0, 0.19, 0.31], shal: [0.02, 0.56, 0.58],
-      cld: [1.0, 1.0, 1.0], clds: [0.56, 0.64, 0.78], cov: 0.42, swell: 1.45, chop: 1.15, glit: 2.2,
+      cld: [1.0, 1.0, 1.0], clds: [0.56, 0.64, 0.78], cov: 0.42, swell: 1.8, chop: 1.15, glit: 2.2,
       storm: 0, rays: 0.0, mist: 0.12, refl: 0.55, expo: 0.92, gain: [1.0, 1.02, 1.03], lift: [0.0, 0.0, 0.005], grain: 0.02,
       land: [0.20, 0.30, 0.25], rim: 0.18, lights: 0, spray: [1.0, 1.0, 1.0], birds: "#f4f6f8", rain: 0, flash: 0
     },
     { // 3 · storm at dusk
       zen: [0.05, 0.05, 0.09], hor: [0.30, 0.24, 0.31], sunC: [0.95, 0.42, 0.22], sunAz: -0.34, sunEl: 0.035,
       fog: [0.22, 0.20, 0.26], deep: [0.008, 0.022, 0.045], shal: [0.05, 0.18, 0.22],
-      cld: [0.30, 0.27, 0.36], clds: [0.07, 0.065, 0.10], cov: 0.84, swell: 2.35, chop: 1.45, glit: 0.7,
+      cld: [0.30, 0.27, 0.36], clds: [0.07, 0.065, 0.10], cov: 0.84, swell: 2.6, chop: 1.45, glit: 0.7,
       storm: 1, rays: 0.18, mist: 0.4, refl: 0.85, expo: 0.95, gain: [0.98, 0.95, 1.06], lift: [0.008, 0.004, 0.02], grain: 0.035,
       land: [0.10, 0.09, 0.13], rim: 0.30, lights: 1, spray: [0.82, 0.84, 0.90], birds: "#1b1820", rain: 1, flash: 1
     }
@@ -193,10 +193,10 @@
       " }else{",
       "  vec2 dir=rw.xz;float t=CAMH/(-rw.y);vec2 w=B+dir*t;",
       "#if Q>=1",
-      "  t=(CAMH-swell(w))/(-rw.y);w=B+dir*t;",
+      "  t=max(CAMH-swell(w),.2)/(-rw.y);w=B+dir*t;",
       "#endif",
       "#if Q==2",
-      "  t=(CAMH-swell(w))/(-rw.y);w=B+dir*t;",
+      "  t=max(CAMH-swell(w),.2)/(-rw.y);w=B+dir*t;",
       "#endif",
       "  float sw=swell(w);",
       "  vec2 g;float hv=waves(w*.35,g);g*=.35*CHOP;",
@@ -204,7 +204,7 @@
       "  if(BLUR>.01){vec2 g2;float hv2=waves((w+vec2(sp,cp)*BLUR*2.)*.35,g2);g=mix(g,g2*.35*CHOP,.5);hv=mix(hv,hv2,.5);}",
       "  g+=(vec2(nz(w*2.3+T*.6),nz(w*2.3+vec2(5.,3.)-T*.5))-.5)*.35*exp(-t*.04);",
       "#endif",
-      "  g+=swellG(w)*6.;",
+      "  g+=swellG(w)*8.;",
       "  g/=(1.+t*.03);",
       "  vec3 n=normalize(vec3(-g.x,1.,-g.y));",
       "  vec3 rf=reflect(rw,n);rf.y=abs(rf.y);",
@@ -312,7 +312,7 @@
     thr: 0, rev: false, steer: 0, kn: 0, psi: 0, bx: 0, bz: 0,
     lap: 1, lapT: 0, lapKn: 0, lapN: 0,
     flash: 0, T: 0, gates: [], lastX: 0, lastZ: 0,
-    spray: [], boost: 0, roll: 0, pitch: 0, sbPrev: 0, slamCd: 0,
+    spray: [], boost: 0, roll: 0, pitch: 0, sbPrev: 0, dsbPrev: 0, slamCd: 3, wetAt: 0, wetPow: 0, drops: [], sheet: 0,
     harbor: 1, startZ: 45, finishShown: false,
     lightning: { next: 6, bolt: null, flash: 0, seq: null },
     birds: [], birdNext: 4,
@@ -343,6 +343,7 @@
       case "go": S.phase = "race"; break;
       case "restart": reset(m.lap || 1, true); S.phase = m.phase === "race" ? "race" : "idle"; needDraw = true; break;
       case "end": S.phase = "done"; break;
+      case "wet": soak(typeof m.p === "number" ? m.p : 1); break;
       case "gfx": setGfx(m.q | 0, m.picked !== false); break;
     }
   }
@@ -389,7 +390,7 @@
   function reset(lap, instant) {
     S.n0 = (lap - 1) * 4;
     S.gates = []; S.lastX = 0; S.lastZ = 0; S.bx = 0; S.bz = 0; S.psi = 0; S.kn = 0;
-    S.lap = lap; S.lapT = 0; S.lapKn = 0; S.lapN = 0; S.spray = []; S.flash = 0;
+    S.lap = lap; S.lapT = 0; S.lapKn = 0; S.lapN = 0; S.spray = []; S.flash = 0; S.drops = []; S.sheet = 0; S.wetAt = 0; S.slamCd = 3;
     S.harbor = lap === 1 ? 1 : 0;
     for (var i = 0; i < 7; i++) addGate();
     setTod(levelFor(lap), instant);
@@ -1005,18 +1006,30 @@
     var sR = swellAt(S.bx + c * 2.2, S.bz - s * 2.2, t, amp), sL = swellAt(S.bx - c * 2.2, S.bz + s * 2.2, t, amp);
     var m = reduce ? 0.25 : 1, sp = Math.abs(S.kn) / 42;
     var chopB = Math.sin(t * 7.3) * 0.004 * sp * P.chop + Math.sin(t * 11.1 + 1) * 0.0025 * sp;
-    var pT = clamp(((sF - sBk) / 8) * 0.9 + chopB, -0.05, 0.05) * m;
-    var rT = clamp(((sR - sL) / 4.4) * 0.5 - S.steer * 0.035 * Math.min(1, sp * 1.5), -0.07, 0.07) * m;
+    // The bow rides up the face of a swell and drops over its back.
+    var pT = clamp(((sF - sBk) / 8) * 1.7 + chopB * 1.5, -0.09, 0.09) * m;
+    var rT = clamp(((sR - sL) / 4.4) * 0.85 + Math.sin(t * 0.83) * 0.006 * amp - S.steer * 0.035 * Math.min(1, sp * 1.5), -0.1, 0.1) * m;
     S.pitch += (pT - S.pitch) * (1 - Math.pow(0.9, k));
     S.roll += (rT - S.roll) * (1 - Math.pow(0.9, k));
-    S.camH = camH + sb * 0.85;
+    S.camH = camH + sb * 0.6;
     var boosting = racing && S.thr > 0.94 && S.kn > 36 && !S.rev ? 1 : 0;
     S.boost += (boosting - S.boost) * (1 - Math.pow(0.95, k));
     FOC = 1.1 * (1 - 0.075 * S.boost * (reduce ? 0.4 : 1));
     // bow slam on a swell: spray burst + sound
     S.slamCd -= dt;
     var dsb = sb - S.sbPrev; S.sbPrev = sb;
-    if (S.slamCd <= 0 && sp > 0.45 && dsb < -0.006 * k && amp > 1.2) { S.slamCd = 1.6; burst(18 + sp * 20); post({ t: "splash", v: sp }); }
+    // Over a crest at speed, the bow drops and green water hits the screen.
+    var crest = S.dsbPrev > 0 && dsb <= 0 && sb > amp * 0.32 * 0.5;
+    S.dsbPrev = dsb;
+    if (crest && S.slamCd <= 0 && sp > 0.3) {
+      S.slamCd = 4.5;
+      var pw = clamp(sp * (0.55 + amp * 0.2), 0.35, 1.2);
+      S.wetAt = 0.2; S.wetPow = pw;
+    }
+    if (S.wetAt > 0) {
+      S.wetAt -= dt;
+      if (S.wetAt <= 0) { burst(18 + S.wetPow * 24); soak(S.wetPow); post({ t: "splash", v: Math.min(1, S.wetPow) }); }
+    }
 
     // gates (approved rules)
     var cur = null, i, q;
@@ -1064,6 +1077,79 @@
         return [+(Math.sin(an) * sc).toFixed(3), +(-Math.cos(an) * sc).toFixed(3), q4.res];
       });
       post({ t: "tele", kn: Math.round(Math.abs(S.kn)), lapT: +S.lapT.toFixed(2), cur: curG ? curG.n % 4 : -1, blips: blips, boost: +S.boost.toFixed(2), lvl: S.level });
+    }
+  }
+
+  // ------------------------------------------------------------ wet lens
+  // Water on the screen: a quick sheet of spray, then drops that bead,
+  // slide down, get pushed outward by the wind and dry off.
+  function soak(pw) {
+    S.sheet = Math.min(1, S.sheet + 0.55 * pw);
+    var n = Math.round((reduce ? 22 : 46) * pw * (S.gfx === 0 ? 0.6 : 1));
+    for (var i = 0; i < n; i++) {
+      var big = Math.random() < 0.22;
+      var r = (big ? 9 + Math.random() * 12 : 2.5 + Math.random() * 6) * (H / 390);
+      var x = Math.random() * W, y = H * (0.25 + Math.pow(Math.random(), 0.7) * 0.75);
+      S.drops.push({ x: x, y: y, r: r, r0: r, age: -Math.random() * 0.12, life: 2.4 + Math.random() * 2.2 + (big ? 0.8 : 0), vy: 0, slide: big || Math.random() < 0.3, seed: Math.random() * 10, ar: 1 + Math.random() * 0.25, tilt: (Math.random() - 0.5) * 0.6 });
+    }
+    if (S.drops.length > 140) S.drops.splice(0, S.drops.length - 140);
+  }
+  function drawWet(dt) {
+    if (S.sheet > 0.005) {
+      // the sheet: a soft bright smear that clears from the top down
+      var a = S.sheet;
+      var sg = g.createLinearGradient(0, 0, 0, H);
+      sg.addColorStop(0, "rgba(220,240,250," + (0.06 * a) + ")");
+      sg.addColorStop(0.55, "rgba(220,240,250," + (0.2 * a) + ")");
+      sg.addColorStop(1, "rgba(200,230,245," + (0.32 * a) + ")");
+      g.fillStyle = sg; g.fillRect(0, 0, W, H);
+      S.sheet *= Math.pow(0.12, dt);
+    } else S.sheet = 0;
+    if (!S.drops.length) return;
+    var sp = Math.abs(S.kn) / 42, refract = S.gfx > 0 && glOk;
+    var sx = glc.width / W, sy = glc.height / H;
+    for (var i = S.drops.length - 1; i >= 0; i--) {
+      var d = S.drops[i];
+      d.age += dt;
+      if (d.age < 0) continue;
+      var t = d.age / d.life;
+      if (t >= 1) { S.drops.splice(i, 1); continue; }
+      // grow in, then dry (shrink and fade)
+      var grow = Math.min(1, d.age / 0.08);
+      var dry = t < 0.6 ? 1 : 1 - (t - 0.6) / 0.4;
+      var r = d.r0 * grow * (0.55 + 0.45 * dry);
+      var alpha = Math.min(1, grow) * dry;
+      if (d.slide && t > 0.08) { d.vy += (20 + d.r0 * 3) * dt * (H / 390); d.vy = Math.min(d.vy, 60 + d.r0 * 4); d.y += d.vy * dt; }
+      d.x += ((d.x - W / 2) / W) * sp * 90 * dt;
+      if (d.y - r > H) { S.drops.splice(i, 1); continue; }
+      // the trail a sliding drop leaves
+      if (d.slide && d.vy > 8) {
+        g.strokeStyle = "rgba(225,240,250," + (0.07 * alpha) + ")"; g.lineWidth = r * 0.35; g.lineCap = "round";
+        g.beginPath(); g.moveTo(d.x, d.y - r * 0.6); g.lineTo(d.x + Math.sin(d.seed) * 2, d.y - r * 0.6 - Math.min(40, d.vy * 0.5)); g.stroke();
+      }
+      g.save();
+      g.globalAlpha = alpha;
+      g.beginPath(); g.ellipse(d.x, d.y, r, r * d.ar, d.tilt, 0, 6.283);
+      if (refract && r > 3) {
+        // a real lens: the scene behind, flipped and squeezed into the drop
+        g.save(); g.clip();
+        var w2 = r * 5, h2 = r * 5;
+        g.translate(d.x, d.y); g.scale(1, -1);
+        try { g.drawImage(glc, (d.x - w2 / 2) * sx, (d.y - h2 / 2) * sy, w2 * sx, h2 * sy, -r * 1.05, -r * 1.12, r * 2.1, r * 2.24); } catch (e) {}
+        g.restore();
+        g.beginPath(); g.ellipse(d.x, d.y, r, r * d.ar, d.tilt, 0, 6.283);
+      }
+      var rg = g.createRadialGradient(d.x - r * 0.3, d.y - r * 0.35, r * 0.1, d.x, d.y, r);
+      rg.addColorStop(0, refract ? "rgba(255,255,255,0.06)" : "rgba(235,248,255,0.2)");
+      rg.addColorStop(0.75, refract ? "rgba(255,255,255,0)" : "rgba(210,235,250,0.08)");
+      rg.addColorStop(1, "rgba(8,24,36,0.16)");
+      g.fillStyle = rg; g.fill();
+      // a thin bright lip at the bottom, a small glint at the top
+      g.strokeStyle = "rgba(255,255,255,0.35)"; g.lineWidth = Math.max(0.8, r * 0.12);
+      g.beginPath(); g.ellipse(d.x, d.y, r * 0.82, r * d.ar * 0.86, d.tilt, 0.35, 2.8); g.stroke();
+      g.fillStyle = "rgba(255,255,255,0.75)";
+      g.beginPath(); g.ellipse(d.x - r * 0.3, d.y - r * 0.45, r * 0.16, r * 0.09, -0.6, 0, 6.283); g.fill();
+      g.restore();
     }
   }
 
@@ -1208,7 +1294,7 @@
     }
     if (S.spray.length > 220) S.spray.splice(0, S.spray.length - 220);
     // bow (approved shape) with a glossy highlight
-    var sway = Math.sin(S.T / 40) * 3 * (reduce ? 0.4 : 1) - S.steer * 6;
+    var sway = Math.sin(S.T / 40) * 3 * (reduce ? 0.4 : 1) - S.steer * 6 - S.pitch * H * 0.35;
     var bg2 = g.createLinearGradient(0, H * 0.8, 0, H); bg2.addColorStop(0, "#0f3a4a"); bg2.addColorStop(1, "#04141f");
     g.fillStyle = bg2; g.beginPath(); g.moveTo(W * 0.26, H + 2); g.quadraticCurveTo(W * 0.34, H * 0.86 + sway, W * 0.5, H * 0.8 + sway); g.quadraticCurveTo(W * 0.66, H * 0.86 + sway, W * 0.74, H + 2); g.closePath(); g.fill();
     var gl3 = g.createLinearGradient(W * 0.3, 0, W * 0.7, 0);
@@ -1219,6 +1305,7 @@
     // sun bloom + lens flare on top
     var sun = sunScreen(P);
     drawFlare(sun, P, sun ? clamp(1 - Math.abs(sun.qx) / 1.2, 0, 1) : 0);
+    drawWet(k ? dt : 0);
   }
 
   // ------------------------------------------------------------ boot
