@@ -4,8 +4,7 @@
 //   ┌─────────────────────────────┐
 //   │       MEE™ logo             │
 //   │    My eScribe Engine        │
-//   │  FREE · OPEN-SOURCE FONTS · │
-//   │           OFFLINE           │
+//   │  OPEN-SOURCE FONTS · OFFLINE│
 //   │                             │
 //   │  ─────                      │
 //   │  Version 1.0.0              │
@@ -21,8 +20,10 @@
 //
 // Same layout for first-run and returning writers — only the Start
 // pill's target differs:
-//   • First-run (no license)  → Start opens /versions?firstRun=1
-//   • Returning (has license) → Start opens /(tabs)
+//   • Not bought yet (no license) → Start opens /versions?firstRun=1,
+//     where the writer picks and pays for a version. There is no free
+//     version and no trial.
+//   • Bought a version            → Start opens /(tabs)
 //
 // Exit pill: short tap arms (3-second auto-disarm) so a second tap
 // commits; long-press (450 ms) exits immediately on Android and

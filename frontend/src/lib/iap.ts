@@ -27,7 +27,7 @@ import {
   grantEluSlugs,
   readEluUnlocks,
 } from "./elu";
-import { iap as mockIap, TIER_ORDER, type Tier } from "./iap.mock";
+import { iap as mockIap, STORE_UNAVAILABLE, TIER_ORDER, type Tier } from "./iap.mock";
 import {
   ASG_PRICE_SINGLE_USD,
   ASG_PRODUCT_BUNDLE,
@@ -170,6 +170,18 @@ export const iap = {
     }
   },
 
+  /** True once the writer has bought any version (Blueprint or higher). */
+  async hasAnyPurchase(): Promise<boolean> {
+    if (!(await rcActive())) return mockIap.hasAnyPurchase();
+    try {
+      const info = await Purchases.getCustomerInfo();
+      const active = info?.entitlements?.active ?? {};
+      return TIER_ORDER.some((t) => !!active[ENTITLEMENTS[t]]?.isActive);
+    } catch {
+      return false;
+    }
+  },
+
   async getActiveTrial(): ReturnType<typeof mockIap.getActiveTrial> {
     // Trials are server-side (see backend /api/trials/*), so the mock
     // handles this even when RC is live.
@@ -260,6 +272,12 @@ export const iap = {
 // without the storefront.
 
 async function simulateOneTimePurchase(label: string, priceUsd: number): Promise<boolean> {
+  // Pretend purchases are for development only; store builds must go
+  // through RevenueCat.
+  if (!__DEV__) {
+    Alert.alert(STORE_UNAVAILABLE);
+    return false;
+  }
   // On react-native-web, `Alert.alert`'s button callbacks are never
   // invoked (RN-Web stubs them), so we route the preview path
   // through the browser's native `window.confirm` which actually
