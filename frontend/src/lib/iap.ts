@@ -273,7 +273,7 @@ export const iap = {
 
 async function simulateOneTimePurchase(label: string, priceUsd: number): Promise<boolean> {
   // Pretend purchases only in development and the preview demo build;
-  // through RevenueCat.
+  // store builds go through RevenueCat.
   if (!PRETEND_PURCHASES) {
     Alert.alert(STORE_UNAVAILABLE);
     return false;
