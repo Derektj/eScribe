@@ -134,7 +134,7 @@
       "bullets": {
         "fonts": "Apenas tipos de letra open-source — seguros para uso comercial",
         "offline": "Escrita totalmente offline neste dispositivo",
-        "export": "Exporte para formatos compatíveis com DOCX a qualquer momento"
+        "export": "Exporte para PDF, RTF, HTML ou texto a qualquer momento"
       }
     },
     "slide2": {
@@ -155,7 +155,7 @@
       "cta": "Começar a escrever",
       "bullets": {
         "author": "Author · $19.99 · kit para escrita diária",
-        "studio": "Studio · $29.99 · escritor avançado + cloud",
+        "studio": "Studio · $29.99 · escritor avançado",
         "carpet": "Carpet · $39.99 · todas as funcionalidades ativas"
       }
     }
@@ -210,7 +210,7 @@
     },
     "baseline": {
       "blueprint1": "Correção ortográfica em inglês (offline)",
-      "blueprint2": "30 tipos de letra open-source",
+      "blueprint2": "29 tipos de letra open-source",
       "blueprint3": "Tema de papel + tamanho de página personalizado",
       "blueprint4": "10 opções de capa grátis (retrato e paisagem)",
       "blueprint5": "5 motivos de papel com monograma incluídos",

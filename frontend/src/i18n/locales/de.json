@@ -134,7 +134,7 @@
       "bullets": {
         "fonts": "Nur Open-Source-Schriften — sicher für die kommerzielle Nutzung",
         "offline": "Vollständiges Offline-Schreiben auf diesem Gerät",
-        "export": "Jederzeit in DOCX-kompatible Formate exportieren"
+        "export": "Jederzeit als PDF, RTF, HTML oder Text exportieren"
       }
     },
     "slide2": {
@@ -155,7 +155,7 @@
       "cta": "Schreiben beginnen",
       "bullets": {
         "author": "Author · $19.99 · Paket für tägliches Schreiben",
-        "studio": "Studio · $29.99 · Profi-Schreiben + Cloud",
+        "studio": "Studio · $29.99 · Profi-Schreiben",
         "carpet": "Carpet · $39.99 · alle Funktionen aktiviert"
       }
     }
@@ -210,7 +210,7 @@
     },
     "baseline": {
       "blueprint1": "Englische Rechtschreibprüfung (offline)",
-      "blueprint2": "30 Open-Source-Schriften",
+      "blueprint2": "29 Open-Source-Schriften",
       "blueprint3": "Papierthema + benutzerdefinierte Seitengröße",
       "blueprint4": "10 kostenlose Cover-Optionen (Hoch- & Querformat)",
       "blueprint5": "5 Monogramm-Papiermotive enthalten",

@@ -134,7 +134,7 @@
       "bullets": {
         "fonts": "Polices open source uniquement — sûres pour un usage commercial",
         "offline": "Écriture entièrement hors ligne sur cet appareil",
-        "export": "Exportez à tout moment vers des formats compatibles DOCX"
+        "export": "Exportez à tout moment en PDF, RTF, HTML ou texte"
       }
     },
     "slide2": {
@@ -155,7 +155,7 @@
       "cta": "Commencer à écrire",
       "bullets": {
         "author": "Author · 19,99 $ · kit d’écriture quotidien",
-        "studio": "Studio · 29,99 $ · écriture avancée + cloud",
+        "studio": "Studio · 29,99 $ · écriture avancée",
         "carpet": "Carpet · 39,99 $ · toutes les fonctionnalités actives"
       }
     }
@@ -210,7 +210,7 @@
     },
     "baseline": {
       "blueprint1": "Correcteur orthographique anglais (hors ligne)",
-      "blueprint2": "30 polices open source",
+      "blueprint2": "29 polices open source",
       "blueprint3": "Thème papier + taille de page personnalisée",
       "blueprint4": "10 options de couverture gratuites (portrait et paysage)",
       "blueprint5": "5 motifs de papier Monogram inclus",

@@ -134,7 +134,7 @@
       "bullets": {
         "fonts": "Solo fuentes de código abierto — seguras para uso comercial",
         "offline": "Escritura completamente sin conexión en este dispositivo",
-        "export": "Exporta a formatos compatibles con DOCX en cualquier momento"
+        "export": "Exporta a PDF, RTF, HTML o texto en cualquier momento"
       }
     },
     "slide2": {
@@ -155,7 +155,7 @@
       "cta": "Empieza a escribir",
       "bullets": {
         "author": "Author · $19.99 · kit para escritores diarios",
-        "studio": "Studio · $29.99 · escritor avanzado + nube",
+        "studio": "Studio · $29.99 · escritor avanzado",
         "carpet": "Carpet · $39.99 · todas las funciones activadas"
       }
     }
@@ -210,7 +210,7 @@
     },
     "baseline": {
       "blueprint1": "Corrector ortográfico en inglés (sin conexión)",
-      "blueprint2": "30 fuentes de código abierto",
+      "blueprint2": "29 fuentes de código abierto",
       "blueprint3": "Tema papel + tamaño de página personalizado",
       "blueprint4": "10 opciones de portada gratis (vertical y horizontal)",
       "blueprint5": "5 motivos de papel con monograma incluidos",

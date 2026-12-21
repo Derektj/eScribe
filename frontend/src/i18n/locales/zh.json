@@ -134,7 +134,7 @@
       "bullets": {
         "fonts": "仅使用开源字体 — 可安全用于商业用途",
         "offline": "在此设备上完整离线写作",
-        "export": "随时导出为兼容 DOCX 的格式"
+        "export": "随时导出为 PDF、RTF、HTML 或文本"
       }
     },
     "slide2": {
@@ -155,7 +155,7 @@
       "cta": "开始写作",
       "bullets": {
         "author": "Author · $19.99 · 每日写作工具包",
-        "studio": "Studio · $29.99 · 专业写作者 + 云端",
+        "studio": "Studio · $29.99 · 专业写作者",
         "carpet": "Carpet · $39.99 · 全部功能开启"
       }
     }
@@ -210,7 +210,7 @@
     },
     "baseline": {
       "blueprint1": "英语拼写检查（离线）",
-      "blueprint2": "30 款开源字体",
+      "blueprint2": "29 款开源字体",
       "blueprint3": "纸张主题 + 自定义页面尺寸",
       "blueprint4": "10 个免费封面选项（纵向和横向）",
       "blueprint5": "含 5 个字母组合纸张图案",

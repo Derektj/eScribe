@@ -134,7 +134,7 @@
       "bullets": {
         "fonts": "Open-source fonts only — safe for commercial use",
         "offline": "Full offline writing on this device",
-        "export": "Export to DOCX-compatible formats any time"
+        "export": "Export to PDF, RTF, HTML or text any time"
       }
     },
     "slide2": {
@@ -155,7 +155,7 @@
       "cta": "Start writing",
       "bullets": {
         "author": "Author · $19.99 · daily writer kit",
-        "studio": "Studio · $29.99 · power writer + cloud",
+        "studio": "Studio · $29.99 · power writer",
         "carpet": "Carpet · $39.99 · every feature on"
       }
     }
@@ -210,7 +210,7 @@
     },
     "baseline": {
       "blueprint1": "English spellcheck (offline)",
-      "blueprint2": "30 open-source fonts",
+      "blueprint2": "29 open-source fonts",
       "blueprint3": "Paper theme + custom page sizing",
       "blueprint4": "10 free Cover Options (portrait & landscape)",
       "blueprint5": "5 Monogram Paper Motifs included",
