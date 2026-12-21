@@ -84,6 +84,7 @@
     },
     "runtimeVersion": {
       "policy": "appVersion"
-    }
+    },
+    "owner": "derektj"
   }
 }

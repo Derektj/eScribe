@@ -71,6 +71,13 @@ async function setStoredActiveTier(t: Tier | null): Promise<void> {
   }
 }
 
+// Pretend purchases run in development, and in the "preview" demo
+// build (eas.json sets EXPO_PUBLIC_DEMO_PURCHASES=1 there only) so a
+// demo APK can be walked through before the store products exist.
+// Production builds never set it.
+export const PRETEND_PURCHASES =
+  __DEV__ || process.env.EXPO_PUBLIC_DEMO_PURCHASES === "1";
+
 export const STORE_UNAVAILABLE =
   "The App Store / Google Play isn't reachable right now. Check your connection and try again.";
 
@@ -127,7 +134,7 @@ export const iap = {
 
     // The pretend purchase only exists in development. A store build
     // without RevenueCat keys must never hand out the app for free.
-    if (!__DEV__) return { ok: false, reason: STORE_UNAVAILABLE };
+    if (!PRETEND_PURCHASES) return { ok: false, reason: STORE_UNAVAILABLE };
     // Preview / mock: always keep the highest tier the user has bought.
     const current = await getStoredTier();
     const next = TIER_ORDER.indexOf(tier) > TIER_ORDER.indexOf(current) ? tier : current;
@@ -140,7 +147,7 @@ export const iap = {
     // TODO: real RevenueCat:
     //   const info = await Purchases.restorePurchases();
     //   return highest active entitlement -> tier.
-    if (!__DEV__) return { ok: false, tier: DEFAULT_TIER };
+    if (!PRETEND_PURCHASES) return { ok: false, tier: DEFAULT_TIER };
     const t = await getStoredTier();
     emit();
     return { ok: true, tier: t };

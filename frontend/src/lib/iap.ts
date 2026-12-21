@@ -27,7 +27,7 @@ import {
   grantEluSlugs,
   readEluUnlocks,
 } from "./elu";
-import { iap as mockIap, STORE_UNAVAILABLE, TIER_ORDER, type Tier } from "./iap.mock";
+import { iap as mockIap, PRETEND_PURCHASES, STORE_UNAVAILABLE, TIER_ORDER, type Tier } from "./iap.mock";
 import {
   ASG_PRICE_SINGLE_USD,
   ASG_PRODUCT_BUNDLE,
@@ -272,9 +272,9 @@ export const iap = {
 // without the storefront.
 
 async function simulateOneTimePurchase(label: string, priceUsd: number): Promise<boolean> {
-  // Pretend purchases are for development only; store builds must go
+  // Pretend purchases only in development and the preview demo build;
   // through RevenueCat.
-  if (!__DEV__) {
+  if (!PRETEND_PURCHASES) {
     Alert.alert(STORE_UNAVAILABLE);
     return false;
   }
