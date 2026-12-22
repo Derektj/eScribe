@@ -83,7 +83,7 @@ function loadNative(): DigitalInkNativeModule | null {
     // hasn't compiled it (Expo Go, ejected native project without the
     // module, etc.), the require throws and we degrade gracefully.
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require("expo-digital-ink");
+    const mod = require("@/modules/expo-digital-ink");
     cachedModule = (mod?.default ?? mod) as DigitalInkNativeModule;
   } catch {
     cachedModule = null;

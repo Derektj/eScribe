@@ -85,6 +85,11 @@
     "runtimeVersion": {
       "policy": "appVersion"
     },
-    "owner": "derektj"
+    "owner": "derektj",
+    "extra": {
+      "eas": {
+        "projectId": "8aad5378-de12-41e2-943f-7ea417bcb855"
+      }
+    }
   }
 }
