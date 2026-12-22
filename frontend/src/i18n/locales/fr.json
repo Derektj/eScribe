@@ -105,7 +105,7 @@
   "start": {
     "eyebrow": "BIENVENUE DANS",
     "title": "My eScribe Engine™",
-    "tagline": "Gratuit · Polices open source · Hors ligne",
+    "tagline": "Polices open source · Hors ligne",
     "credit": "Proposé par GCA",
     "eulaLink": "Contrat de licence utilisateur final",
     "subtitle": "Un moteur d’écriture calme et hors ligne pour toutes les personnes qui veulent simplement poser des mots.",
@@ -134,7 +134,7 @@
       "bullets": {
         "fonts": "Polices open source uniquement — sûres pour un usage commercial",
         "offline": "Écriture entièrement hors ligne sur cet appareil",
-        "export": "Exportez à tout moment vers des formats compatibles DOCX"
+        "export": "Exportez à tout moment en PDF, RTF, HTML ou texte"
       }
     },
     "slide2": {
@@ -155,7 +155,7 @@
       "cta": "Commencer à écrire",
       "bullets": {
         "author": "Author · 19,99 $ · kit d’écriture quotidien",
-        "studio": "Studio · 29,99 $ · écriture avancée + cloud",
+        "studio": "Studio · 29,99 $ · écriture avancée",
         "carpet": "Carpet · 39,99 $ · toutes les fonctionnalités actives"
       }
     }
@@ -210,7 +210,7 @@
     },
     "baseline": {
       "blueprint1": "Correcteur orthographique anglais (hors ligne)",
-      "blueprint2": "30 polices open source",
+      "blueprint2": "29 polices open source",
       "blueprint3": "Thème papier + taille de page personnalisée",
       "blueprint4": "10 options de couverture gratuites (portrait et paysage)",
       "blueprint5": "5 motifs de papier Monogram inclus",
@@ -469,7 +469,6 @@
     "chipKeyboardReady": "Clavier prêt",
     "readyHint": "Votre appareil possède déjà un clavier {{language}} — vous êtes prêt à écrire en {{endonym}}.",
     "reservedBody": "Réservé à une future langue. Lorsqu’un dictionnaire sera disponible ici, cet emplacement deviendra automatiquement un profil actif.",
-    "footer": "Les deux emplacements réservés gardent de la place pour de futures langues. Les badges de formule indiquent à quelle formule payante chaque profil est destiné — pour l’instant, chaque profil actif est librement sélectionnable afin que vous puissiez choisir votre langue de configuration avant d’améliorer votre formule.",
     "cantOpenSettingsTitle": "Impossible d’ouvrir les réglages",
     "cantOpenSettingsBody": "Ouvrez l’app Réglages de votre appareil et recherchez Langue et saisie (Android) ou Général › Clavier (iOS) pour ajouter un nouveau clavier.",
     "keyboardHint": {

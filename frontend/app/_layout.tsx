@@ -1,10 +1,9 @@
 // Root layout. Wires up all app-wide providers, kicks off the OTA
 // update poller, and mounts the Stack navigator. As of the June 2026
-// flow rebuild there is NO paywall gate here — every launch lands on
+// flow rebuild there is NO paywall overlay here — every launch lands on
 // /start (via app/index.tsx) which then routes forward to /versions,
-// /eula, or /(tabs) depending on license + EULA state. Keeping the
-// gate out of the root eliminates the "grey band between the tab bar
-// and a partial-height paywall sheet" bug entirely.
+// /eula, or /(tabs) depending on license + EULA state. LicenseGuard
+// (renders nothing) only redirects unpaid writers back to /start.
 
 import * as Updates from "expo-updates";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -17,6 +16,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 
 import { BootSplash, shouldSkipBootSplash } from "@/src/components/boot-splash";
 import { ErrorBoundary } from "@/src/components/error-boundary";
+import { LanguageTierGuard } from "@/src/components/language-tier-guard";
+import { LicenseGuard } from "@/src/components/license-guard";
 import { NavHistoryTracker } from "@/src/components/nav-history-tracker";
 import { SwipeBack } from "@/src/components/swipe-back";
 import { useAutoLock } from "@/src/lib/auto-lock";
@@ -204,6 +205,8 @@ export default function RootLayout() {
                       />
                     </Stack>
                     <SwipeBack />
+                    <LicenseGuard />
+                    <LanguageTierGuard />
                     <NavHistoryTracker />
                     {!splashDone ? (
                       <BootSplash onDone={() => setSplashDone(true)} />

@@ -1296,7 +1296,7 @@ function CoverEditor({
                         onPress={() => applyFont(f)}
                         testID={`cover-font-${f}`}
                       >
-                        {/* Chip label rendered server-side in the actual
+                        {/* Chip label rendered in the actual
                         font so writers can SEE each option — not a
                         bland system-font label. */}
                         <FontPreviewImage
@@ -1528,7 +1528,7 @@ function WebPreview({
         ]}
       >
         <View style={[styles.webPreviewRule, { backgroundColor: accent }]} />
-        {/* Title rendered server-side in the chosen font so the preview
+        {/* Title rendered in the chosen font so the preview
             actually reflects what the writer picked — on every platform.
             The previous Text-based approach only applied fontFamily on
             web, leaving native users with a stuck system font. */}

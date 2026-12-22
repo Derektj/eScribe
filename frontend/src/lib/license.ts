@@ -1,9 +1,11 @@
-// License / trial gate.
+// License gate.
 //
-// The Blueprint tier costs $9.99 but every writer gets a **10-day trial**
-// that starts automatically after they accept the EULA. When the
-// trial expires without a purchase, the app becomes unusable behind a
-// hard paywall (see `src/components/trial-gate.tsx`).
+// MEE has no free version and no trial (client decision, Dec 2026):
+// a writer must buy a version (Blueprint $9.99 or higher) before the
+// app opens. `hasLicense` is false until then, and LicenseGuard in the
+// root layout keeps unlicensed writers on Start / Versions / EULA.
+//
+// The "basic trial" helpers below are legacy and never started.
 //
 // This is intentionally decoupled from `iap.startTrial()` /
 // `getActiveTrial()` — that slot is reserved for tier-*upgrade*
@@ -147,13 +149,12 @@ const OWNED_RANK: Record<Tier, number> = {
   carpet: 3,
 };
 
-// Distinguishing "bought Basic" from "default state of Basic" is a
-// tri-state problem — iap.getPaidTier() returns "blueprint" in both cases
-// in the mock layer. We use the presence of a stored purchase marker
-// as the definitive signal.
+// "Owns Blueprint" and "owns nothing" both report tier "blueprint", so
+// ask the store layer whether any version was actually bought: an
+// active RevenueCat entitlement in store builds, the purchase marker
+// in development.
 async function hasAnyPurchase(): Promise<boolean> {
-  const stored = await storage.getItem<string>("iap.paid_tier", "");
-  return !!stored;
+  return iap.hasAnyPurchase();
 }
 
 export function useLicense(): LicenseSnapshot {

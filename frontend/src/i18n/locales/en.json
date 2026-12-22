@@ -105,7 +105,7 @@
   "start": {
     "eyebrow": "WELCOME TO",
     "title": "My eScribe Engine™",
-    "tagline": "Free · Open-source fonts · Offline",
+    "tagline": "Open-source fonts · Offline",
     "credit": "Brought to you by GCA",
     "eulaLink": "End-User License Agreement",
     "subtitle": "A quiet, offline writing engine for anyone who just wants to put words down.",
@@ -134,7 +134,7 @@
       "bullets": {
         "fonts": "Open-source fonts only — safe for commercial use",
         "offline": "Full offline writing on this device",
-        "export": "Export to DOCX-compatible formats any time"
+        "export": "Export to PDF, RTF, HTML or text any time"
       }
     },
     "slide2": {
@@ -155,7 +155,7 @@
       "cta": "Start writing",
       "bullets": {
         "author": "Author · $19.99 · daily writer kit",
-        "studio": "Studio · $29.99 · power writer + cloud",
+        "studio": "Studio · $29.99 · power writer",
         "carpet": "Carpet · $39.99 · every feature on"
       }
     }
@@ -210,7 +210,7 @@
     },
     "baseline": {
       "blueprint1": "English spellcheck (offline)",
-      "blueprint2": "30 open-source fonts",
+      "blueprint2": "29 open-source fonts",
       "blueprint3": "Paper theme + custom page sizing",
       "blueprint4": "10 free Cover Options (portrait & landscape)",
       "blueprint5": "5 Monogram Paper Motifs included",
@@ -563,7 +563,7 @@
     "chipKeyboardReady": "Keyboard ready",
     "readyHint": "Your device already has a {{language}} keyboard installed — you're ready to type in {{endonym}}.",
     "reservedBody": "Reserved for a future language. Once a dictionary lands here, this slot promotes to a live profile automatically.",
-    "footer": "The two reserved slots hold space for future languages. Tier badges show which paid tier each profile is slated to open at — for now every live profile is freely selectable so you can pick your setup language before upgrading.",
+    "footer": "The two reserved slots hold space for future languages. Each language opens with the version on its badge: English with Blueprint, French, Spanish and Portuguese with Author, Russian and Hindi with Studio, German and Chinese with Carpet.",
     "cantOpenSettingsTitle": "Can't open settings",
     "cantOpenSettingsBody": "Open your device's Settings app and look for Language & Input (Android) or General › Keyboard (iOS) to add a new keyboard.",
     "keyboardHint": {
@@ -592,7 +592,12 @@
       "zh": "Chinese",
       "__A": "Reserved A",
       "__B": "Reserved B"
-    }
+    },
+    "lockedTitle": "{{language}} comes with {{tier}}",
+    "lockedBody": "{{language}} opens with {{tier}} ({{version}}). Pick that version or higher to use it.",
+    "lockedNotNow": "Not now",
+    "lockedSeeVersions": "See versions",
+    "lockedButton": "Opens with {{tier}}"
   },
   "editor": {
     "titlePlaceholder": "Untitled document",

@@ -20,6 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useT } from "@/src/i18n";
 
 import { iap, TIER_INFO, type Tier } from "@/src/lib/iap";
+import { useLicense } from "@/src/lib/license";
 import {
   useEntitlements,
   type FeatureKey,
@@ -262,10 +263,13 @@ export default function VersionsScreen() {
   // trigger a real receipt refresh.
   const [restoreInfoOpen, setRestoreInfoOpen] = useState(false);
 
+  // Nothing is owned until a version has actually been bought: a
+  // fresh install reports "blueprint" but must still pay for it.
+  const lic = useLicense();
   const ownedTier = ent.tier;
   const selectionOwned = useMemo(
-    () => (selected ? tierRank(ownedTier) >= tierRank(selected) : false),
-    [selected, ownedTier],
+    () => (selected && lic.hasLicense ? tierRank(ownedTier) >= tierRank(selected) : false),
+    [selected, ownedTier, lic.hasLicense],
   );
 
   const proceed = useCallback(async () => {
@@ -317,13 +321,16 @@ export default function VersionsScreen() {
     setBusy(true);
     try {
       const r = await iap.restorePurchases();
+      // Blueprint is a paid version too, so ask whether anything was
+      // bought rather than comparing against the lowest tier.
+      const found = r.ok && (await iap.hasAnyPurchase());
       Alert.alert(
         t("versions.alerts.restoredTitle"),
-        r.tier === "blueprint"
+        !found
           ? t("versions.alerts.restoredNone")
           : t("versions.alerts.restoredTier", { tier: TIER_INFO[r.tier].name }),
       );
-      if (r.tier !== "blueprint" && isFirstRun) {
+      if (found && isFirstRun) {
         // Restored a real purchase during first run — carry on to EULA.
         router.replace({ pathname: "/eula", params: { mode: "gate" } });
       }
@@ -435,7 +442,7 @@ export default function VersionsScreen() {
         showsVerticalScrollIndicator
       >
         {TIER_ORDER.map((tier) => {
-          const owned = tierRank(ownedTier) >= tierRank(tier);
+          const owned = lic.hasLicense && tierRank(ownedTier) >= tierRank(tier);
           const isSelected = selected === tier;
           const bullets = TIER_FEATURES[tier] ?? [];
           const baselineKeys = TIER_BASELINE_KEYS[tier] ?? [];

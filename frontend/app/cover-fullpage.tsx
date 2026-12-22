@@ -402,7 +402,7 @@ function PitchCover() {
           The writer&apos;s{"\n"}toolkit for the{"\n"}next billion.
         </Text>
         <Text style={s.sub}>
-          My eScribe Engine · a free, offline-first word processor.
+          My eScribe Engine · an offline-first word processor.
         </Text>
         <View style={{ flex: 1 }} />
         <View style={s.footRow}>

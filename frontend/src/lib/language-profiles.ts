@@ -6,11 +6,12 @@
 // B") held for future languages so the grid always reads as a full
 // set of ten.
 //
-// Tier mapping is **informational only** right now. Each profile
-// carries a `slatedTier` so the writer can see which paid tier the
-// profile is "slated to open at" when the gating ships. Activation
-// itself is tier-agnostic here — writers can set any live profile
-// as their setup selection without crossing a paywall.
+// Each profile opens with its tier (client decision, Dec 2026):
+//   Blueprint: English · Author: +French, Spanish, Portuguese
+//   Studio: +Russian, Hindi · Carpet: +German, Chinese
+// `setActive` refuses a profile above the tier the writer bought, and
+// LanguageTierGuard (root layout) falls back to English if the active
+// profile stops being covered (refund, restore on another account).
 //
 // The active profile persists via AsyncStorage (`mee.language.v1`)
 // so a cold reboot restores the writer's choice. On activation we
@@ -23,13 +24,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AppState } from "react-native";
 
 import { Locale, setAppLocale, SUPPORTED_LOCALES } from "../i18n";
+import { useEntitlements } from "./entitlements";
 import { ensureScriptFontForLocale } from "./script-fonts";
 import {
   setLanguage,
   SpellcheckLanguage,
   SPELLCHECK_LANGUAGE_TIER,
 } from "./spellcheck";
-import type { Tier } from "./tier";
+import { tierMeets, type Tier } from "./tier";
 
 export type LanguageProfileStatus = "live" | "blank";
 export type LanguageScript =
@@ -53,8 +55,7 @@ export type LanguageProfile = {
   // Live profiles only — the SpellcheckLanguage the engine should
   // flip to when this profile is activated.
   spellcheckCode?: SpellcheckLanguage;
-  // The paid tier this profile is "slated" to unlock at. Shown as
-  // an info badge; NOT currently enforced.
+  // The tier this profile opens with. Enforced: see isLanguageUnlocked.
   slatedTier: Tier;
   script: LanguageScript;
   // A small emoji / glyph used as the card badge. Flags doubled
@@ -198,18 +199,29 @@ export const LANGUAGE_PROFILES: readonly LanguageProfile[] = [
   },
 ] as const;
 
+/** True when `ownedTier` covers this profile. Blank slots never unlock. */
+export function isLanguageUnlocked(profile: LanguageProfile | undefined, ownedTier: Tier): boolean {
+  if (!profile || profile.status !== "live") return false;
+  return tierMeets(ownedTier, profile.slatedTier);
+}
+
+export function languageProfileById(id: string | null | undefined): LanguageProfile | undefined {
+  return LANGUAGE_PROFILES.find((p) => p.id === id);
+}
+
 // ------------------------------------------------------------
 // Active-profile persistence.
 // ------------------------------------------------------------
 
-const STORAGE_KEY = "mee.language.v1";
+export const LANGUAGE_STORAGE_KEY = "mee.language.v1";
+const STORAGE_KEY = LANGUAGE_STORAGE_KEY;
 
 type DiskShape = {
   v: 1;
   id: string;
 };
 
-async function readFromDisk(): Promise<string | null> {
+export async function readActiveLanguageId(): Promise<string | null> {
   try {
     const raw = await AsyncStorage.getItem(STORAGE_KEY);
     if (!raw) return null;
@@ -223,7 +235,7 @@ async function readFromDisk(): Promise<string | null> {
   }
 }
 
-async function writeToDisk(id: string): Promise<void> {
+export async function writeActiveLanguageId(id: string): Promise<void> {
   const payload: DiskShape = { v: 1, id };
   try {
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -241,18 +253,23 @@ export type ActiveLanguageApi = {
   // Live profile for the active id, or null while hydrating /
   // when nothing is set yet.
   activeProfile: LanguageProfile | null;
-  // Set the active profile. Blank profiles are rejected. Also
-  // kicks the spellcheck engine so document scanning swaps.
-  setActive: (id: string) => Promise<void>;
+  // Set the active profile. Blank profiles, and profiles above the
+  // writer's tier, are rejected (returns false). Also kicks the
+  // spellcheck engine so document scanning swaps.
+  setActive: (id: string) => Promise<boolean>;
+  // The tier the writer owns, for showing locks.
+  ownedTier: Tier;
+  isUnlocked: (id: string) => boolean;
 };
 
 export function useActiveLanguageProfile(): ActiveLanguageApi {
+  const { tier: ownedTier } = useEntitlements();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let alive = true;
-    readFromDisk().then((id) => {
+    readActiveLanguageId().then((id) => {
       if (!alive) return;
       setActiveId(id);
       setLoaded(true);
@@ -265,7 +282,7 @@ export function useActiveLanguageProfile(): ActiveLanguageApi {
           void setLanguage(match.spellcheckCode);
           // Also swap the app-wide UI locale if we have a catalog
           // for this language. Reserved profiles never reach this
-          // branch because they are filtered out by readFromDisk.
+          // branch because they are filtered out by readActiveLanguageId.
           if (SUPPORTED_LOCALES.includes(match.spellcheckCode as Locale)) {
             setAppLocale(match.spellcheckCode as Locale);
           }
@@ -286,11 +303,17 @@ export function useActiveLanguageProfile(): ActiveLanguageApi {
     return LANGUAGE_PROFILES.find((p) => p.id === activeId) ?? null;
   }, [activeId]);
 
+  const isUnlocked = useCallback(
+    (id: string) => isLanguageUnlocked(languageProfileById(id), ownedTier),
+    [ownedTier],
+  );
+
   const setActive = useCallback(async (id: string) => {
     const match = LANGUAGE_PROFILES.find((p) => p.id === id);
-    if (!match || match.status !== "live") return;
+    if (!match || match.status !== "live") return false;
+    if (!isLanguageUnlocked(match, ownedTier)) return false;
     setActiveId(match.id);
-    await writeToDisk(match.id);
+    await writeActiveLanguageId(match.id);
     if (match.spellcheckCode) {
       await setLanguage(match.spellcheckCode);
       // Flip the app-wide UI locale so every consumer of useT()
@@ -302,9 +325,10 @@ export function useActiveLanguageProfile(): ActiveLanguageApi {
       // profile needs one. Fire-and-forget.
       ensureScriptFontForLocale(match.spellcheckCode);
     }
-  }, []);
+    return true;
+  }, [ownedTier]);
 
-  return { activeId, loaded, activeProfile, setActive };
+  return { activeId, loaded, activeProfile, setActive, ownedTier, isUnlocked };
 }
 
 // ------------------------------------------------------------

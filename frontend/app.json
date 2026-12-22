@@ -1,11 +1,11 @@
 {
   "expo": {
     "name": "My eScribe Engine",
-    "slug": "frontend",
+    "slug": "mee",
     "version": "1.0.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
-    "scheme": "frontend",
+    "scheme": "mee",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
@@ -13,6 +13,9 @@
       "bundleIdentifier": "com.emergent.fontlicensetool.k3igu9",
       "infoPlist": {
         "NSPhotoLibraryUsageDescription": "Pick a logo to add to your covers"
+      },
+      "config": {
+        "usesNonExemptEncryption": false
       }
     },
     "android": {
@@ -20,7 +23,16 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#000000"
       },
-      "package": "com.emergent.fontlicensetool.k3igu9"
+      "package": "com.emergent.fontlicensetool.k3igu9",
+      "blockedPermissions": [
+        "android.permission.RECORD_AUDIO",
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.CAMERA",
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_AUDIO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+      ]
     },
     "web": {
       "bundler": "metro",
@@ -53,10 +65,31 @@
           "photosPermission": "Pick a logo to add to your covers"
         }
       ],
-      "expo-audio"
+      [
+        "expo-audio",
+        {
+          "recordAudioAndroid": false,
+          "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Use Face ID to unlock your documents in MEE"
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "owner": "derektj",
+    "extra": {
+      "eas": {
+        "projectId": "8aad5378-de12-41e2-943f-7ea417bcb855"
+      }
     }
   }
 }
