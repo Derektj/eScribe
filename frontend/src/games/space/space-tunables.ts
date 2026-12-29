@@ -12,7 +12,7 @@ export const STAR_LAYERS = [
 
 export const LEVEL_DURATION = 22;    // seconds per level before auto-advance
 export const SHIP_RADIUS = 14;       // central reticle (collision origin)
-export const INVULN_SECONDS = 1.2;
+export const INVULN_SECONDS = 2.0;   // blink-shield after a hit
 
 // Rumble envelope: first 2s of the 5s launch window gets the full
 // shake, then it decays over the remaining 3s so the ride smooths
@@ -59,9 +59,9 @@ export const L9_BONUS_PER_SEC = 6;
 // L10_TELEGRAPH_SEC to bank AWAY (opposite sign) from the incoming
 // side. Overcorrecting (big bank in the wrong direction or outside
 // the window) hurts the score multiplier.
-export const L10_SWARM_EVERY_MIN = 2.6;
-export const L10_SWARM_EVERY_MAX = 4.4;
-export const L10_TELEGRAPH_SEC = 0.6;      // bank window after the beep
+export const L10_SWARM_EVERY_MIN = 3.4;
+export const L10_SWARM_EVERY_MAX = 5.2;
+export const L10_TELEGRAPH_SEC = 1.1;      // bank window after the beep
 export const L10_SWARM_DISPLACE = 0.32;    // how much ship X is yanked on a miss
 export const L10_SWARM_LIFE_COST = 1;
 export const L10_DIM_BASE = 0.40;          // base red-dim alpha
@@ -92,7 +92,11 @@ export const L11_SLINGSHOT_TARGET = 0.9;    // throttle needed for a clean exit
 // through L2 first.
 export const L12_PLASMA_AT = 10;            // seconds into the level
 export const L12_PLASMA_DURATION = 5.5;     // seconds HUD stays occluded
-export const L12_FUEL_BURN_PER_SEC = 0.045; // ~22s to empty tank at full throttle
+// Burn is RATE * (0.5 + throttle). At 0.045 the default 55% throttle
+// emptied the tank at ~21 s, before the 22 s level (longer with the
+// plasma tagon) could finish, so Level 12 could not be won.
+// 0.03: ~22 s at full throttle, ~32 s at 55%.
+export const L12_FUEL_BURN_PER_SEC = 0.03;
 export const L12_SHAKE_WINDOW = 12;         // seconds to shake the plasma-tagon
 export const L12_SHAKE_THRESHOLD = 1.8;     // tougher than L5/L6 — you're flying blind
 export const L12_CORRIDOR_WIDTH_LOCKED = 0.26;

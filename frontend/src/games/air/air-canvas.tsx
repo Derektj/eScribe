@@ -14,11 +14,11 @@
 //
 // Scripted levels (one signature mechanic each):
 //   L1 Takeoff roll, L2 Airfield circuits + 5s coord lock prompt
-//   (ignore → fatal error at L8), L3 valley hug, L4 canyon hug,
+//   (ignore → fatal error at L8), L3 valley hug, L4 desert spires,
 //   L5 drone jammer latch, L6 bird strike, L7 single dogfight,
 //   L8 tag-team dogfight + mayday prompt, L9 drone swarm.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   LayoutChangeEvent,
   Pressable,
@@ -50,8 +50,29 @@ import AirGameOverCard, {
 import CockpitView from "./cockpit-view";
 import JetHero from "./jet-hero";
 import ThrottleFloorBrief from "@/src/games/common/throttle-floor-brief";
+import { AirScene } from "./scenery";
+import HazardLayer from "./hazards";
+import { SPIRE_HALF, type Spire } from "./desert";
+import {
+  airEvent,
+  onAirAction,
+  publishAir,
+  readAirInput,
+  jetWidth,
+  readSkyTravel,
+  setAirLive,
+  setThrottle,
+} from "./hud/bus";
+import { airSoundOn } from "./hud/air-sound";
 import { useAirVoice } from "./voice";
 import { feel } from "@/src/games/salihub/feel";
+import {
+  MISSION_CLEARED,
+  type MissionProps,
+  useEntranceHold,
+  useMissionReport,
+  useMissionStart,
+} from "@/src/games/salihub/missions/engine";
 
 // ----------------------------------------------------------------- //
 // Tunables                                                          //
@@ -60,11 +81,10 @@ import { feel } from "@/src/games/salihub/feel";
 const LEVEL_DURATION = 22;       // seconds per level before auto-advance
 const TAKEOFF_SEC = 5;           // L1 roll duration
 const COORD_WINDOW_SEC = 5;      // L2 coord-lock prompt window
-const INVULN_SEC = 1.0;
+const INVULN_SEC = 1.5;
 
 // Ground / wall graze scoring windows
 const GRAZE_GROUND_NEAR = 0.18;  // altitude below this pays bonus in L3
-const GRAZE_WALL_NEAR = 0.15;    // dist-to-wall below this pays bonus in L4
 
 // L5 jammer shake-off
 const JAMMER_SHAKE_THRESHOLD = 1.4;
@@ -201,6 +221,8 @@ type Drone = {
   y: number;
   vx: number;
   vy: number;
+  /** Cruise climb rate it returns to after dodging the jet. */
+  vy0?: number;
   alive: boolean;
 };
 
@@ -216,14 +238,68 @@ type Tracer = {
 // Component                                                         //
 // ----------------------------------------------------------------- //
 
-type Props = {
+type Props = MissionProps & {
   state: MGCControlState | null;
+  /** The Air console draws the HUD and owns the controls: hide the
+   *  cockpit chrome, view toggle, debug jump and throttle brief, fly
+   *  in the chase view over the living sky, read stick and throttle
+   *  from ./hud/bus (with inertia), start airborne (the takeoff scene
+   *  flew the roll) and obey pause. */
+  externalHud?: boolean;
 };
 
-export default function AirCanvas({ state }: Props) {
+// Console mode: the jet answers the stick through a little inertia.
+const STICK_LAG_SEC = 0.22;
+const BANK_LAG_SEC = 0.18;
+const MAX_BANK_DEG = 55;
+const ROLL_RATE_DEG = 150; // deg/s, a nimble light jet
+
+// Endings that mean the last level was flown home.
+const AIR_WIN = (r: string) =>
+  r.startsWith("Touchdown") || r === "Debrief: Mission complete.";
+
+export default function AirCanvas({
+  state,
+  mission,
+  coordsLocked,
+  onMissionEnd,
+  externalHud = false,
+}: Props) {
+  // Mission mode (see salihub/missions): one sortie of three levels.
+  // The play screen remounts the game for each run, so the first
+  // value is the only one.
+  const [sortie] = useState(mission);
   const mgc = useMGC();
-  const beeps = useBeeps();
-  const voice = useAirVoice();
+  // Hold the run still while the entrance countdown shows.
+  const entranceHold = useEntranceHold();
+  const rawBeeps = useBeeps();
+  const rawVoice = useAirVoice();
+  // Console mode: Air's mute (Pause) silences the game's own beeps
+  // and ATC lines too.
+  const beeps = useMemo(
+    () =>
+      externalHud
+        ? {
+            ...rawBeeps,
+            play: (n: Parameters<typeof rawBeeps.play>[0]) => {
+              if (airSoundOn()) rawBeeps.play(n);
+            },
+          }
+        : rawBeeps,
+    [rawBeeps, externalHud],
+  );
+  const voice = useMemo(
+    () =>
+      externalHud
+        ? {
+            ...rawVoice,
+            say: (...a: Parameters<typeof rawVoice.say>) => {
+              if (airSoundOn()) rawVoice.say(...a);
+            },
+          }
+        : rawVoice,
+    [rawVoice, externalHud],
+  );
   // QA fix: mgc + voice context values get a new identity on every
   // level/throttle/bank change. Keep them in refs so resetRun stays
   // stable — otherwise the mount effect retriggers on every tick and
@@ -236,8 +312,13 @@ export default function AirCanvas({ state }: Props) {
   // Measure the play surface so we can map normalized positions
   // into pixels regardless of handedness / portrait.
   const [box, setBox] = useState<{ w: number; h: number }>({ w: 320, h: 180 });
+  // The frame loop is set up once, so it reads the size from a ref:
+  // reading `box` there would keep the first (placeholder) size for
+  // the whole run and skew every hit test.
+  const boxRef = useRef(box);
   const onLayout = useCallback((e: LayoutChangeEvent) => {
     const { width, height } = e.nativeEvent.layout;
+    boxRef.current = { w: width, h: height };
     setBox({ w: width, h: height });
   }, []);
 
@@ -346,7 +427,31 @@ export default function AirCanvas({ state }: Props) {
   // Visual / UI state (re-rendered)
   const [, setTick] = useState(0);        // forces re-render for SVG
   const [, setFloorStuck] = useState(false);
-  const [exteriorView, setExteriorView] = useState(false);
+  const [exteriorView, setExteriorView] = useState(externalHud);
+  const exteriorRef = useRef(externalHud);
+  exteriorRef.current = exteriorView;
+  // Console mode: smoothed stick (inertia), wings-level assist, clock.
+  const smPitchRef = useRef(0);
+  const smBankRef = useRef(0);
+  const rollDegRef = useRef(0);
+  const vxRef = useRef(0);
+  // Console mode: the jet climbs and dives on screen with the stick,
+  // so anything flying across her path can be dodged over or under.
+  const planeYRef = useRef(0.5);
+  const vyRef = useRef(0);
+  const vsRef = useRef(0);
+  const lastAltRef = useRef(0.3);
+  const hitAtRef = useRef(0);
+  const levelAssistUntilRef = useRef(0);
+  const flightTimeRef = useRef(0);
+  const lastPublishRef = useRef(0);
+  useEffect(() => {
+    if (!externalHud) return;
+    return onAirAction((a) => {
+      if (a === "camera") setExteriorView((v) => !v);
+      if (a === "level") levelAssistUntilRef.current = ts() + 1400;
+    });
+  }, [externalHud]);
   const [brief, setBrief] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [atcPrompt, setAtcPrompt] = useState<string | null>(null);
@@ -374,8 +479,8 @@ export default function AirCanvas({ state }: Props) {
   const [recap, setRecap] = useState<AirRecap | null>(null);
 
   // Pre-launch throttle-floor brief gate.
-  const briefingPendingRef = useRef(true);
-  const [briefingPending, setBriefingPending] = useState(true);
+  const briefingPendingRef = useRef(!externalHud);
+  const [briefingPending, setBriefingPending] = useState(!externalHud);
 
   // Mirror UI state to refs so the per-frame game loop sees the latest
   // value — reading state directly in tickGame is stale (captured at
@@ -418,14 +523,23 @@ export default function AirCanvas({ state }: Props) {
     levelElapsedRef.current = 0;
     scoreRef.current = 0;
     livesRef.current = 3;
-    altitudeRef.current = 0;
-    airspeedRef.current = 0;
-    headingRef.current = 0;
+    altitudeRef.current = externalHud ? 0.3 : 0;
+    airspeedRef.current = externalHud ? 0.7 : 0;
+    headingRef.current = externalHud ? 270 : 0;
     planeXRef.current = 0.5;
+    planeYRef.current = 0.5;
+    vyRef.current = 0;
+    smPitchRef.current = 0;
+    smBankRef.current = 0;
+    rollDegRef.current = 0;
+    vxRef.current = 0;
+    vsRef.current = 0;
+    lastAltRef.current = externalHud ? 0.3 : 0;
     invulnUntilRef.current = 0;
     birdsRef.current = [];
     dronesRef.current = [];
     tracersRef.current = [];
+    spiresRef.current = [];
     coordLockedRef.current = null;
     coordPromptStartRef.current = null;
     jammerActiveRef.current = false;
@@ -496,7 +610,8 @@ export default function AirCanvas({ state }: Props) {
     floorStuckRef.current = false;
     showCoordPromptRef.current = false;
     setFloorStuck(false);
-    setBrief(airLevel(1).intro);
+    // Console mode: the takeoff scene already gave the clearance.
+    setBrief(externalHud ? null : airLevel(1).intro);
     setWarning(null);
     setAtcPrompt(null);
     setShowCoordPrompt(false);
@@ -509,7 +624,8 @@ export default function AirCanvas({ state }: Props) {
     // scripted lines again, and interrupt any trailing audio.
     voiceRef.current.stopAll();
     voiceRef.current.resetOnce();
-    voiceRef.current.say("l1_cleared", { once: true });
+    if (!externalHud) voiceRef.current.say("l1_cleared", { once: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
@@ -587,6 +703,9 @@ export default function AirCanvas({ state }: Props) {
   // ---------------------------------------------------------------- //
   const rafRef = useRef<number | null>(null);
   const lastTimeRef = useRef<number>(0);
+  const frameRef = useRef(0);
+  const skyTravelRef = useRef(0);
+  const skyDtRef = useRef(1 / 60);
 
   useEffect(() => {
     const loop = (ts: number) => {
@@ -595,11 +714,30 @@ export default function AirCanvas({ state }: Props) {
       const dt = dtMs / 1000;
       lastTimeRef.current = ts;
 
-      if (!gameOverReason && !briefingPendingRef.current && !l12BranchModalOpenRef.current) {
+      const held = externalHud && !!stateRef.current?.paused;
+      if (!gameOverReason && !entranceHold.current && !briefingPendingRef.current && !l12BranchModalOpenRef.current && !held) {
         tickGame(dt);
       }
+      if (externalHud && !held && !entranceHold.current) {
+        // Smoothed frame time for the sky: one late frame no longer
+        // jerks every cloud forward, so the flow stays silky.
+        skyDtRef.current += (dt - skyDtRef.current) * 0.2;
+        const sdt = skyDtRef.current;
+        flightTimeRef.current += sdt;
+        skyTravelRef.current += sdt * 0.32 * (0.5 + airspeedRef.current);
+      } else if (externalHud && entranceHold.current) {
+        skyTravelRef.current = readSkyTravel();
+      }
 
-      setTick((n) => (n + 1) % 1_000_000);
+      // Under the takeoff the flight is hidden: it is drawn once when
+      // the hold starts and again as it ends, never in between, so the
+      // takeoff scene has the whole frame budget (redrawing it now and
+      // then made the runway roll hitch).
+      const hiddenNow = externalHud && entranceHold.current;
+      if (!hiddenNow || frameRef.current !== 1) {
+        setTick((n) => (n + 1) % 1_000_000);
+      }
+      frameRef.current = hiddenNow ? 1 : 0;
       rafRef.current = requestAnimationFrame(loop);
     };
     rafRef.current = requestAnimationFrame(loop);
@@ -613,8 +751,21 @@ export default function AirCanvas({ state }: Props) {
   const tickGame = (dt: number) => {
     const n = levelRef.current;
     const spec = airLevel(n);
-    const s = stateRef.current;
-    if (!s) return;
+    const raw = stateRef.current;
+    if (!raw) return;
+    let s = raw;
+    if (externalHud) {
+      // Stick and throttle from the console, through a little
+      // inertia so the jet eases into and out of every move. LEVEL
+      // rolls the wings level and the nose to the horizon.
+      const inp = readAirInput();
+      const assist = ts() < levelAssistUntilRef.current;
+      const tp = assist ? 0 : inp.pitch;
+      const tb = assist ? 0 : inp.roll;
+      smPitchRef.current += (tp - smPitchRef.current) * (1 - Math.exp(-dt / (assist ? 0.18 : STICK_LAG_SEC)));
+      smBankRef.current += (tb - smBankRef.current) * (1 - Math.exp(-dt / (assist ? 0.2 : BANK_LAG_SEC)));
+      s = { ...raw, pitch: smPitchRef.current, bank: smBankRef.current, throttle: inp.throttle };
+    }
 
     levelElapsedRef.current += dt;
 
@@ -675,7 +826,7 @@ export default function AirCanvas({ state }: Props) {
     }
 
     // Throttle floor enforcement — after L1's takeoff window
-    const inTakeoff = n === 1 && levelElapsedRef.current < TAKEOFF_SEC;
+    const inTakeoff = !externalHud && n === 1 && levelElapsedRef.current < TAKEOFF_SEC;
     const floor = airThrottleFloor(n);
     let effectiveThrottle = ctrl.throttle;
     if (!inTakeoff && effectiveThrottle < floor) {
@@ -684,14 +835,20 @@ export default function AirCanvas({ state }: Props) {
         setFloorStuckSafe(true);
         setWarning("THROTTLE FLOOR · STUCK AT LEVEL MINIMUM");
         beeps.play("alert");
+        if (externalHud) airEvent("warn");
         voiceRef.current.say("throttle_stuck", { once: true });
       }
     } else if (floorStuckRef.current && ctrl.throttle >= floor) {
       setFloorStuckSafe(false);
     }
+    // Console mode: the THR lever itself stops at the floor, so what
+    // the hand sees is what the engine gets.
+    if (externalHud && !inTakeoff && readAirInput().throttle < floor) {
+      setThrottle(floor, "game");
+    }
 
     // L1 "rotate" cue — fires once as the takeoff roll ends.
-    if (n === 1 && !rotateCueFiredRef.current && levelElapsedRef.current >= TAKEOFF_SEC - 0.5) {
+    if (!externalHud && n === 1 && !rotateCueFiredRef.current && levelElapsedRef.current >= TAKEOFF_SEC - 0.5) {
       rotateCueFiredRef.current = true;
       voice.say("l1_rotate", { once: true });
     }
@@ -715,12 +872,43 @@ export default function AirCanvas({ state }: Props) {
     }
 
     // Rudder (BANK) yaws heading and nudges plane X
-    headingRef.current = (headingRef.current + ctrl.bank * 50 * dt) % 360;
-    if (headingRef.current < 0) headingRef.current += 360;
-    planeXRef.current = Math.max(
-      0.05,
-      Math.min(0.95, planeXRef.current + ctrl.bank * 0.6 * dt),
-    );
+    if (externalHud) {
+      // Real-feeling turns: the stick sets a roll rate, the bank angle
+      // builds up, and the bank (not the stick) swings the jet across
+      // with a little momentum. Same top lateral speed as before, so
+      // dodging is as fair as it was. Let go and she rolls level.
+      const target = ctrl.bank * MAX_BANK_DEG;
+      const step = Math.max(-ROLL_RATE_DEG * dt, Math.min(ROLL_RATE_DEG * dt, target - rollDegRef.current));
+      rollDegRef.current += step;
+      const b = rollDegRef.current / MAX_BANK_DEG;
+      const vxTarget = b * 0.6;
+      vxRef.current += (vxTarget - vxRef.current) * (1 - Math.exp(-dt / 0.22));
+      headingRef.current = (headingRef.current + b * 50 * dt) % 360;
+      if (headingRef.current < 0) headingRef.current += 360;
+      // Pitch moves the jet up and down the screen (nose up = up).
+      // L12 keeps her in the lower band, under the final's drones.
+      const yMin = n === 12 ? 0.45 : 0.24;
+      const yMax = 0.72; // clear of the stick and throttle below
+      const vyTarget = -ctrl.pitch * 0.55;
+      vyRef.current += (vyTarget - vyRef.current) * (1 - Math.exp(-dt / 0.2));
+      const ny = planeYRef.current + vyRef.current * dt;
+      if (ny < yMin || ny > yMax) vyRef.current *= 0.5;
+      planeYRef.current = Math.max(yMin, Math.min(yMax, ny));
+      const xEdge = 0.16; // keeps the bigger jet clear of the side controls
+      const nx = planeXRef.current + vxRef.current * dt;
+      if (nx < xEdge || nx > 1 - xEdge) vxRef.current *= 0.5;
+      planeXRef.current = Math.max(xEdge, Math.min(1 - xEdge, nx));
+      // Vertical speed for the altimeter's climb/descend arrow.
+      vsRef.current = (altitudeRef.current - lastAltRef.current) / Math.max(1e-3, dt);
+      lastAltRef.current = altitudeRef.current;
+    } else {
+      headingRef.current = (headingRef.current + ctrl.bank * 50 * dt) % 360;
+      if (headingRef.current < 0) headingRef.current += 360;
+      planeXRef.current = Math.max(
+        0.05,
+        Math.min(0.95, planeXRef.current + ctrl.bank * 0.6 * dt),
+      );
+    }
 
     // Per-tick base score
     scoreRef.current += spec.scoreRate * airspeedRef.current * dt;
@@ -761,6 +949,8 @@ export default function AirCanvas({ state }: Props) {
       advanceLevel();
     }
 
+    if (externalHud) publishTelemetry(n, spec);
+
     // Publish HUD updates (coalesced — these are cheap)
     mgc.setHud({
       score: Math.max(0, Math.round(scoreRef.current)),
@@ -775,6 +965,28 @@ export default function AirCanvas({ state }: Props) {
     prevThrottleRef.current = s.throttle;
   };
 
+  // Console readouts, about ten times a second (fast ones every frame).
+  const publishTelemetry = (n: number, spec: ReturnType<typeof airLevel>) => {
+    setAirLive(readAirInput().throttle, airspeedRef.current, false);
+    const now = ts();
+    if (now - lastPublishRef.current < 100) return;
+    lastPublishRef.current = now;
+    const hdg = Math.round(headingRef.current) % 360;
+    publishAir({
+      speaker: "",
+      // L1's roll is now the takeoff scene, so Level 1 is the climb-out.
+      line: `${n === 1 ? "Climb out" : spec.name} · HDG ${String(hdg).padStart(3, "0")}°`,
+      hint: "",
+      cue: "",
+      progress: n === 12 ? Math.min(1, l12AccuracyTotalRef.current / 30) : Math.min(1, levelElapsedRef.current / LEVEL_DURATION),
+      kt: Math.round(90 + airspeedRef.current * 230),
+      ft: Math.round((1500 + altitudeRef.current * 12000) / 10) * 10,
+      vs: Math.abs(vsRef.current) < 0.008 ? 0 : Math.sign(vsRef.current),
+      hdg,
+      cockpit: !exteriorRef.current,
+    });
+  };
+
   // Score baseline at start of a level — used to compute per-level
   // score for the recap table.
   const levelScoreStartRef = useRef<Map<number, number>>(new Map());
@@ -783,6 +995,11 @@ export default function AirCanvas({ state }: Props) {
 
   const advanceLevel = useCallback((fromDebug: boolean = false) => {
     const prev = levelRef.current;
+    // Mission mode: surviving the sortie's last level is a clear.
+    if (sortie && prev >= sortie.last && sortie.last < AIR_LEVELS.length) {
+      void triggerGameOver(MISSION_CLEARED);
+      return;
+    }
     const next = Math.min(AIR_LEVELS.length, prev + 1);
     if (next === prev) {
       // Beat the final level (L12) — handled by L12 touchdown logic
@@ -801,6 +1018,14 @@ export default function AirCanvas({ state }: Props) {
     }
     levelRef.current = next;
     levelElapsedRef.current = 0;
+    if (externalHud) airEvent("level");
+    // Ground crew patch between phases: one life back (cap 3), so a
+    // rough phase doesn't doom the rest of the sortie. L12 has its
+    // own gear-check bonus below.
+    if (next !== 12 && livesRef.current < 3) {
+      livesRef.current += 1;
+      setTimeout(() => setWarning("AIRFRAME PATCHED · +1 LIFE"), 1200);
+    }
     invulnUntilRef.current = ts() + INVULN_SEC * 1000;
     // Clear leftover sprites from the previous level so an L9
     // drone doesn't ram the writer on L10, an L11 tracer doesn't
@@ -808,6 +1033,8 @@ export default function AirCanvas({ state }: Props) {
     birdsRef.current = [];
     dronesRef.current = [];
     tracersRef.current = [];
+    spiresRef.current = [];
+    spireTimerRef.current = 0;
     spawnTimerRef.current = {};
     const spec = airLevel(next);
     levelScoreStartRef.current.set(next, scoreRef.current);
@@ -823,7 +1050,7 @@ export default function AirCanvas({ state }: Props) {
       1: null,
       2: "l2_lock_coords",
       3: "l3_valley",
-      4: "l4_canyon",
+      4: null,                 // the recorded canyon line no longer fits the desert
       5: null,                 // L5 fires on the actual jammer latch
       6: null,                 // L6 fires on the actual bird strike
       7: "l7_bandit",
@@ -912,7 +1139,7 @@ export default function AirCanvas({ state }: Props) {
       setL12ShortFinal(false);
     }
     setTimeout(() => setBrief(null), 3200);
-  }, [mgc, beeps, voice, triggerGameOver, setShowRestartSafe]);
+  }, [mgc, beeps, voice, triggerGameOver, setShowRestartSafe, sortie, externalHud]);
 
   // Finalise an L12 debug-jump once the writer picks a branch in the
   // preview modal.
@@ -991,21 +1218,10 @@ export default function AirCanvas({ state }: Props) {
         break;
       }
       case 4: {
-        // Canyon — walls are a function of planeXRef distance
-        const distL = planeXRef.current - 0.2;
-        const distR = 0.8 - planeXRef.current;
-        const graze = Math.min(distL, distR);
-        if (graze < GRAZE_WALL_NEAR) {
-          const bonus = (GRAZE_WALL_NEAR - graze) * 40 * dt;
-          scoreRef.current += bonus;
-          touchStat(4, (st) => {
-            if (st.tightestGraze === null || graze < st.tightestGraze)
-              st.tightestGraze = graze;
-          });
-        }
-        if (graze < 0.02) {
-          hitPlayer("Canyon wall strike.");
-        }
+        // Desert Spires: weave between sandstone spires rising out of
+        // the haze. A clean close pass pays; clipping one costs a life.
+        maybeSpawnBird(spec.sprites?.bird ?? 0, dt);
+        if (externalHud) stepSpires(dt);
         break;
       }
       case 5: {
@@ -1044,8 +1260,12 @@ export default function AirCanvas({ state }: Props) {
           setWarning("BIRD STRIKE — ENGINE DEGRADED");
           beeps.play("alert");
           voice.say("l6_bird_strike", { once: true });
-          // Spawn a burst of birds
-          for (let i = 0; i < 6; i++) spawnBird();
+          // Spawn a burst of birds, strung out so there is a way through.
+          for (let i = 0; i < 6; i++) {
+            spawnBird();
+            const b = birdsRef.current[birdsRef.current.length - 1];
+            if (b) b.x += i * 0.14;
+          }
         }
         // Slow engine auto-repair
         engineHealthRef.current = Math.min(1, engineHealthRef.current + 0.015 * dt);
@@ -1094,8 +1314,8 @@ export default function AirCanvas({ state }: Props) {
         touchStat(9, (st) => {
           st.secondsSurvived = Math.round(swarmTimeRef.current);
         });
-        maybeSpawnDrone((spec.sprites?.drone ?? 2.5) + Math.min(2, l9ElapsedRef.current / 8), dt);
-        maybeFireTracers((spec.sprites?.tracer ?? 3) + Math.min(3, l9ElapsedRef.current / 6), dt);
+        maybeSpawnDrone((spec.sprites?.drone ?? 1.2) + Math.min(0.9, l9ElapsedRef.current / 12), dt);
+        maybeFireTracers((spec.sprites?.tracer ?? 1.6) + Math.min(1.4, l9ElapsedRef.current / 8), dt);
         break;
       }
       case 10: {
@@ -1471,12 +1691,62 @@ export default function AirCanvas({ state }: Props) {
     stepTracers(dt);
   };
 
+  // ---- L4 spires ------------------------------------------------- //
+  const spiresRef = useRef<Spire[]>([]);
+  const spireTimerRef = useRef(0);
+  const stepSpires = (dt: number) => {
+    // About 2.4 s from the haze to the jet at cruise: time to see it
+    // coming and pick a side.
+    const speedK = 0.26 + airspeedRef.current * 0.2;
+    spireTimerRef.current -= dt;
+    if (levelElapsedRef.current > 2 && levelElapsedRef.current < LEVEL_DURATION - 2 && spireTimerRef.current <= 0) {
+      // Gentle first stretch, then a steadier rhythm.
+      const early = levelElapsedRef.current < 9;
+      spireTimerRef.current = (early ? 1.9 : 1.4) + Math.random() * 0.6;
+      const x = 0.24 + Math.random() * 0.52;
+      spiresRef.current.push({ id: nextSpriteId.current++, x, d: 1, s: 0.85 + Math.random() * 0.3, passed: false });
+      // Sometimes a pair: a gate wide enough to fly through.
+      if (!early && Math.random() < 0.35) {
+        const x2 = x < 0.5 ? x + 0.4 : x - 0.4;
+        spiresRef.current.push({ id: nextSpriteId.current++, x: x2, d: 1.04, s: 0.85 + Math.random() * 0.3, passed: false });
+      }
+    }
+    // Forgiving: only the fuselage and inner wings count, so a spire
+    // that only brushes a wingtip is a close pass, not a crash.
+    const jetHalf = (jetWidth(boxRef.current.w, boxRef.current.h) * 0.2) / Math.max(1, boxRef.current.w);
+    for (const sp of spiresRef.current) {
+      sp.d -= dt * speedK;
+      if (sp.passed || sp.d > 0.02) continue;
+      sp.passed = true;
+      const gap = Math.abs(sp.x - planeXRef.current) - SPIRE_HALF * 0.85 - jetHalf;
+      if (gap < 0) {
+        if (ts() >= invulnUntilRef.current) {
+          hitPlayer("Clipped a rock spire.");
+          // Knocked clear to the open side, wings rocking.
+          const away = planeXRef.current >= sp.x ? 1 : -1;
+          planeXRef.current = Math.max(0.16, Math.min(0.84, sp.x + away * (SPIRE_HALF + jetHalf + 0.03)));
+          vxRef.current = away * 0.4;
+          rollDegRef.current *= -0.4;
+        }
+      } else if (gap < 0.1) {
+        const bonus = Math.round(10 + (0.1 - gap) * 250);
+        scoreRef.current += bonus;
+        touchStat(4, (st) => {
+          if (st.tightestGraze === null || gap < st.tightestGraze) st.tightestGraze = gap;
+        });
+        setWarning(`CLOSE PASS · +${bonus}`);
+        if (externalHud) airEvent("level");
+      }
+    }
+    spiresRef.current = spiresRef.current.filter((sp) => sp.d > -0.15);
+  };
+
   // ---- Sprite spawning / stepping ------------------------------- //
   const spawnBird = () => {
     birdsRef.current.push({
       id: nextSpriteId.current++,
-      x: 1.1,
-      y: 0.2 + Math.random() * 0.5,
+      x: externalHud ? 1.25 : 1.1,
+      y: externalHud ? 0.16 + Math.random() * 0.68 : 0.2 + Math.random() * 0.5,
       vx: -0.3 - Math.random() * 0.25,
       size: 6 + Math.random() * 6,
     });
@@ -1485,6 +1755,7 @@ export default function AirCanvas({ state }: Props) {
   const spawnTimerRef = useRef<Record<string, number>>({});
   const maybeSpawnBird = (rate: number, dt: number) => {
     if (rate <= 0) return;
+    if (externalHud && levelElapsedRef.current < 2) return;
     const key = "bird";
     spawnTimerRef.current[key] = (spawnTimerRef.current[key] ?? 0) + dt;
     const interval = 1 / rate;
@@ -1498,7 +1769,7 @@ export default function AirCanvas({ state }: Props) {
     const next: Bird[] = [];
     for (const b of birdsRef.current) {
       const nx = b.x + b.vx * dt;
-      if (nx > -0.1) next.push({ ...b, x: nx });
+      if (nx > -0.15) next.push({ ...b, x: nx });
     }
     birdsRef.current = next;
   };
@@ -1507,16 +1778,19 @@ export default function AirCanvas({ state }: Props) {
     const fromLeft = Math.random() < 0.3;
     dronesRef.current.push({
       id: nextSpriteId.current++,
-      x: fromLeft ? -0.1 : 1.1,
+      x: fromLeft ? (externalHud ? -0.25 : -0.1) : externalHud ? 1.25 : 1.1,
       y: 0.2 + Math.random() * 0.6,
       vx: fromLeft ? 0.2 + Math.random() * 0.15 : -(0.22 + Math.random() * 0.15),
       vy: (Math.random() - 0.5) * 0.08,
       alive: true,
     });
+    const nd = dronesRef.current[dronesRef.current.length - 1];
+    nd.vy0 = nd.vy;
   };
 
   const maybeSpawnDrone = (rate: number, dt: number) => {
     if (rate <= 0) return;
+    if (externalHud && levelElapsedRef.current < 2) return;
     const key = "drone";
     spawnTimerRef.current[key] = (spawnTimerRef.current[key] ?? 0) + dt;
     const interval = 1 / rate;
@@ -1535,9 +1809,24 @@ export default function AirCanvas({ state }: Props) {
     const yMin = inL12Final ? L12_FINAL_DRONE_Y_MIN : 0.05;
     const yMax = inL12Final ? L12_FINAL_DRONE_Y_MAX + 0.05 : 0.95;
     for (const d of dronesRef.current) {
+      // Console mode: drones are gunners, not rams. Closing on the
+      // jet they climb or dive out of her way, so a collision only
+      // happens if you fly into one.
+      let vy = d.vy;
+      if (externalHud && !inL12Final) {
+        const ddx = d.x - planeXRef.current;
+        const ddy = d.y - planeYRef.current;
+        if (Math.abs(ddx) < 0.22 && Math.abs(ddy) < 0.16 && Math.sign(ddx) === Math.sign(d.vx) * -1) {
+          const away = ddy >= 0 ? 1 : -1;
+          vy = Math.max(-0.35, Math.min(0.35, vy + away * 1.6 * dt));
+        } else {
+          vy += ((d.vy0 ?? vy) - vy) * Math.min(1, dt * 1.5);
+        }
+        d.vy = vy;
+      }
       const nx = d.x + d.vx * dt;
-      const ny = Math.max(yMin, Math.min(yMax, d.y + d.vy * dt));
-      if (nx > -0.15 && nx < 1.15) next.push({ ...d, x: nx, y: ny });
+      const ny = Math.max(yMin, Math.min(yMax, d.y + vy * dt));
+      if (nx > -0.3 && nx < 1.3) next.push({ ...d, x: nx, y: ny });
       else if (d.alive) dronesEvadedRef.current += 1;
     }
     dronesRef.current = next;
@@ -1549,15 +1838,20 @@ export default function AirCanvas({ state }: Props) {
     speedMax: number = 1.0,
   ) => {
     // Fire from a random drone; if none, from a canyon-wall origin
-    const src = dronesRef.current[Math.floor(Math.random() * dronesRef.current.length)];
+    // Only drones on screen open fire (never one still out of view).
+    const shooters = dronesRef.current.filter((d) => d.x > 0.04 && d.x < 0.96);
+    const src = shooters[Math.floor(Math.random() * shooters.length)];
     const fromX = src?.x ?? (Math.random() < 0.5 ? 1.1 : -0.1);
     const fromY = src?.y ?? 0.3 + Math.random() * 0.4;
     const dx = planeXRef.current - fromX;
-    const dy = 0.5 - fromY;
+    const dy = (externalHud ? planeYRef.current : 0.5) - fromY;
     const m = Math.hypot(dx, dy) || 1;
-    const jitterX = (Math.random() - 0.5) * aimJitter;
-    const jitterY = (Math.random() - 0.5) * aimJitter * 0.5;
-    const spd = speedMin + Math.random() * Math.max(0, speedMax - speedMin);
+    const jit = aimJitter + (externalHud ? 0.35 : 0);
+    const jitterX = (Math.random() - 0.5) * jit;
+    const jitterY = (Math.random() - 0.5) * jit * 0.5;
+    // Console mode: rounds fly slower and scatter a little, so a
+    // pilot who keeps moving is rarely hit.
+    const spd = (speedMin + Math.random() * Math.max(0, speedMax - speedMin)) * (externalHud ? 0.62 : 1);
     tracersRef.current.push({
       id: nextSpriteId.current++,
       x: fromX,
@@ -1575,6 +1869,7 @@ export default function AirCanvas({ state }: Props) {
     speedMax: number = 1.0,
   ) => {
     if (rate <= 0) return;
+    if (externalHud && levelElapsedRef.current < 2) return;
     const key = "tracer";
     spawnTimerRef.current[key] = (spawnTimerRef.current[key] ?? 0) + dt;
     const interval = 1 / rate;
@@ -1597,15 +1892,25 @@ export default function AirCanvas({ state }: Props) {
   };
 
   // ---- Collisions ------------------------------------------------ //
-  const planePx = () => ({ x: planeXRef.current * box.w, y: box.h * 0.5 });
-  const checkCollisions = (n: number, spec: ReturnType<typeof airLevel>) => {
+  const planePx = () => ({ x: planeXRef.current * boxRef.current.w, y: boxRef.current.h * (externalHud ? planeYRef.current : 0.5) });
+  // Console mode draws hazards bigger, to sit next to the big jet.
+  const hazardScale = () => (externalHud ? Math.max(1.6, jetWidth(boxRef.current.w, boxRef.current.h) / 110) : 1);
+  // Console mode: an elliptical hitbox a little inside the jet's
+  // outline, so a hit always looks like a hit and a near miss is a miss.
+  const hits = (px: number, py: number, r: number) => {
     const p = planePx();
+    if (!externalHud) return Math.hypot(px - p.x, py - p.y) < PLANE_RADIUS + r;
+    const jw = jetWidth(boxRef.current.w, boxRef.current.h);
+    const dx = (px - p.x) / (jw * 0.22 + r);
+    const dy = (py - p.y) / (jw * 0.09 + r);
+    return dx * dx + dy * dy < 1;
+  };
+  const checkCollisions = (n: number, spec: ReturnType<typeof airLevel>) => {
     // Birds
     for (const b of birdsRef.current) {
-      const bx = b.x * box.w;
-      const by = b.y * box.h;
-      const d = Math.hypot(bx - p.x, by - p.y);
-      if (d < PLANE_RADIUS + b.size * 0.4) {
+      const bx = b.x * boxRef.current.w;
+      const by = b.y * boxRef.current.h;
+      if (hits(bx, by, b.size * 0.4 * hazardScale())) {
         hitPlayer("Bird strike.");
         birdsRef.current = birdsRef.current.filter((x) => x.id !== b.id);
         return;
@@ -1613,9 +1918,9 @@ export default function AirCanvas({ state }: Props) {
     }
     // Drones — body collision
     for (const d of dronesRef.current) {
-      const dx = d.x * box.w;
-      const dy = d.y * box.h;
-      if (Math.hypot(dx - p.x, dy - p.y) < PLANE_RADIUS + 12) {
+      const dx = d.x * boxRef.current.w;
+      const dy = d.y * boxRef.current.h;
+      if (hits(dx, dy, 12 * hazardScale())) {
         hitPlayer("Drone rammed the airframe.");
         dronesRef.current = dronesRef.current.filter((x) => x.id !== d.id);
         return;
@@ -1623,9 +1928,9 @@ export default function AirCanvas({ state }: Props) {
     }
     // Tracers
     for (const t of tracersRef.current) {
-      const tx = t.x * box.w;
-      const ty = t.y * box.h;
-      if (Math.hypot(tx - p.x, ty - p.y) < PLANE_RADIUS + 4) {
+      const tx = t.x * boxRef.current.w;
+      const ty = t.y * boxRef.current.h;
+      if (hits(tx, ty, 3)) {
         hitPlayer("Tracer hit.");
         tracersRef.current = tracersRef.current.filter((x) => x.id !== t.id);
         return;
@@ -1641,6 +1946,10 @@ export default function AirCanvas({ state }: Props) {
     const invulnSec = levelRef.current === 12 ? L12_HIT_INVULN_SEC : INVULN_SEC;
     invulnUntilRef.current = ts() + invulnSec * 1000;
     beeps.play("warn");
+    if (externalHud) {
+      airEvent("hit");
+      hitAtRef.current = ts();
+    }
     touchStat(levelRef.current, (st) => {
       // best moments list collects dramatic notes
     });
@@ -1743,9 +2052,56 @@ export default function AirCanvas({ state }: Props) {
   // ---------------------------------------------------------------- //
   const spec = airLevel(levelRef.current);
 
+  // --- Mission hand-off --------------------------------------------
+  // Start on the sortie's first level, entered the way normal play
+  // enters it, and report the run to the play screen when it ends.
+  const jumpTo = useCallback(
+    (lvl: number) => {
+      if (coordsLocked != null) coordLockedRef.current = coordsLocked;
+      levelRef.current = lvl - 1;
+      advanceLevel();
+    },
+    [advanceLevel, coordsLocked],
+  );
+  useMissionStart(sortie, jumpTo);
+  useMissionReport({
+    mission: sortie,
+    onMissionEnd,
+    reason: gameOverReason,
+    recap,
+    isWin: AIR_WIN,
+    coordsLocked: () => coordLockedRef.current,
+  });
+
+  const blink = ts() < invulnUntilRef.current && Math.floor(ts() / 120) % 2 === 0;
   return (
     <View style={styles.wrap} onLayout={onLayout}>
-      <Svg width="100%" height="100%" viewBox={`0 0 ${box.w} ${box.h}`}>
+      {externalHud ? (
+        <AirScene
+          w={box.w}
+          h={box.h}
+          spec={spec}
+          t={flightTimeRef.current}
+          travel={skyTravelRef.current}
+          bank={rollDegRef.current / MAX_BANK_DEG}
+          pitch={smPitchRef.current}
+          alt={altitudeRef.current}
+          shake={Math.max(0, 1 - (ts() - hitAtRef.current) / 450) * 9}
+          speed={airspeedRef.current}
+          planeX={planeXRef.current}
+          planeY={planeYRef.current}
+          spires={levelRef.current === 4 ? spiresRef.current : undefined}
+          showJet={exteriorView}
+          thrust={Math.max(0.3, readAirInput().throttle)}
+          blink={blink}
+        />
+      ) : null}
+      <Svg
+        width="100%"
+        height="100%"
+        viewBox={`0 0 ${box.w} ${box.h}`}
+        style={externalHud ? StyleSheet.absoluteFill : undefined}
+      >
         <Defs>
           <LinearGradient id="airSky" x1="0" y1="0" x2="0" y2="1">
             <Stop offset="0" stopColor={spec.skyTop} />
@@ -1756,18 +2112,15 @@ export default function AirCanvas({ state }: Props) {
             <Stop offset="0" stopColor="#15803D" />
             <Stop offset="1" stopColor="#065F46" />
           </LinearGradient>
-          <LinearGradient id="canyonGrad" x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0" stopColor="#B45309" />
-            <Stop offset="0.5" stopColor="#F59E0B" />
-            <Stop offset="1" stopColor="#B45309" />
-          </LinearGradient>
         </Defs>
 
-        {/* Sky */}
-        <Rect x={0} y={0} width={box.w} height={box.h} fill="url(#airSky)" />
+        {/* Sky (console mode: the living sky underneath) */}
+        {externalHud ? null : (
+          <Rect x={0} y={0} width={box.w} height={box.h} fill="url(#airSky)" />
+        )}
 
-        {/* Valley ground band — L3 */}
-        {spec.sprites?.ground ? (
+        {/* Valley ground band — L3 (console mode: AirScene's terrain) */}
+        {spec.sprites?.ground && !externalHud ? (
           <Rect
             x={0}
             y={box.h * (1 - 0.18 + Math.max(0, altitudeRef.current - 0.05) * 0.3)}
@@ -1777,19 +2130,6 @@ export default function AirCanvas({ state }: Props) {
           />
         ) : null}
 
-        {/* Canyon walls — L4 */}
-        {spec.sprites?.canyon ? (
-          <G>
-            <Rect x={0} y={0} width={box.w * 0.2} height={box.h} fill="url(#canyonGrad)" />
-            <Rect
-              x={box.w * 0.8}
-              y={0}
-              width={box.w * 0.2}
-              height={box.h}
-              fill="url(#canyonGrad)"
-            />
-          </G>
-        ) : null}
 
         {/* L11 "The Swarm's Own Song" — sector tint overlay. Each
             vertical band is coloured by its current intensity
@@ -1847,7 +2187,7 @@ export default function AirCanvas({ state }: Props) {
             // around the horizon line (box.h * 0.5). Flip sign so
             // flying too high pushes corridor below the plane.
             const diff = altitudeRef.current - l12CorridorAltRef.current;
-            const corridorCy = box.h * 0.5 + diff * box.h * 0.7;
+            const corridorCy = box.h * (externalHud ? planeYRef.current : 0.5) + diff * box.h * 0.7;
             const bandH = halfW * 2 * box.h * 0.7;
             const topY = corridorCy - bandH / 2;
             const botY = corridorCy + bandH / 2;
@@ -1905,40 +2245,54 @@ export default function AirCanvas({ state }: Props) {
           </G>
         ) : null}
 
-        {/* Bird sprites */}
-        {birdsRef.current.map((b) => (
-          <Polygon
-            key={`b-${b.id}`}
-            points={`${b.x * box.w},${b.y * box.h} ${b.x * box.w - b.size},${b.y * box.h - b.size * 0.4} ${b.x * box.w + b.size * 0.3},${b.y * box.h + b.size * 0.3}`}
-            fill="#0F172A"
+        {externalHud ? (
+          <HazardLayer
+            w={box.w}
+            h={box.h}
+            k={hazardScale()}
+            t={flightTimeRef.current}
+            birds={birdsRef.current}
+            drones={dronesRef.current}
+            tracers={tracersRef.current}
           />
-        ))}
+        ) : (
+          <G>
+            {/* Bird sprites */}
+            {birdsRef.current.map((b) => (
+              <Polygon
+                key={`b-${b.id}`}
+                points={`${b.x * box.w},${b.y * box.h} ${b.x * box.w - b.size},${b.y * box.h - b.size * 0.4} ${b.x * box.w + b.size * 0.3},${b.y * box.h + b.size * 0.3}`}
+                fill="#0F172A"
+              />
+            ))}
 
-        {/* Drone sprites */}
-        {dronesRef.current.map((d) => (
-          <G key={`d-${d.id}`}>
-            <Circle
-              cx={d.x * box.w}
-              cy={d.y * box.h}
-              r={10}
-              fill="#1F2937"
-              stroke="#DC2626"
-              strokeWidth={1.2}
-            />
-            <Circle cx={d.x * box.w} cy={d.y * box.h} r={3} fill="#DC2626" />
+            {/* Drone sprites */}
+            {dronesRef.current.map((d) => (
+              <G key={`d-${d.id}`}>
+                <Circle
+                  cx={d.x * box.w}
+                  cy={d.y * box.h}
+                  r={10}
+                  fill="#1F2937"
+                  stroke="#DC2626"
+                  strokeWidth={1.2}
+                />
+                <Circle cx={d.x * box.w} cy={d.y * box.h} r={3} fill="#DC2626" />
+              </G>
+            ))}
+
+            {/* Tracers */}
+            {tracersRef.current.map((t) => (
+              <Circle
+                key={`t-${t.id}`}
+                cx={t.x * box.w}
+                cy={t.y * box.h}
+                r={2.5}
+                fill="#FBBF24"
+              />
+            ))}
           </G>
-        ))}
-
-        {/* Tracers */}
-        {tracersRef.current.map((t) => (
-          <Circle
-            key={`t-${t.id}`}
-            cx={t.x * box.w}
-            cy={t.y * box.h}
-            r={2.5}
-            fill="#FBBF24"
-          />
-        ))}
+        )}
 
         {/* Plane marker — rendered only in exterior view; cockpit
             hides it behind the dashboard */}
@@ -1951,7 +2305,7 @@ export default function AirCanvas({ state }: Props) {
       </Svg>
 
       {/* Chase-cam overlay for exterior view */}
-      {exteriorView ? (
+      {exteriorView && !externalHud ? (
         <View
           pointerEvents="none"
           style={[
@@ -1967,11 +2321,15 @@ export default function AirCanvas({ state }: Props) {
       ) : null}
 
       {/* Cockpit chrome overlay (default view) */}
-      {!exteriorView ? (
+      {!exteriorView && !externalHud ? (
         <CockpitView
           width={box.w}
           height={box.h}
-          state={state}
+          state={
+            externalHud && state
+              ? { ...state, pitch: smPitchRef.current, bank: rollDegRef.current / MAX_BANK_DEG, throttle: readAirInput().throttle }
+              : state
+          }
           airspeed={
             levelRef.current === 10 && l10Flicker
               ? Math.max(0, Math.min(1, airspeedRef.current + (Math.random() - 0.5) * 0.45))
@@ -1987,12 +2345,24 @@ export default function AirCanvas({ state }: Props) {
               ? (headingRef.current + (Math.random() - 0.5) * 120 + 360) % 360
               : headingRef.current
           }
-          warning={warning}
+          warning={externalHud ? null : warning}
         />
       ) : null}
 
+      {/* Console mode: briefs and warnings as one calm toast under
+          the top bar (the cockpit used to carry them). */}
+      {externalHud && (warning || brief) ? (
+        <View style={styles.hudToastWrap} pointerEvents="none">
+          <View style={[styles.hudToast, warning ? styles.hudToastWarn : null]}>
+            <Text allowFontScaling={false} style={[styles.hudToastText, warning ? { color: "#FFFFFF" } : null]}>
+              {warning ?? brief}
+            </Text>
+          </View>
+        </View>
+      ) : null}
+
       {/* Brief banner */}
-      {brief ? (
+      {brief && !externalHud ? (
         <View style={styles.briefBanner} pointerEvents="none">
           <Text style={styles.briefBannerText}>{brief}</Text>
         </View>
@@ -2056,7 +2426,7 @@ export default function AirCanvas({ state }: Props) {
 
       {/* L10 — HUD "RESPONSE" bar + restarts-left badge */}
       {levelRef.current === 10 ? (
-        <View style={styles.deadstickHud} pointerEvents="none" testID="air-l10-hud">
+        <View style={[styles.deadstickHud, externalHud && styles.underBar]} pointerEvents="none" testID="air-l10-hud">
           <Text style={styles.deadstickHudLabel}>RESPONSE</Text>
           <View style={styles.respBarTrack}>
             <View
@@ -2084,7 +2454,7 @@ export default function AirCanvas({ state }: Props) {
           (one per sector) with the current sector highlighted,
           plus the SILENT PASSAGE completion meter. */}
       {levelRef.current === 11 && l11SectorUI.length === L11_SECTOR_COUNT ? (
-        <View style={styles.l11Hud} pointerEvents="none" testID="air-l11-hud">
+        <View style={[styles.l11Hud, externalHud && { bottom: 66 }]} pointerEvents="none" testID="air-l11-hud">
           <Text style={styles.l11HudEyebrow}>SECTOR MAP</Text>
           <View style={styles.l11SectorRow}>
             {l11SectorUI.map((inten, i) => {
@@ -2157,7 +2527,7 @@ export default function AirCanvas({ state }: Props) {
       {/* L12 — Re-entry HUD: branch tag, fuel bar, signal bar or
           corridor-locked badge, short-final gear indicator. */}
       {levelRef.current === 12 ? (
-        <View style={styles.l12Hud} pointerEvents="none" testID="air-l12-hud">
+        <View style={[styles.l12Hud, externalHud && styles.underBar]} pointerEvents="none" testID="air-l12-hud">
           <Text style={styles.l12HudEyebrow}>
             {l12BranchTag === "locked" ? "HUD · LOCKED" : "HUD · DEGRADED"}
           </Text>
@@ -2244,6 +2614,7 @@ export default function AirCanvas({ state }: Props) {
       ) : null}
 
       {/* View toggle button */}
+      {externalHud ? null : (
       <Pressable
         style={styles.viewToggle}
         onPress={() => { feel("select"); setExteriorView((v) => !v); }}
@@ -2254,10 +2625,12 @@ export default function AirCanvas({ state }: Props) {
           {exteriorView ? "COCKPIT" : "EXTERIOR"}
         </Text>
       </Pressable>
+      )}
 
       {/* Debug level jump — long-press to skip forward. Mirrors Space's
           debug chrome so testing + QA can reach L10 without playing the
           full ladder. Safe to leave in during development. */}
+      {externalHud ? null : (
       <Pressable
         onPress={() => {
           /* tap no-op so single taps don't fire by accident */
@@ -2276,9 +2649,10 @@ export default function AirCanvas({ state }: Props) {
           DBG ▸ L{Math.min(AIR_LEVELS.length, levelRef.current + 1)}
         </Text>
       </Pressable>
+      )}
 
-      {/* Mission recap */}
-      <AirGameOverCard
+      {/* Mission recap (mission runs show the play screen's result) */}
+      {sortie ? null : <AirGameOverCard
         reason={gameOverReason}
         recap={recap}
         fallbackLevel={levelRef.current}
@@ -2286,7 +2660,7 @@ export default function AirCanvas({ state }: Props) {
         fallbackScore={Math.round(scoreRef.current)}
         viewportH={box.h}
         onReplay={resetRun}
-      />
+      />}
 
       {briefingPending ? (
         <ThrottleFloorBrief
@@ -2313,6 +2687,29 @@ function ts() {
 // ----------------------------------------------------------------- //
 
 const styles = StyleSheet.create({
+  underBar: { top: 70, left: 16 },
+  hudToastWrap: {
+    position: "absolute",
+    top: 70,
+    left: 0,
+    right: 0,
+    alignItems: "center",
+  },
+  hudToast: {
+    backgroundColor: "rgba(246,248,247,0.94)",
+    borderRadius: 999,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
+    maxWidth: "60%",
+  },
+  hudToastWarn: { backgroundColor: "rgba(185,56,46,0.92)" },
+  hudToastText: {
+    color: "#1E293B",
+    fontSize: 12,
+    fontWeight: "700",
+    letterSpacing: 0.6,
+    textAlign: "center",
+  },
   wrap: {
     flex: 1,
     overflow: "hidden",

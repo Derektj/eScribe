@@ -16,8 +16,17 @@ export type HapticKind =
   | "error"
   | "success";
 
+// Player setting (Space pause panel): haptics on or off.
+let enabled = true;
+export function setHapticsEnabled(v: boolean) {
+  enabled = v;
+}
+export function hapticsEnabled(): boolean {
+  return enabled;
+}
+
 export function haptic(kind: HapticKind) {
-  if (Platform.OS === "web") return;
+  if (Platform.OS === "web" || !enabled) return;
   try {
     switch (kind) {
       case "light":
@@ -47,7 +56,7 @@ export function haptic(kind: HapticKind) {
 // Selection-style nudge; used for the launch rumble ticks on
 // native so the pod feels like it's shaking.
 export function hapticSelection() {
-  if (Platform.OS === "web") return;
+  if (Platform.OS === "web" || !enabled) return;
   try {
     Haptics.selectionAsync();
   } catch {

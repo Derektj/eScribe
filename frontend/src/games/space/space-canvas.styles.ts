@@ -64,6 +64,42 @@ export const styles = StyleSheet.create({
     textShadowOffset: { width: 0, height: 1 },
     textShadowRadius: 2,
   },
+  stageCard: {
+    position: "absolute",
+    top: 58,
+    alignSelf: "center",
+    maxWidth: 400,
+    marginHorizontal: "22%",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: "rgba(7,11,36,0.86)",
+    borderWidth: 1,
+    borderColor: "rgba(168,151,255,0.55)",
+    alignItems: "center",
+    zIndex: 40,
+  },
+  stageEyebrow: {
+    color: "#A897FF",
+    fontSize: 10,
+    fontWeight: "800",
+    letterSpacing: 1.6,
+    marginBottom: 3,
+  },
+  stageGoal: {
+    color: "#FFFFFF",
+    fontSize: 16,
+    fontWeight: "800",
+    textAlign: "center",
+    marginBottom: 3,
+  },
+  stageHow: {
+    color: "#C9CEF2",
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: "500",
+    textAlign: "center",
+  },
   lifeLossOverlay: {
     ...StyleSheet.absoluteFill,
     alignItems: "center",
@@ -372,7 +408,7 @@ export const styles = StyleSheet.create({
   },
   l10SideFlash: {
     position: "absolute",
-    top: "40%",
+    top: "26%",
     paddingHorizontal: 14,
     paddingVertical: 10,
     backgroundColor: "rgba(239,68,68,0.75)",
@@ -381,11 +417,13 @@ export const styles = StyleSheet.create({
     borderColor: "#FDE68A",
     zIndex: 10,
   },
+  // Kept inside the HUD-free middle so the throttle and pad never
+  // cover it (the new HUD owns ~22% of each side).
   l10SideFlashLeft: {
-    left: 12,
+    left: "24%",
   },
   l10SideFlashRight: {
-    right: 12,
+    right: "24%",
   },
   l10SideFlashText: {
     color: "#FDE68A",

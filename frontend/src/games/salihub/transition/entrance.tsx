@@ -53,7 +53,7 @@ const BEAT_MS = 720;
 // waits for this to clear before it appears.
 let entering = false;
 const listeners = new Set<() => void>();
-function setEntering(v: boolean) {
+export function setEntering(v: boolean) {
   if (entering === v) return;
   entering = v;
   listeners.forEach((l) => l());
@@ -79,7 +79,7 @@ const BRIEF_KEY = "mee.brief.throttle-floor.v1.";
 // the corners (black by default). Paint it the scene's colour for the
 // whole hand-off, and put the old colour back afterwards.
 let savedRoot: string | null | undefined;
-function paintRoot(color: string) {
+export function paintRoot(color: string) {
   if (savedRoot === undefined) {
     savedRoot = null;
     SystemUI.getBackgroundColorAsync()
@@ -90,7 +90,7 @@ function paintRoot(color: string) {
   }
   SystemUI.setBackgroundColorAsync(color).catch(() => {});
 }
-function restoreRoot() {
+export function restoreRoot() {
   if (savedRoot === undefined) return;
   const c = savedRoot;
   savedRoot = undefined;

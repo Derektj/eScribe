@@ -22,7 +22,9 @@
 // Everything visual lives in src/games/salihub/hub/ so the screen
 // file keeps only state and flow.
 
-import { Stack, router } from "expo-router";
+import { go } from "@/src/games/salihub/nav";
+import { RotationVeil } from "@/src/games/salihub/rotation";
+import { Stack, router, useFocusEffect } from "expo-router";
 import * as Haptics from "expo-haptics";
 import React, {
   useCallback,
@@ -32,13 +34,13 @@ import React, {
   useState,
 } from "react";
 import {
-  ActivityIndicator,
   Animated,
   Easing,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
+  Dimensions,
   useWindowDimensions,
   View,
   type LayoutChangeEvent,
@@ -46,7 +48,8 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import ConfettiBurst from "@/src/components/confetti-burst";
-import { EliteDebriefModal } from "@/src/components/elite-debrief-modal";
+import { DebriefSheet } from "@/src/games/salihub/hub/debrief";
+import { SoundButton } from "@/src/games/salihub/hub/sound-button";
 import { SALIHUB_GAMES, type SaliGame } from "@/src/games/registry";
 import {
   EliteRow,
@@ -93,6 +96,7 @@ import { useGlobalForgiveness } from "@/src/lib/forgiveness";
 import { useSalihubPicks } from "@/src/lib/salihub-picks";
 import { TIER_ORDER, type Tier } from "@/src/lib/tier";
 import { TIER_PALETTES } from "@/src/theme";
+import { useHubTheme } from "@/src/games/salihub/hub-theme";
 import { markEnteringGame, warmIntros } from "@/src/games/salihub/intro";
 import { playPickSound, warmPickSounds } from "@/src/games/salihub/pick-sound";
 
@@ -111,10 +115,14 @@ const MAX_CONTENT_W = 520;
 // Below this first-screen height the Elite row moves into the header
 // (ribbon icon) so the wheel keeps its size on small phones.
 const COMPACT_BELOW = 640;
-// The loading card stays at least this long the first time the hub
-// opens in an app session, so it reads as a title card, not a flash.
-const LOADER_MIN_MS = 900;
+// The loading card plays on every arrival at the hub and stays at
+// least this long after its wheel has built, so it reads as a title
+// card, not a flash. Return visits in a session build faster.
+const LOADER_HOLD_MS = { first: 450, again: 250 };
 let loaderSeenThisSession = false;
+// Settled wheel size per screen size ("390x844"), kept for the app
+// session so the wheel is always the same size in each orientation.
+const WHEEL_BY_SCREEN = new Map<string, number>();
 const SHORT_BELOW = 560;
 const SHORT_WHEEL = 280;
 
@@ -189,13 +197,19 @@ export default function SalihubScreen() {
           ),
         ),
       );
+  const [viewportW, setViewportW] = useState(0);
   const onViewport = useCallback((e: LayoutChangeEvent) => {
     const h = Math.round(e.nativeEvent.layout.height);
+    const w = Math.round(e.nativeEvent.layout.width);
     setViewportH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
+    setViewportW((prev) => (Math.abs(prev - w) > 1 ? w : prev));
   }, []);
+  const [stageW, setStageW] = useState(0);
   const onStage = useCallback((e: LayoutChangeEvent) => {
     const h = Math.round(e.nativeEvent.layout.height);
+    const w = Math.round(e.nativeEvent.layout.width);
     setStageH((prev) => (Math.abs(prev - h) > 1 ? h : prev));
+    setStageW((prev) => (Math.abs(prev - w) > 1 ? w : prev));
   }, []);
   // Layout counts as settled once neither height has changed for a
   // short beat (the header and safe area can nudge them once more).
@@ -231,30 +245,129 @@ export default function SalihubScreen() {
     size: number;
     w: number;
     h: number;
+    /** Sized from measurements taken at this screen size. */
+    fresh: boolean;
   } | null>(null);
+  // The page's measurements belong to the current screen only once
+  // the viewport and the wheel's stage have been laid out at its
+  // width. Right after a turn (and when coming back to the hub after
+  // turning the phone on another page) they still hold the old
+  // orientation's sizes: a wheel sized from those came out far too big.
+  const measured =
+    Math.abs(viewportW - winW) < 2 &&
+    Math.abs(stageW - (side ? Math.round(sideW * 0.5) : contentW)) < 2;
   const screenChanged =
     wheelLock != null &&
-    (wheelLock.w !== winW || Math.abs(wheelLock.h - viewportH) > 80);
-  if (ready && layoutSettled && (wheelLock == null || screenChanged)) {
-    setWheelLock({ size: fitWheel, w: winW, h: viewportH });
+    (wheelLock.w !== winW ||
+      Math.abs(wheelLock.h - viewportH) > 80 ||
+      (!wheelLock.fresh && measured));
+  // For a short window after a change of screen (while the veil or the
+  // loader covers the page) the wheel may still follow the layout as it
+  // settles, since the first pass after a turn mixes old and new sizes.
+  // After that it is frozen again, so small nudges never resize it.
+  const [settling, setSettling] = useState(false);
+  const knownSize = WHEEL_BY_SCREEN.get(`${winW}x${winH}`);
+  const fitOff =
+    wheelLock != null &&
+    knownSize == null &&
+    Math.abs(fitWheel - wheelLock.size) > 2;
+  if (
+    ready &&
+    layoutSettled &&
+    (wheelLock == null || screenChanged || (settling && measured && fitOff))
+  ) {
+    if (wheelLock != null && !settling) setSettling(true);
+    // Once a screen size has a fresh, settled wheel size, that size is
+    // reused every time the phone comes back to it, so turning the
+    // phone can never make the wheel grow or shrink.
+    const key = `${winW}x${winH}`;
+    const known = WHEEL_BY_SCREEN.get(key);
+    setWheelLock({
+      size: known ?? fitWheel,
+      w: winW,
+      h: viewportH,
+      fresh: measured,
+    });
   }
+  useEffect(() => {
+    if (!settling) return;
+    const id = setTimeout(() => setSettling(false), 900);
+    return () => clearTimeout(id);
+  }, [settling, wheelLock]);
+  // Remember the settled size for this screen.
+  const lockSize = wheelLock?.size;
+  const lockFresh = wheelLock?.fresh;
+  useEffect(() => {
+    if (lockSize == null || !lockFresh || settling) return;
+    const key = `${winW}x${winH}`;
+    if (!WHEEL_BY_SCREEN.has(key)) WHEEL_BY_SCREEN.set(key, lockSize);
+  }, [lockSize, lockFresh, settling, winW, winH]);
   const wheelSize = wheelLock?.size ?? fitWheel;
+  // After a turn, the page counts as settled once the viewport has
+  // been measured at the new width and the wheel is sized for it.
+  const turnSettled =
+    wheelLock != null &&
+    wheelLock.fresh &&
+    !screenChanged &&
+    measured &&
+    !fitOff;
   const [reveal] = useState(() => new Animated.Value(0));
-  const [minPassed, setMinPassed] = useState(loaderSeenThisSession);
+  const [minPassed, setMinPassed] = useState(false);
+  const [loaderReturning, setLoaderReturning] = useState(loaderSeenThisSession);
+  const [loaderRun, setLoaderRun] = useState(0);
   // The minimum is counted from when the card has actually appeared
   // on screen, not from mount (the first render can take a while).
   const [loaderShown, setLoaderShown] = useState(false);
   useEffect(() => {
     if (minPassed || !loaderShown) return;
-    const id = setTimeout(() => setMinPassed(true), LOADER_MIN_MS);
+    const id = setTimeout(
+      () => setMinPassed(true),
+      loaderReturning ? LOADER_HOLD_MS.again : LOADER_HOLD_MS.first,
+    );
     return () => clearTimeout(id);
-  }, [minPassed, loaderShown]);
+  }, [minPassed, loaderShown, loaderReturning]);
   const onLoaderShown = useCallback(() => setLoaderShown(true), []);
-  const [loaderMounted, setLoaderMounted] = useState(!loaderSeenThisSession);
+  // The loader also waits for the wheel to be sized for this screen
+  // (after a turn on another page), but never longer than this.
+  const [loaderCapped, setLoaderCapped] = useState(false);
+  useEffect(() => {
+    if (!loaderShown) return;
+    const id = setTimeout(() => setLoaderCapped(true), 1600);
+    return () => clearTimeout(id);
+  }, [loaderShown]);
+  const [loaderMounted, setLoaderMounted] = useState(true);
   const onLoaderGone = useCallback(() => {
     loaderSeenThisSession = true;
     setLoaderMounted(false);
   }, []);
+  // The loading card plays each time someone enters SaliHub (the hub
+  // mounts afresh). Coming back from a start page or a game does NOT
+  // replay it, unless the phone was turned while away: then it covers
+  // the hub while the wheel is sized for the new screen.
+  const focusedOnce = useRef(false);
+  const blurSize = useRef<{ w: number; h: number } | null>(null);
+  useFocusEffect(
+    useCallback(() => {
+      const first = !focusedOnce.current;
+      focusedOnce.current = true;
+      const now = Dimensions.get("window");
+      const was = blurSize.current;
+      const turned =
+        was != null && (was.w !== now.width || was.h !== now.height);
+      if (!first && turned) {
+        setLoaderReturning(true);
+        setLoaderShown(false);
+        setLoaderCapped(false);
+        setMinPassed(false);
+        setLoaderMounted(true);
+        setLoaderRun((r) => r + 1);
+      }
+      return () => {
+        const d = Dimensions.get("window");
+        blurSize.current = { w: d.width, h: d.height };
+      };
+    }, []),
+  );
   // ---- First-time tour ----------------------------------------------------
   const stageRef = useRef<React.ComponentRef<typeof View>>(null);
   const picksRef = useRef<React.ComponentRef<typeof View>>(null);
@@ -301,6 +414,8 @@ export default function SalihubScreen() {
       useNativeDriver: true,
     }).start();
   }, [ready, locked, minPassed, reveal]);
+  // The hub's own piano-and-violin theme, once the page has revealed.
+  useHubTheme(ready && locked && minPassed);
 
   const picks = picksApi.picks;
   const slotCount = picksApi.slotCount;
@@ -501,15 +616,19 @@ export default function SalihubScreen() {
     setSheetSlug(g.slug);
   }, []);
   const playGame = useCallback((g: SaliGame) => {
-    setSheetSlug(null);
-    setPeekSlug(null);
-    router.push(`/salihub/${g.slug}` as never);
+    go(() => {
+      setSheetSlug(null);
+      setPeekSlug(null);
+      router.push(`/salihub/${g.slug}` as never);
+    });
   }, []);
   // Straight into a run (hold-to-peek "Play now", "Jump back in").
   const playNow = useCallback((g: SaliGame) => {
-    setPeekSlug(null);
-    markEnteringGame(g.slug);
-    router.push(`/salihub/${g.slug}/play` as never);
+    go(() => {
+      setPeekSlug(null);
+      markEnteringGame(g.slug);
+      router.push(`/salihub/${g.slug}/play` as never);
+    });
   }, []);
   const openPeek = useCallback(
     (g: SaliGame) => {
@@ -592,6 +711,7 @@ export default function SalihubScreen() {
   const headerRight = useCallback(
     () => (
       <View style={styles.headerRight}>
+        <SoundButton />
         {compact ? (
           <PlanGlowInfoButton
             onPress={() => setDebriefOpen(true)}
@@ -689,13 +809,31 @@ export default function SalihubScreen() {
     </View>
   );
 
+  // Keyed, so the same loader keeps playing when the page behind it
+  // becomes ready (no restart, no plain spinner first).
+  const loaderEl = loaderMounted ? (
+    <HubLoader
+      key={`loader-${loaderRun}`}
+      returning={loaderReturning}
+      visible={
+        !(
+          ready &&
+          wheelLock != null &&
+          minPassed &&
+          (turnSettled || loaderCapped)
+        )
+      }
+      fontsReady={fontsReady}
+      onGone={onLoaderGone}
+      onShown={onLoaderShown}
+    />
+  ) : null;
+
   if (!ready) {
     return (
       <SafeAreaView style={styles.screen} edges={["bottom"]}>
         <Stack.Screen options={screenOptions} />
-        <View style={styles.loading}>
-          <ActivityIndicator color={hub.brand} />
-        </View>
+        {loaderEl}
       </SafeAreaView>
     );
   }
@@ -717,6 +855,7 @@ export default function SalihubScreen() {
           {/* ===== First screen ===== */}
           {side ? (
             <View
+              key="first-side"
               style={[
                 styles.first,
                 styles.firstSide,
@@ -734,11 +873,20 @@ export default function SalihubScreen() {
                 {chipEl}
                 {spinEl}
                 {picksEl}
+                {/* Landscape phones are always "compact", which used to
+                    hide this row and leave only the small ribbon button
+                    in the header. Show the full row beside the wheel. */}
+                <EliteRow
+                  unlocked={elu.unlocks.length}
+                  waiting={unusedEluCount}
+                  onPress={() => setDebriefOpen(true)}
+                />
                 <ScrollCue onPress={scrollToMore} />
               </View>
             </View>
           ) : (
             <View
+              key="first-portrait"
               style={[
                 styles.first,
                 viewportH > 0 &&
@@ -749,7 +897,10 @@ export default function SalihubScreen() {
 
               <View
                 ref={stageRef}
-                style={[styles.stage, short && { flex: 0, height: shortStageH }]}
+                style={[
+                  styles.stage,
+                  short && { flex: 0, height: shortStageH },
+                ]}
                 onLayout={onStage}
               >
                 <View style={{ marginTop: 10 }}>{wheelEl}</View>
@@ -874,14 +1025,7 @@ export default function SalihubScreen() {
         onDone={finishTour}
       />
 
-      {loaderMounted ? (
-        <HubLoader
-          visible={!(ready && wheelLock != null && minPassed)}
-          fontsReady={fontsReady}
-          onGone={onLoaderGone}
-          onShown={onLoaderShown}
-        />
-      ) : null}
+      {loaderEl}
 
       {confettiAccent ? (
         <ConfettiBurst
@@ -893,19 +1037,19 @@ export default function SalihubScreen() {
         />
       ) : null}
 
-      <EliteDebriefModal
+      <DebriefSheet
         visible={debriefOpen}
         onClose={() => setDebriefOpen(false)}
         slotCount={slotCount}
         pickedSlugs={picks}
       />
+      <RotationVeil color="#FBF3E8" settled={turnSettled} />
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: hub.ground },
-  loading: { flex: 1, alignItems: "center", justifyContent: "center" },
   scroll: { flex: 1 },
   scrollContent: { alignItems: "center", backgroundColor: hub.ground },
   column: { flexGrow: 1 },

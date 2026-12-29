@@ -18,6 +18,7 @@
 //     writer already has playing.
 //   • Every call is wrapped so an audio hiccup can never crash a page.
 
+import { gamesOn, subscribe } from "./sound-prefs";
 import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect } from "react";
@@ -80,6 +81,7 @@ function stopFade(s: Slot) {
 }
 
 function startIntro(slug: string) {
+  if (!gamesOn()) return;
   const s = slotFor(slug);
   if (!s) return;
   stopFade(s);
@@ -121,12 +123,16 @@ let returningFromGame = false;
 export function markEnteringGame(slug: string) {
   returningFromGame = true;
   fadeIntro(slug);
+  stopListLoop(slug);
 }
 
 export function useGameIntro(slug: string | undefined) {
   // Make sure this page's player exists (and starts decoding) now.
   useEffect(() => {
-    if (slug) slotFor(slug);
+    if (slug) {
+      slotFor(slug);
+      warmListLoop(slug);
+    }
   }, [slug]);
 
   useFocusEffect(
@@ -178,8 +184,131 @@ export function useGameIntro(slug: string | undefined) {
   useEffect(() => {
     if (!slug) return undefined;
     const sub = AppState.addEventListener("change", (st) => {
-      if (st !== "active") fadeIntro(slug);
+      if (st !== "active") {
+        fadeIntro(slug);
+        stopListLoop(slug, 300);
+      }
     });
     return () => sub.remove();
   }, [slug]);
 }
+
+// ---------------------------------------------------------------- list loop
+// On the missions list the game's theme keeps playing until Start.
+// The loop files are the same themes, cut and cross-faded so their
+// end flows into their start (no fade, no gap), eight passes long, so
+// the native loop point is rare and inaudible. Changing between the
+// one-shot intro and the loop is a cross-fade, never a cut.
+
+const LOOPS: Record<string, number> = {
+  space: require("../../../assets/sounds/salihub/loop/space.m4a"),
+  air: require("../../../assets/sounds/salihub/loop/air.m4a"),
+  land: require("../../../assets/sounds/salihub/loop/land.m4a"),
+  innards: require("../../../assets/sounds/salihub/loop/innards.m4a"),
+  "high-seas": require("../../../assets/sounds/salihub/loop/high-seas.m4a"),
+  underwater: require("../../../assets/sounds/salihub/loop/underwater.m4a"),
+  bonus: require("../../../assets/sounds/salihub/loop/bonus.m4a"),
+};
+const LOOP_VOLUME = 0.62;
+// The missions list currently open (its loop follows the switch).
+let listSlug: string | null = null;
+
+// "All of SaliHub" flipped: fade every game theme out, or bring the
+// open list's loop back in.
+subscribe(() => {
+  if (!gamesOn()) {
+    Object.keys(slots).forEach((k) => fadeIntro(k));
+    Object.keys(loopSlots).forEach((k) => {
+      const keep = listSlug;
+      stopListLoop(k, 400);
+      listSlug = keep;
+    });
+  } else if (listSlug) {
+    startListLoop(listSlug);
+  }
+});
+const loopSlots: Record<string, Slot> = {};
+
+function loopSlot(slug: string): Slot | null {
+  const src = LOOPS[slug];
+  if (!src) return null;
+  if (!loopSlots[slug]) {
+    const player = safe(() => createAudioPlayer(src), null);
+    if (!player) return null;
+    safe(() => {
+      player.loop = true;
+      player.volume = 0;
+    }, undefined);
+    loopSlots[slug] = { player, fade: null };
+  }
+  return loopSlots[slug];
+}
+
+function rampTo(s: Slot, target: number, ms: number, done?: () => void) {
+  stopFade(s);
+  let v = safe(() => s.player.volume, 0);
+  const steps = Math.max(1, Math.round(ms / FADE_STEP_MS));
+  const step = (target - v) / steps;
+  let n = 0;
+  s.fade = setInterval(() => {
+    n += 1;
+    v = n >= steps ? target : v + step;
+    safe(() => {
+      s.player.volume = Math.max(0, v);
+    }, undefined);
+    if (n >= steps) {
+      stopFade(s);
+      done?.();
+    }
+  }, FADE_STEP_MS);
+}
+
+/** Warm the list loop early (start page open) so it starts at once. */
+export function warmListLoop(slug: string) {
+  loopSlot(slug);
+}
+
+/**
+ * Missions list opened: the theme's loop fades in under (and the
+ * one-shot intro fades out of) the page, and keeps going until
+ * stopListLoop.
+ */
+export function startListLoop(slug: string) {
+  listSlug = slug;
+  if (!gamesOn()) return;
+  const s = loopSlot(slug);
+  if (!s) return;
+  const playing = safe(() => s.player.playing, false);
+  if (!playing) {
+    const ok = safe(() => {
+      s.player.volume = 0;
+      s.player.play();
+      return true;
+    }, false);
+    if (!ok) return;
+  }
+  rampTo(s, LOOP_VOLUME, 1400);
+  const intro = slots[slug];
+  if (intro && safe(() => intro.player.playing, false)) {
+    rampTo(intro, 0, 1400, () =>
+      safe(() => {
+        intro.player.pause();
+        intro.player.volume = VOLUME;
+      }, undefined),
+    );
+  }
+}
+
+/** Start pressed or list closed: fade the loop out, then pause it. */
+export function stopListLoop(slug: string, ms = 700) {
+  if (listSlug === slug) listSlug = null;
+  const s = loopSlots[slug];
+  if (!s || !safe(() => s.player.playing, false)) return;
+  rampTo(s, 0, ms, () =>
+    safe(() => {
+      s.player.pause();
+      s.player.seekTo(0).catch(() => {});
+    }, undefined),
+  );
+}
+

@@ -18,6 +18,7 @@
 // corresponding germ pool and a "coming in next release" banner so
 // writers can taste the ladder shape without the full content.
 
+import { go } from "@/src/games/salihub/nav";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import {
@@ -100,6 +101,13 @@ import {
   germSpeedFor,
 } from "./helpers";
 import type { GermKind } from "./helpers";
+import {
+  MISSION_CLEARED,
+  type MissionProps,
+  useEntranceHold,
+  useMissionReport,
+  useMissionStart,
+} from "@/src/games/salihub/missions/engine";
 
 // ----------------------------------------------------------------- //
 // Local types + rival seed data                                     //
@@ -204,10 +212,16 @@ type BossState = {
   fluHomingTimer?: number;
 };
 
-type Props = { state: MGCControlState | null };
+type Props = MissionProps & { state: MGCControlState | null };
 
-export default function BBGCanvas({ state }: Props) {
+const BBG_WIN = (r: string) => r.startsWith("You cleaned the whole house");
+
+export default function BBGCanvas({ state, mission, onMissionEnd }: Props) {
+  // Mission mode: one room set of three levels (see salihub/missions).
+  const [rooms] = useState(mission);
   const mgc = useMGC();
+  // Hold the run still while the entrance countdown shows.
+  const entranceHold = useEntranceHold();
   const mgcRef = useRef(mgc);
   mgcRef.current = mgc;
   const beeps = useBeeps();
@@ -509,6 +523,11 @@ export default function BBGCanvas({ state }: Props) {
   // --- Advance level --------------------------------------------- //
   const advanceLevel = useCallback(() => {
     const prev = levelRef.current;
+    // Mission mode: cleaning the set's last room clears it (no shop).
+    if (rooms && prev >= rooms.last && rooms.last < BBG_LEVELS.length) {
+      void endRun(MISSION_CLEARED);
+      return;
+    }
     const nextLevel = prev + 1;
     const nextSpec =
       nextLevel <= BBG_LEVELS.length ? BBG_LEVELS[nextLevel - 1] : null;
@@ -527,7 +546,7 @@ export default function BBGCanvas({ state }: Props) {
     // naturally because the shop short-circuits runTick (see loop).
     shopPendingLevelRef.current = prev;
     setShopOpen(true);
-  }, [endRun]);
+  }, [endRun, rooms]);
 
   // Advance after the writer taps "Next Room" in the shop.
   const continueFromShop = useCallback(() => {
@@ -560,6 +579,25 @@ export default function BBGCanvas({ state }: Props) {
     setShopOpen(false);
   }, [box.w]);
 
+  // --- Mission hand-off --------------------------------------------
+  // Walk into the set's first room the way "Next Room" does, and
+  // report the run to the play screen when it ends.
+  const jumpTo = useCallback(
+    (lvl: number) => {
+      shopPendingLevelRef.current = lvl - 1;
+      continueFromShop();
+    },
+    [continueFromShop],
+  );
+  useMissionStart(rooms, jumpTo);
+  useMissionReport({
+    mission: rooms,
+    onMissionEnd,
+    reason: gameOverReason,
+    recap,
+    isWin: BBG_WIN,
+  });
+
   // Buy an upgrade — deducts cost from running score and bumps tier.
   const buyUpgrade = useCallback((key: UpgradeKey) => {
     const def = UPGRADES.find((u) => u.key === key);
@@ -587,7 +625,7 @@ export default function BBGCanvas({ state }: Props) {
       last = now;
       if (
         !gameOverReasonRef.current &&
-        !briefingPendingRef.current &&
+        !entranceHold.current && !briefingPendingRef.current &&
         !shopOpen &&
         box.w > 0 &&
         box.h > 0
@@ -2300,7 +2338,7 @@ export default function BBGCanvas({ state }: Props) {
         </Pressable>
       ) : null}
 
-      <BBGGameOverCard
+      {rooms ? null : <BBGGameOverCard
         reason={gameOverReason}
         recap={recap}
         fallbackLevel={level}
@@ -2309,10 +2347,10 @@ export default function BBGCanvas({ state }: Props) {
         viewportH={box.h}
         onReplay={resetRun}
         onExit={() => {
-          if (router.canGoBack()) router.back();
-          else router.replace("/salihub/bonus" as any);
+          if (router.canGoBack()) go(() => router.back());
+          else go(() => router.replace("/salihub/bonus" as any));
         }}
-      />
+      />}
 
       {briefingPending ? (
         <ThrottleFloorBrief

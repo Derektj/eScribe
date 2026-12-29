@@ -127,14 +127,14 @@ export type MGCConsoleProps = {
 // the pull model.                                                   //
 // ----------------------------------------------------------------- //
 
-type MGCContextValue = MGCControlState & {
+export type MGCContextValue = MGCControlState & {
   /** Called by the game to update HUD stats without re-renders. */
   setHud: (hud: { score?: number; lives?: number }) => void;
   /** Called by the game to update the current level shown in the HUD. */
   setLevel: (level: number) => void;
 };
 
-const MGCContext = createContext<MGCContextValue | null>(null);
+export const MGCContext = createContext<MGCContextValue | null>(null);
 
 export function useMGC(): MGCContextValue {
   const v = useContext(MGCContext);

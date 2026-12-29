@@ -25,6 +25,7 @@
 // the writer holds top speed on a clear stretch (passed to
 // CockpitView via the `sailFurl` prop, 0..1).
 
+import { go } from "@/src/games/salihub/nav";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import {
@@ -85,6 +86,13 @@ import {
   computeStandings,
   type StandingsFinisher,
 } from "./helpers";
+import {
+  MISSION_CLEARED,
+  type MissionProps,
+  useEntranceHold,
+  useMissionReport,
+  useMissionStart,
+} from "@/src/games/salihub/missions/engine";
 
 // ----------------------------------------------------------------- //
 // Local types + rival seed data                                     //
@@ -181,12 +189,18 @@ export type HSFinalStanding = {
   laps?: number;         // Laps completed at race end (for DNF labels)
 };
 
-type Props = {
+type Props = MissionProps & {
   state: MGCControlState | null;
 };
 
-export default function HighSeasCanvas({ state }: Props) {
+export default function HighSeasCanvas({ state, mission, onMissionEnd }: Props) {
+  // Mission mode: one race leg of three levels (see salihub/missions).
+  const [leg] = useState(mission);
+  // Whether the run ended on a winning finish (set by triggerGameOver).
+  const victoryRef = useRef(false);
   const mgc = useMGC();
+  // Hold the run still while the entrance countdown shows.
+  const entranceHold = useEntranceHold();
   const mgcRef = useRef(mgc);
   mgcRef.current = mgc;
   const sounds = useBoatSounds();
@@ -492,10 +506,15 @@ export default function HighSeasCanvas({ state }: Props) {
     [],
   );
 
+  // advanceLevel (declared below) ends a cleared leg through this.
+  const triggerGameOverRef = useRef<
+    ((reason: string, victory: boolean) => Promise<void>) | null
+  >(null);
   const triggerGameOver = useCallback(
     async (reason: string, victory: boolean) => {
       if (gameOverReasonRef.current) return;
       gameOverReasonRef.current = reason;
+      victoryRef.current = victory;
       setGameOverReason(reason);
       setWarning(null);
       sounds.silence();
@@ -596,6 +615,9 @@ export default function HighSeasCanvas({ state }: Props) {
     },
     [sounds],
   );
+  useEffect(() => {
+    triggerGameOverRef.current = triggerGameOver;
+  }, [triggerGameOver]);
 
   // ----- Game loop -----
   const rafRef = useRef<number | null>(null);
@@ -608,7 +630,7 @@ export default function HighSeasCanvas({ state }: Props) {
       lastTimeRef.current = t;
       if (
         !gameOverReasonRef.current &&
-        !briefingPendingRef.current &&
+        !entranceHold.current && !briefingPendingRef.current &&
         !rulesPendingRef.current
       ) {
         tickGame(dt);
@@ -1426,6 +1448,11 @@ export default function HighSeasCanvas({ state }: Props) {
 
   const advanceLevel = useCallback((force = false) => {
     const prev = levelRef.current;
+    // Mission mode: finishing the leg's last level clears it.
+    if (leg && prev >= leg.last && leg.last < SEA_LEVELS.length) {
+      void triggerGameOverRef.current?.(MISSION_CLEARED, true);
+      return;
+    }
     const next = Math.min(SEA_LEVELS.length, prev + 1);
     if (next === prev) return;
     levelRef.current = next;
@@ -1493,7 +1520,26 @@ export default function HighSeasCanvas({ state }: Props) {
     mgcRef.current.setLevel(next);
     setBrief(spec.intro);
     setTimeout(() => setBrief(null), 3000);
-  }, []);
+  }, [leg]);
+
+  // --- Mission hand-off --------------------------------------------
+  // Enter the leg's first level the way the lap counter would have
+  // it, and report the run to the play screen when it ends.
+  const jumpTo = useCallback(
+    (lvl: number) => {
+      levelRef.current = lvl - 1;
+      advanceLevel(true);
+    },
+    [advanceLevel],
+  );
+  useMissionStart(leg, jumpTo);
+  useMissionReport({
+    mission: leg,
+    onMissionEnd,
+    reason: gameOverReason,
+    recap,
+    isWin: () => victoryRef.current,
+  });
 
   // ----- Render -----
   const spec = seaLevel(levelRef.current);
@@ -1994,7 +2040,7 @@ export default function HighSeasCanvas({ state }: Props) {
         </View>
       ) : null}
 
-      <SeaGameOverCard
+      {leg ? null : <SeaGameOverCard
         reason={gameOverReason}
         recap={recap}
         fallbackLevel={levelRef.current}
@@ -2004,12 +2050,12 @@ export default function HighSeasCanvas({ state }: Props) {
         onReplay={resetRun}
         onExit={() => {
           if (router.canGoBack()) {
-            router.back();
+            go(() => router.back());
           } else {
-            router.replace("/salihub/high-seas" as any);
+            go(() => router.replace("/salihub/high-seas" as any));
           }
         }}
-      />
+      />}
 
       {briefingPending ? (
         <ThrottleFloorBrief

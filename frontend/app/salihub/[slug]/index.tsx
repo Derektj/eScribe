@@ -16,6 +16,10 @@
 // (src/games/salihub/hub/theme.ts), so it looks the same on every
 // phone and does not depend on the app-wide theme.
 
+import { warmAirSound } from "@/src/games/air/hud/air-sound";
+import { warmInnardsSound } from "@/src/games/innards/tunnel/innards-sound";
+import { go } from "@/src/games/salihub/nav";
+import { RotationVeil } from "@/src/games/salihub/rotation";
 import { LinearGradient } from "expo-linear-gradient";
 import {
   Stack,
@@ -47,10 +51,16 @@ import { LIVING_HEROES } from "@/src/games/salihub/heroes";
 import { feel, withFeel } from "@/src/games/salihub/feel";
 import { markEnteringGame, useGameIntro } from "@/src/games/salihub/intro";
 import { HERO, HeroArt } from "@/src/games/salihub/art";
-import { StartDoors, usePlayDoors } from "@/src/games/salihub/transition/entrance";
+import {
+  StartDoors,
+  usePlayDoors,
+} from "@/src/games/salihub/transition/entrance";
 import { getRuns as getSpaceRuns } from "@/src/games/space/highscores";
-import { takeMissionListRequest } from "@/src/games/space/missions";
-import { MissionSheet } from "@/src/games/space/missions-ui";
+import {
+  missionSet,
+  takeMissionListRequest,
+} from "@/src/games/salihub/missions/data";
+import { MissionSheet } from "@/src/games/salihub/missions/ui";
 import { getRuns as getAirRuns } from "@/src/games/air/highscores";
 import { getRuns as getLandRuns } from "@/src/games/land/highscores";
 import { getRuns as getInnardsRuns } from "@/src/games/innards/highscores";
@@ -366,7 +376,7 @@ export default function SalihubGameScreen() {
   const fontsReady = useHubFonts();
   const float = useFloat();
 
-  // Space: Play opens the mission list first. The play screen's
+  // Every game: Play opens its mission list first. The play screen's
   // "Missions" buttons come back here and reopen it.
   const [missions, setMissions] = useState(false);
   useFocusEffect(
@@ -433,8 +443,10 @@ export default function SalihubGameScreen() {
   }, []);
 
   const goBack = useCallback(() => {
-    if (router.canGoBack()) router.back();
-    else router.replace("/salihub" as never);
+    go(() => {
+      if (router.canGoBack()) router.back();
+      else router.replace("/salihub" as never);
+    });
   }, []);
 
   if (!fontsReady) {
@@ -454,7 +466,9 @@ export default function SalihubGameScreen() {
         <Text style={styles.missingCopy}>{t("salihubGame.unknownCopy")}</Text>
         <Pressable
           style={styles.missingBtn}
-          onPress={withFeel(() => router.replace("/salihub" as never))}
+          onPress={withFeel(() =>
+            go(() => router.replace("/salihub" as never)),
+          )}
           accessibilityRole="button"
         >
           <ChevronLeft color={hub.brand} />
@@ -812,15 +826,17 @@ export default function SalihubGameScreen() {
           {state === "play" ? (
             <Pressable
               onPress={() => {
-                if (game.slug === "space") {
+                if (missionSet(game.slug)) {
                   feel("select");
                   setMissions(true);
                   return;
                 }
-                markEnteringGame(game.slug);
-                doors.close(() =>
-                  router.push(`/salihub/${game.slug}/play` as never),
-                );
+                go(() => {
+                  markEnteringGame(game.slug);
+                  doors.close(() =>
+                    router.push(`/salihub/${game.slug}/play` as never),
+                  );
+                });
               }}
               accessibilityRole="button"
               accessibilityLabel={t(`${P}.a11yPlay`, { title: game.title })}
@@ -850,10 +866,12 @@ export default function SalihubGameScreen() {
                 </View>
                 <Pressable
                   onPress={() => {
-                    markEnteringGame(game.slug);
-                    doors.close(() =>
-                      router.push(`/salihub/${game.slug}/play` as never),
-                    );
+                    go(() => {
+                      markEnteringGame(game.slug);
+                      doors.close(() =>
+                        router.push(`/salihub/${game.slug}/play` as never),
+                      );
+                    });
                   }}
                   accessibilityRole="button"
                   accessibilityLabel={t(`${P}.a11yPreview`)}
@@ -879,7 +897,9 @@ export default function SalihubGameScreen() {
           ) : (
             <>
               <Pressable
-                onPress={withFeel(() => router.push("/versions" as never))}
+                onPress={withFeel(() =>
+                  go(() => router.push("/versions" as never)),
+                )}
                 accessibilityRole="button"
                 testID={`salihub-upgrade-${game.slug}`}
                 style={({ pressed }) => [
@@ -905,22 +925,30 @@ export default function SalihubGameScreen() {
           )}
         </View>
       </View>
-      {missions && game.slug === "space" ? (
+      {missions && missionSet(game.slug) ? (
         <MissionSheet
+          slug={game.slug}
+          lives={lives}
           onClose={() => setMissions(false)}
           onStart={(m, coords) => {
-            markEnteringGame(game.slug);
-            doors.close(() => {
-              setMissions(false);
-              router.push(
-                `/salihub/${game.slug}/play?mission=${m.n}&coords=${
-                  coords === true ? "1" : coords === false ? "0" : ""
-                }` as never,
-              );
+            // Air: load and unlock its flight sound inside this tap.
+            if (game.slug === "air") warmAirSound();
+            if (game.slug === "innards") warmInnardsSound();
+            go(() => {
+              markEnteringGame(game.slug);
+              doors.close(() => {
+                setMissions(false);
+                router.push(
+                  `/salihub/${game.slug}/play?mission=${m.n}&coords=${
+                    coords === true ? "1" : coords === false ? "0" : ""
+                  }` as never,
+                );
+              });
             });
           }}
         />
       ) : null}
+      <RotationVeil color="#FBF3E8" />
       <StartDoors
         slug={game.slug}
         accent={game.accent}

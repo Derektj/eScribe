@@ -23,6 +23,7 @@
 //   L8 Bumper cars + both mirrors lost by lap 20 (laps 18-20)
 //   L9 Final lap all-out (lap 21)
 
+import { go } from "@/src/games/salihub/nav";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "expo-router";
 import {
@@ -45,7 +46,8 @@ import Svg, {
 } from "react-native-svg";
 
 import { useMGC, type MGCControlState } from "@/src/games/mgc/console";
-import { useBeeps } from "@/src/games/space/beeps";
+import { haptic } from "@/src/games/space/haptics";
+import { f1Cue } from "./hud/f1-sound";
 import { LAND_LEVELS, landLevel, landThrottleFloor, isSegmentFinal, segmentFinalLap } from "./levels";
 import { recordRun } from "./highscores";
 import {
@@ -82,8 +84,38 @@ import {
   type TireKind,
 } from "./championship";
 import PitStopModal from "./pit-stop-modal";
+import { LandScene } from "./scenery";
+import {
+  gearFor,
+  kmhFor,
+  landEvent,
+  onLandAction,
+  publishLand,
+  readLandInput,
+  setLive,
+} from "./hud/bus";
 import StandingsOverlay from "./standings-overlay";
+import {
+  CAR_HW,
+  CAR_LEN,
+  LANES,
+  REL,
+  laneOf,
+  pipsFor,
+  resolveContact,
+  separateRivals,
+  type Body,
+  type Contact,
+} from "./physics";
+import type { SceneFx } from "./scenery";
 import { feel } from "@/src/games/salihub/feel";
+import {
+  MISSION_CLEARED,
+  type MissionProps,
+  useEntranceHold,
+  useMissionReport,
+  useMissionStart,
+} from "@/src/games/salihub/missions/engine";
 
 // ----------------------------------------------------------------- //
 // Tunables                                                          //
@@ -99,8 +131,9 @@ const BASE_LAP_SEC = 10;
 // Width of the track ribbon in normalised units.
 const TRACK_WIDTH = 0.72;
 // Collision radius between our car and a rival (in pixel space).
-const CAR_RADIUS = 18;
 const INVULN_SEC = 1.6;
+// Our row down the road, in the game's 0..1 depth (rear axle).
+const PLAYER_ROW = 0.7;
 
 // ----------------------------------------------------------------- //
 // Local types                                                       //
@@ -122,7 +155,60 @@ type Rival = {
   overtakeSide?: -1 | 1;
   overtakeThrottle?: number;
   overtakePlayerX?: number;
+  // ---- Solid-car model (see ./physics) ----
+  /** Own forward speed (0..1.25). Depth moves by the gap to ours. */
+  spd: number;
+  /** The pace it settles back to after a hit or a launch. */
+  base: number;
+  /** Sideways velocity from hits, decays. */
+  vx: number;
+  /** Lane x it is steering toward. */
+  tx: number;
+  /** ms when it may next think about a lane change. */
+  nextMoveMs: number;
+  /** Seconds left on the hit wobble. */
+  hitT: number;
+  /** 0..1 body damage (smoke past 0.5, spins out at 1). */
+  dmg: number;
+  /** Livery. */
+  accent: string;
+  num: number;
+  /** Has already made its one defensive move on us. */
+  blocked?: boolean;
+  /** True while braking (brake light on). */
+  braking?: boolean;
+  /** Lapped backmarker: passing it doesn't change position. */
+  lapped?: boolean;
+  /** Which side of us it is on for position counting. */
+  ahead: boolean;
+  /** Scripted attacker: steers into us until this time. */
+  attackUntil?: number;
+  attackRate?: number;
+  /** Closest sideways gap while passing us (near-miss bonus). */
+  minGap?: number;
+  touched?: boolean;
+  /** Spun out: slides off the road and stops counting. */
+  out?: boolean;
+  /** Coming up from behind to take a place. */
+  charging?: boolean;
 };
+
+// Team liveries for the field: body, accent.
+const LIVERIES: readonly [string, string][] = [
+  ["#D62828", "#F4F1EC"],
+  ["#1D4ED8", "#FACC15"],
+  ["#F97316", "#1C1C20"],
+  ["#FACC15", "#1D4ED8"],
+  ["#7C3AED", "#F4F1EC"],
+  ["#0E9F9A", "#F4F1EC"],
+  ["#E11D74", "#1C1C20"],
+  ["#F4F1EC", "#D62828"],
+  ["#0F172A", "#F97316"],
+  ["#65A30D", "#F4F1EC"],
+  ["#0284C7", "#F4F1EC"],
+];
+// Cars in a race, us included.
+const FIELD = 12;
 
 type ScriptedCrash = {
   id: number;
@@ -157,17 +243,41 @@ type GrudgeState = {
 // Component                                                         //
 // ----------------------------------------------------------------- //
 
-type Props = {
+type Props = MissionProps & {
   state: MGCControlState | null;
+  /** The Land console draws the HUD and owns the controls: hide the
+   *  in-game strip, view toggle and debug jump, start in the chase
+   *  camera, read wheel/pedals/boost from ./hud/bus and obey pause. */
+  externalHud?: boolean;
 };
 
-export default function LandCanvas({ state }: Props) {
+
+const LAND_WIN = (r: string) => r.startsWith("Chequered flag");
+
+export default function LandCanvas({
+  state,
+  mission,
+  onMissionEnd,
+  externalHud = false,
+}: Props) {
+  // Mission mode: one round of three levels (see salihub/missions).
+  const [round] = useState(mission);
   const mgc = useMGC();
+  // Hold the run still while the entrance countdown shows.
+  const entranceHold = useEntranceHold();
   // QA fix: mgc context value changes identity on every level /
   // throttle / bank change; keep it in a ref so resetRun is stable.
   const mgcRef = useRef(mgc);
   mgcRef.current = mgc;
-  const beeps = useBeeps();
+  // Race beeps go through Land's sound (so Pause mute/volume and the
+  // Games switch apply); warnings keep their haptic pulse.
+  const [beeps] = useState(() => ({
+    play: (name: "alert" | "warn" | "chime" | "launch") => {
+      f1Cue(name);
+      if (name === "warn") haptic("warn");
+      else if (name === "alert") haptic("medium");
+    },
+  }));
   const engine = useEngineAudio();
 
   // Measure play surface
@@ -221,6 +331,26 @@ export default function LandCanvas({ state }: Props) {
   const nextRivalIdRef = useRef(0);
   const invulnUntilRef = useRef(0);
 
+  // Solid cars: our sideways bounce, car damage, camera shake and the
+  // little effects (sparks, "+50" pops) the scene draws.
+  const carVxRef = useRef(0);
+  const steerVelRef = useRef(0);
+  const camRef = useRef(0.5);
+  const damageRef = useRef(0);
+  const damageWarnRef = useRef(0);
+  const lastContactMsRef = useRef<Map<number, number>>(new Map());
+  const cleanSinceRef = useRef(0);
+  const lastDamageMsRef = useRef(0);
+  const shakeRef = useRef(0);
+  const bounceRef = useRef(0);
+  const impactRef = useRef(0);
+  const slipRef = useRef(0);
+  const fxRef = useRef<SceneFx[]>([]);
+  const posRef = useRef(FIELD);
+  const l10FinishPosRef = useRef(FIELD);
+  const overtakesRef = useRef(0);
+  const liveryRef = useRef(0);
+
   // Airborne for L4 water jumps — ramps up when crossing the water
   // spot at speed, lifts the player's car visual up + sideways drift.
   const airborneRef = useRef(0); // 0..1
@@ -238,6 +368,8 @@ export default function LandCanvas({ state }: Props) {
     label: string;
     onFail: () => void;
     onSuccess: () => void;
+    /** Cars whose contact fails the attack. */
+    attackerIds?: number[];
   };
   const dodgeRef = useRef<DodgeEvent | null>(null);
   const DODGE_SEC = 1.6;
@@ -348,7 +480,22 @@ export default function LandCanvas({ state }: Props) {
 
   // UI state (re-render driver)
   const [, setTick] = useState(0);
-  const [exteriorView, setExteriorView] = useState(false);
+  const [exteriorView, setExteriorView] = useState(externalHud);
+  const exteriorRef = useRef(externalHud);
+  exteriorRef.current = exteriorView;
+  // Console HUD: pedal-driven throttle, gearbox, kerb + telemetry.
+  const pedalRef = useRef(0);
+  const gearRef = useRef(0);
+  const lastShiftRef = useRef(0);
+  const brakeStillRef = useRef(0);
+  const onKerbRef = useRef(false);
+  const lastPublishRef = useRef(0);
+  useEffect(() => {
+    if (!externalHud) return;
+    return onLandAction((a) => {
+      if (a === "camera") setExteriorView((v) => !v);
+    });
+  }, [externalHud]);
   const [brief, setBrief] = useState<string | null>(null);
   const [warning, setWarning] = useState<string | null>(null);
   const [, setFloorStuck] = useState(false);
@@ -392,6 +539,20 @@ export default function LandCanvas({ state }: Props) {
     rivalsRef.current = [];
     nextRivalIdRef.current = 0;
     invulnUntilRef.current = 0;
+    carVxRef.current = 0;
+    steerVelRef.current = 0;
+    camRef.current = 0.5;
+    damageRef.current = 0;
+    damageWarnRef.current = 0;
+    lastContactMsRef.current = new Map();
+    cleanSinceRef.current = 0;
+    shakeRef.current = 0;
+    bounceRef.current = 0;
+    impactRef.current = 0;
+    slipRef.current = 0;
+    fxRef.current = [];
+    posRef.current = FIELD;
+    overtakesRef.current = 0;
     airborneRef.current = 0;
     dodgeRef.current = null;
     lightsStartedAtRef.current = null;
@@ -463,9 +624,13 @@ export default function LandCanvas({ state }: Props) {
     setRecap(null);
     setLightsStage(0);
     lightsStageRef.current = 0;
+    pedalRef.current = 0;
+    gearRef.current = 0;
+    brakeStillRef.current = 0;
     mgcRef.current.setHud({ score: 0, lives: 3 });
     mgcRef.current.setLevel(1);
-  }, [setLightsStage, engine]);
+    if (externalHud) publishLand({ over: false, damage: 0 });
+  }, [setLightsStage, engine, externalHud]);
 
   useEffect(() => {
     resetRun();
@@ -509,6 +674,7 @@ export default function LandCanvas({ state }: Props) {
     async (reason: string) => {
       if (gameOverReason) return;
       gameOverReasonRef.current = reason;
+      if (externalHud) publishLand({ over: true });
       setGameOverReason(reason);
       setWarning(null);
       // iter 63 fix: cut the blind-race stereo drone immediately on
@@ -577,7 +743,8 @@ export default function LandCanvas({ state }: Props) {
       const dtMs = Math.min(64, t - last);
       const dt = dtMs / 1000;
       lastTimeRef.current = t;
-      if (!gameOverReason && !briefingPendingRef.current) tickGame(dt);
+      const held = externalHud && !!stateRef.current?.paused;
+      if (!gameOverReason && !entranceHold.current && !briefingPendingRef.current && !held) tickGame(dt);
       setTick((n) => (n + 1) % 1_000_000);
       rafRef.current = requestAnimationFrame(loop);
     };
@@ -592,8 +759,8 @@ export default function LandCanvas({ state }: Props) {
   const tickGame = (dt: number) => {
     const n = levelRef.current;
     const spec = landLevel(n);
-    const s = stateRef.current;
-    if (!s) return;
+    const raw = stateRef.current;
+    if (!raw) return;
 
     // L12 pit-stop modal gate — if the pit UI is open, freeze every
     // simulation subsystem (rivals, laps, score, collisions) until
@@ -611,6 +778,21 @@ export default function LandCanvas({ state }: Props) {
     const inLights = n === 2 && lightsStageRef.current < 3;
     const noFloor = inPrep || inLights;
     const floor = landThrottleFloor(n);
+    // Console HUD: the Gas pedal winds the throttle up while held;
+    // lifting (or braking) lets it fall back to the level's floor,
+    // never below it once the race is on (the MGC floor rule).
+    const inp = externalHud ? readLandInput() : null;
+    let s = raw;
+    if (inp) {
+      const floorNow = noFloor ? 0 : floor;
+      let p = pedalRef.current;
+      if (inp.gas && !inp.brake) p = Math.min(1, p + dt * 1.1);
+      else if (inp.brake) p -= dt * 2.6;
+      else p -= dt * 0.7;
+      p = Math.max(floorNow, p);
+      pedalRef.current = p;
+      s = { ...raw, bank: inp.steer, throttle: p };
+    }
     let effectiveThrottle = s.throttle;
     if (!noFloor && effectiveThrottle < floor) {
       effectiveThrottle = floor;
@@ -626,19 +808,115 @@ export default function LandCanvas({ state }: Props) {
     }
 
     // Smooth speed toward target
-    const targetSpeed = inLights ? 0 : effectiveThrottle;
-    speedRef.current += (targetSpeed - speedRef.current) * dt * 1.8;
+    // Prep lane is a slow roll to the grid, not a sprint.
+    let targetSpeed = inLights ? 0 : inPrep ? Math.min(0.4, effectiveThrottle) : effectiveThrottle;
+    let response = 1.8;
+    if (inp) {
+      // Boost: ERS deploy, a short burst past full throttle.
+      if (inp.boost && !inLights) {
+        targetSpeed += 0.25;
+        response = 2.6;
+      }
+      if (inp.brake) {
+        response = 4;
+        // Held at a standstill before the race: reverse gear.
+        if (noFloor && !inLights && Math.abs(speedRef.current) < 0.03) {
+          brakeStillRef.current += dt;
+        }
+        if (noFloor && !inLights && brakeStillRef.current > 0.35) {
+          targetSpeed = -0.12;
+          response = 1.4;
+        }
+      } else {
+        brakeStillRef.current = 0;
+        // Rolling backwards: the gas pedal brings it back first.
+        if (speedRef.current < 0) response = 3;
+      }
+    }
+    // Damage costs top speed (up to a fifth on a wrecked car);
+    // tucking into a car's slipstream gives a little back.
+    if (targetSpeed > 0) {
+      targetSpeed *= 1 - 0.2 * damageRef.current;
+      targetSpeed += 0.1 * slipRef.current;
+    }
+    speedRef.current += (targetSpeed - speedRef.current) * dt * response;
     rpmRef.current = Math.max(
       0,
-      Math.min(1, speedRef.current * 0.9 + Math.abs(s.bank) * 0.1),
+      Math.min(1, Math.abs(speedRef.current) * 0.9 + Math.abs(s.bank) * 0.1),
     );
 
     // Steering — bank nudges carX, scaled by current tire grip
     // (L12 Championship). At default grip=1.0 behaviour is unchanged.
-    carXRef.current = Math.max(
-      0.08,
-      Math.min(0.92, carXRef.current + s.bank * 0.9 * steerGripRef.current * dt),
-    );
+    // With the console wheel a car that is barely rolling turns less.
+    const roll = inp
+      ? 0.35 + 0.65 * Math.min(1, Math.abs(speedRef.current) / 0.4)
+      : 1;
+    // Steering moves the car directly; hits add a sideways velocity
+    // on top that bleeds away, so a bump throws the car and it
+    // settles. A badly damaged car wanders a little.
+    // The car eases into a turn instead of snapping sideways, so
+    // wheel and tilt input both feel smooth (about 0.1 s to build).
+    const steerTarget = s.bank * 0.9 * steerGripRef.current * roll;
+    const steerVel =
+      steerVelRef.current + (steerTarget - steerVelRef.current) * (1 - Math.exp(-10 * dt));
+    steerVelRef.current = steerVel;
+    const wobble =
+      damageRef.current > 0.5 && Math.abs(speedRef.current) > 0.2
+        ? Math.sin(ts() / 260) * 0.05 * (damageRef.current - 0.5)
+        : 0;
+    let nx = carXRef.current + (steerVel + carVxRef.current + wobble) * dt;
+    if (nx < 0.08 || nx > 0.92) {
+      // The barrier: bounce back a little and scrub some speed.
+      if (Math.abs(carVxRef.current) > 0.25) {
+        carVxRef.current = -carVxRef.current * 0.4;
+        shakeRef.current = Math.max(shakeRef.current, 0.35);
+        speedRef.current *= 0.97;
+        if (externalHud) landEvent("kerb");
+      } else {
+        carVxRef.current = 0;
+      }
+      nx = Math.max(0.08, Math.min(0.92, nx));
+    }
+    carXRef.current = nx;
+    // Chase camera: follows the car across the road with a little lag,
+    // so the car stays near the middle and the road slides under it.
+    const camWant = 0.5 + (nx - 0.5) * 0.7;
+    camRef.current += (camWant - camRef.current) * (1 - Math.exp(-5 * dt));
+    carVxRef.current *= Math.exp(-4.5 * dt);
+    if (Math.abs(carVxRef.current) < 0.002) carVxRef.current = 0;
+    // Effects settle.
+    shakeRef.current = Math.max(0, shakeRef.current - dt * 2.2);
+    bounceRef.current = Math.max(0, bounceRef.current - dt * 2.4);
+    impactRef.current = Math.max(0, impactRef.current - dt * 3);
+    if (fxRef.current.length) {
+      fxRef.current = fxRef.current
+        .map((f) => ({ ...f, t: f.t + dt }))
+        .filter((f) => f.t < (f.kind === "pop" ? 1.2 : 0.7));
+    }
+    // Clean driving slowly patches the car up (crew radio fix).
+    if (damageRef.current > 0 && ts() - cleanSinceRef.current > 4000) {
+      damageRef.current = Math.max(0, damageRef.current - dt * 0.02);
+    }
+    if (inp) {
+      // Gearbox (sound, shift lights, haptics). A shift needs 160 ms
+      // since the last one, so speed hovering at an edge can't chatter.
+      const g = gearFor(speedRef.current);
+      const now = ts();
+      if (g.gear !== gearRef.current && now - lastShiftRef.current > 160) {
+        const up = g.gear > gearRef.current;
+        if (g.gear > 1 && up) landEvent("upshift");
+        else if (!up && g.gear >= 1) landEvent("downshift");
+        gearRef.current = g.gear;
+        lastShiftRef.current = now;
+      }
+      setLive(speedRef.current, g.rpm, gearRef.current);
+      // Kerb: one bump each time the car rides onto the edge.
+      const onKerb = carXRef.current <= 0.085 || carXRef.current >= 0.915;
+      if (onKerb && !onKerbRef.current && Math.abs(speedRef.current) > 0.1) {
+        landEvent("kerb");
+      }
+      onKerbRef.current = onKerb;
+    }
 
     // Track scroll proportional to speed. One lap = BASE_LAP_SEC
     // scaled by (1 / max(0.3, speed)).
@@ -693,9 +971,17 @@ export default function LandCanvas({ state }: Props) {
     stepRivals(dt);
     stepCrashes(dt);
     stepDodge(s);
-    if (ts() > invulnUntilRef.current) {
-      checkCollisions();
-    }
+    // Cars are solid all the time (no ghosting after a hit).
+    checkCollisions();
+    // Slipstream: tucked in a car-length or three behind someone.
+    const tow = rivalsRef.current.some(
+      (r) =>
+        !r.out &&
+        Math.abs(r.x - carXRef.current) < 0.1 &&
+        PLAYER_ROW - r.y > CAR_LEN + 0.01 &&
+        PLAYER_ROW - r.y < 0.32,
+    );
+    slipRef.current = Math.max(0, Math.min(1, slipRef.current + (tow ? dt * 1.2 : -dt * 1.6)));
 
     // If the collision just killed the player, stop advancing this
     // tick — otherwise the level can tick over behind the game-over
@@ -704,7 +990,7 @@ export default function LandCanvas({ state }: Props) {
     if (gameOverReasonRef.current) {
       mgc.setHud({
         score: Math.max(0, Math.round(scoreRef.current)),
-        lives: livesRef.current,
+        lives: pipsFor(damageRef.current),
       });
       return;
     }
@@ -732,11 +1018,15 @@ export default function LandCanvas({ state }: Props) {
     if (isSegmentFinal(n) && lapRef.current >= segLast && !gameOverReason) {
       mgc.setHud({
         score: Math.max(0, Math.round(scoreRef.current)),
-        lives: livesRef.current,
+        lives: pipsFor(damageRef.current),
       });
+      // Finishing position pays: +100 for every place above last.
+      const fpos = posRef.current;
+      if (n <= 10) scoreRef.current += (FIELD - fpos) * 100;
+      if (n === 10) l10FinishPosRef.current = fpos;
       const finishMsg =
         n === 10
-          ? "Chequered flag. Blind race survived."
+          ? `Chequered flag. Blind race survived in P${fpos}.`
           : n === 11
             ? "Chequered flag. Grudge broken."
             : n === 12
@@ -758,7 +1048,9 @@ export default function LandCanvas({ state }: Props) {
                   }
                   return `Chequered flag. P${playerPos} · +${playerPts} pts · ${playerTotal} total. ${champ.name} takes the title.`;
                 })()
-              : "Chequered flag. You finished the race.";
+              : fpos === 1
+                ? "Chequered flag. You WON the race!"
+                : `Chequered flag. You finished P${fpos} of ${FIELD}.`;
       void triggerGameOver(finishMsg);
       return;
     }
@@ -774,9 +1066,66 @@ export default function LandCanvas({ state }: Props) {
       }
     }
 
+    if (inp) publishTelemetry(n, spec, inPrep, inLights);
+
     mgc.setHud({
       score: Math.max(0, Math.round(scoreRef.current)),
-      lives: livesRef.current,
+      lives: pipsFor(damageRef.current),
+    });
+  };
+
+  // Console HUD readouts, about ten times a second.
+  const publishTelemetry = (
+    n: number,
+    spec: ReturnType<typeof landLevel>,
+    inPrep: boolean,
+    inLights: boolean,
+  ) => {
+    const now = ts();
+    if (now - lastPublishRef.current < 100) return;
+    lastPublishRef.current = now;
+    const segTotal = segmentFinalLap(n);
+    const raceLaps = Math.min(segTotal, lapRef.current + lapAccumRef.current);
+    const prevEnd =
+      n <= 2 || spec.startsNewRace ? 0 : landLevel(n - 1).endLap;
+    let line = "Reach the checkpoint";
+    let dist: number | null = null;
+    let secs: number | null = null;
+    let progress = 0;
+    if (inPrep) {
+      line = "Roll to the grid";
+      secs = Math.max(0, Math.ceil(PREP_SEC - levelElapsedRef.current));
+      progress = levelElapsedRef.current / PREP_SEC;
+    } else if (n === 2) {
+      line = inLights ? "Lights out. Hold for green" : "Green. Go, go, go";
+      progress = lightsStageRef.current / 3;
+    } else {
+      // The goal, in one line: where we are and what to do next.
+      const p = posRef.current;
+      line =
+        n === 11
+          ? "Duel · survive the Grudge"
+          : n === 12
+            ? `Title race · P${livePositionsRef.current.PLAYER ?? 1} of 4`
+            : p > 1
+              ? `P${p} · overtake for P${p - 1}`
+              : "P1 · hold off the pack";
+      progress = (raceLaps - prevEnd) / Math.max(1, spec.endLap - prevEnd);
+    }
+    publishLand({
+      line,
+      dist,
+      secs,
+      lap: inPrep || inLights ? "" : `LAP ${Math.min(segTotal, lapRef.current + 1)} / ${segTotal}`,
+      progress: Math.max(0, Math.min(1, progress)),
+      kmh: kmhFor(speedRef.current),
+      fuel: n <= 1 ? 1 : 1 - 0.92 * Math.max(0, Math.min(1, raceLaps / segTotal)),
+      gear: gearRef.current,
+      reversing: speedRef.current < -0.01,
+      boostable: !inLights,
+      cockpit: !exteriorRef.current,
+      pos: n >= 2 && n <= 10 ? `P${posRef.current} / ${FIELD}` : "",
+      damage: Math.round(damageRef.current * 50) / 50,
     });
   };
 
@@ -825,6 +1174,7 @@ export default function LandCanvas({ state }: Props) {
       st.lapsInLevel += 1;
     });
     beeps.play("chime");
+    if (externalHud) landEvent("lap");
   };
 
   // ---- Level-specific scripted events ----
@@ -839,19 +1189,40 @@ export default function LandCanvas({ state }: Props) {
         // Prep lane: no rivals, just the AI zigzag hint via the
         // brief banner. Spawn a sparse rival-car silhouette far
         // down the road so the writer sees the grid filling up.
-        maybeSpawnRival(0.12, "#94A3B8", false, dt);
         break;
       }
       case 2: {
         // Lights sequence
         if (lightsStartedAtRef.current === null) {
           lightsStartedAtRef.current = levelElapsedRef.current;
+          // The grid: seven cars lined up ahead of us in two columns.
+          // We start P8 and race them off the line.
+          rivalsRef.current = [];
+          const rows = [0.58, 0.49, 0.41, 0.33, 0.26, 0.2, 0.15];
+          rows.forEach((y, i) => {
+            const r = makeRival({
+              x: i % 2 === 0 ? 0.33 : 0.67,
+              y,
+              spd: 0,
+              aggressive: i < 3,
+              ahead: true,
+            });
+            r.base = 0;
+            r.nextMoveMs = ts() + 5000 + i * 600;
+            rivalsRef.current.push(r);
+          });
+          posRef.current = rows.length + 1;
         }
         const t = levelElapsedRef.current - (lightsStartedAtRef.current ?? 0);
         const stage: 0 | 1 | 2 | 3 = t < 1 ? 1 : t < 2 ? 2 : t < LIGHTS_SEC ? 2 : 3;
         if (stage === 3 && lightsStageRef.current < 3) {
           setLightsStage(3);
+          // Lights out: the grid launches, front cars a touch quicker.
+          rivalsRef.current.forEach((r, i) => {
+            r.base = 0.68 - i * 0.02 - Math.random() * 0.08;
+          });
           beeps.play("launch");
+          if (externalHud) landEvent("green");
           setBrief("GREEN — GO!");
           // Race clock starts the instant the lights go green so the
           // total race time is meaningful even if the writer wipes
@@ -862,15 +1233,16 @@ export default function LandCanvas({ state }: Props) {
           setTimeout(() => setBrief(null), 1800);
         } else if (stage !== lightsStageRef.current) {
           setLightsStage(stage);
+          if (externalHud) landEvent("red");
         }
         break;
       }
       case 3: {
-        maybeSpawnRival(0.2, "#64748B", false, dt);
+        maybeSpawnRival(0.5, "#64748B", false, dt);
         break;
       }
       case 4: {
-        maybeSpawnRival(0.3, "#64748B", false, dt);
+        maybeSpawnRival(0.6, "#64748B", false, dt);
         // Airborne over water — within the water band (y around
         // 0.45..0.55) at speed, the car lifts off visually.
         // trackScroll modulates where the water appears on screen.
@@ -898,11 +1270,11 @@ export default function LandCanvas({ state }: Props) {
         break;
       }
       case 5: {
-        maybeSpawnRival(0.5, "#B91C1C", true, dt);
+        maybeSpawnRival(0.75, "#B91C1C", true, dt);
         break;
       }
       case 6: {
-        maybeSpawnRival(0.6, "#B91C1C", true, dt);
+        maybeSpawnRival(0.8, "#B91C1C", true, dt);
         // Push-off attempts on lap 12 + 13, explosion visual on 14
         if (
           (lapRef.current === 12 || lapRef.current === 13) &&
@@ -912,36 +1284,24 @@ export default function LandCanvas({ state }: Props) {
           setWarning("BULLY PUSHING! Steer away OR brake!");
           beeps.play("warn");
           const fromSide: "left" | "right" = carXRef.current < 0.5 ? "right" : "left";
-          const rivalX = fromSide === "right" ? 0.75 : 0.25;
-          const rival: Rival = {
-            id: nextRivalIdRef.current++,
-            x: rivalX,
-            y: 0.72,
-            vy: 0.05,
-            color: "#991B1B",
-            aggressive: true,
-          };
-          rivalsRef.current.push(rival);
-          const initialBank = _s.bank;
-          const initialThrottle = _s.throttle;
-          const thisRivalId = rival.id;
+          const until = ts() + dodgeWindowMs();
+          const bully = spawnAttacker(fromSide === "right" ? 1 : -1, 0.11, until);
           dodgeRef.current = {
             id: nextRivalIdRef.current++,
             startedAt: ts(),
-            expiresAt: ts() + dodgeWindowMs(),
+            expiresAt: until,
             fromSide,
-            initialBank,
-            initialThrottle,
+            initialBank: _s.bank,
+            initialThrottle: _s.throttle,
             label: mirrorAdjustActive() ? "BLIND · PUSH-OFF" : "PUSH-OFF",
+            attackerIds: [bully.id],
             onFail: () => {
-              hitPlayer(`L6 lap ${Math.max(1, lapRef.current)} — pushed off the banking.`);
+              setWarning(`SHOVED ON THE BANKING · LAP ${Math.max(1, lapRef.current)}`);
             },
             onSuccess: () => {
               scoreRef.current += 60;
               setBrief("Dodged the shove 👊");
               setTimeout(() => setBrief(null), 1500);
-              // Remove the attacking rival
-              rivalsRef.current = rivalsRef.current.filter((x) => x.id !== thisRivalId);
             },
           };
         }
@@ -963,7 +1323,7 @@ export default function LandCanvas({ state }: Props) {
         break;
       }
       case 7: {
-        maybeSpawnRival(0.7, "#B91C1C", true, dt);
+        maybeSpawnRival(0.85, "#B91C1C", true, dt);
         if (lapRef.current === 15 && mirrorLeftRef.current && mirrorRightRef.current) {
           mirrorLeftRef.current = false;
           mirrorAdjustUntilLapRef.current = lapRef.current + 2;
@@ -979,62 +1339,39 @@ export default function LandCanvas({ state }: Props) {
           !l7BoxAttemptsRef.current.has(lapRef.current)
         ) {
           l7BoxAttemptsRef.current.add(lapRef.current);
-          setWarning("BOX-IN! Accel or brake — don't hold!");
+          setWarning("BOX-IN! Brake or boost out — don't hold!");
           beeps.play("warn");
-          // two rivals from opposite sides
-          const leftR: Rival = {
-            id: nextRivalIdRef.current++,
-            x: 0.2,
-            y: 0.7,
-            vy: 0.06,
-            color: "#991B1B",
-            aggressive: true,
-          };
-          const rightR: Rival = {
-            id: nextRivalIdRef.current++,
-            x: 0.8,
-            y: 0.7,
-            vy: 0.06,
-            color: "#991B1B",
-            aggressive: true,
-          };
-          rivalsRef.current.push(leftR, rightR);
+          // Two rivals close in from both sides. Braking or boosting
+          // takes us out of the squeeze; holding the line doesn't.
+          const until = ts() + dodgeWindowMs();
+          const leftR = spawnAttacker(-1, 0.085, until);
+          const rightR = spawnAttacker(1, 0.085, until);
+          if (Math.abs(leftR.x - rightR.x) < 0.2) {
+            // Against a wall: the second one sits in front instead.
+            rightR.x = carXRef.current;
+            rightR.y = PLAYER_ROW - 0.3;
+            rightR.ahead = true;
+            rightR.spd = rightR.base = speedRef.current * 0.8;
+            rightR.attackUntil = undefined;
+          }
           const leftId = leftR.id;
           const rightId = rightR.id;
           dodgeRef.current = {
             id: nextRivalIdRef.current++,
             startedAt: ts(),
-            expiresAt: ts() + dodgeWindowMs(),
+            expiresAt: until,
             fromSide: "left",
             initialBank: _s.bank,
             initialThrottle: _s.throttle,
             label: mirrorAdjustActive() ? "BLIND · BOX-IN" : "BOX-IN",
+            attackerIds: [leftId, rightId],
             onFail: () => {
-              hitPlayer(`L7 lap ${Math.max(1, lapRef.current)} — boxed in and crashed.`);
+              setWarning(`SQUEEZED · LAP ${Math.max(1, lapRef.current)}`);
             },
             onSuccess: () => {
               scoreRef.current += 80;
-              setBrief("You slipped between them!");
+              setBrief("You slipped out of the box!");
               setTimeout(() => setBrief(null), 1500);
-              rivalsRef.current = rivalsRef.current.filter(
-                (x) => x.id !== leftId && x.id !== rightId,
-              );
-              // On lap 17 dodge success, show the two of them crash
-              // into each other.
-              if (lapRef.current === 17) {
-                crashesRef.current.push({
-                  id: nextRivalIdRef.current++,
-                  x: 0.3,
-                  y: 0.35,
-                  t: 0,
-                });
-                crashesRef.current.push({
-                  id: nextRivalIdRef.current++,
-                  x: 0.65,
-                  y: 0.35,
-                  t: 0,
-                });
-              }
             },
           };
         }
@@ -1058,7 +1395,7 @@ export default function LandCanvas({ state }: Props) {
         break;
       }
       case 8: {
-        maybeSpawnRival(0.85, "#7F1D1D", true, dt);
+        maybeSpawnRival(0.95, "#7F1D1D", true, dt);
         if (lapRef.current === 19 && mirrorLeftRef.current) {
           mirrorLeftRef.current = false;
           mirrorAdjustUntilLapRef.current = lapRef.current + 2;
@@ -1075,18 +1412,40 @@ export default function LandCanvas({ state }: Props) {
             detail: "L8 lap 20",
           });
         }
-        // Occasional bumper-car nudge — shove car sideways
-        if (!l8BumpsRef.current.has(lapRef.current) && Math.random() < dt * 0.6) {
+        // Bumper cars: once a lap a rival swings in from the side.
+        // Steer away or change pace to avoid the shunt.
+        if (
+          !dodgeRef.current &&
+          !l8BumpsRef.current.has(lapRef.current) &&
+          Math.random() < dt * 0.6
+        ) {
           l8BumpsRef.current.add(lapRef.current);
-          const shove = (Math.random() < 0.5 ? -1 : 1) * 0.08;
-          carXRef.current = Math.max(0.1, Math.min(0.9, carXRef.current + shove));
-          setWarning("BUMPED!");
+          const side: -1 | 1 = carXRef.current < 0.5 ? 1 : -1;
+          const until = ts() + dodgeWindowMs();
+          const bumper = spawnAttacker(side, 0.13, until);
+          setWarning(side > 0 ? "BUMPER CAR · RIGHT!" : "BUMPER CAR · LEFT!");
           beeps.play("warn");
+          dodgeRef.current = {
+            id: nextRivalIdRef.current++,
+            startedAt: ts(),
+            expiresAt: until,
+            fromSide: side > 0 ? "right" : "left",
+            initialBank: _s.bank,
+            initialThrottle: _s.throttle,
+            label: "BUMPER",
+            attackerIds: [bumper.id],
+            onFail: () => setWarning("BUMPED!"),
+            onSuccess: () => {
+              scoreRef.current += 50;
+              setBrief("Bumper dodged");
+              setTimeout(() => setBrief(null), 1200);
+            },
+          };
         }
         break;
       }
       case 9: {
-        maybeSpawnRival(1.0, "#450A0A", true, dt);
+        maybeSpawnRival(1.1, "#450A0A", true, dt);
         break;
       }
       case 10: {
@@ -1097,7 +1456,7 @@ export default function LandCanvas({ state }: Props) {
         // when a rival is spawned; here there IS no mirror). The
         // player relies on the proximity arc + stereo engine audio
         // + delayed pit-radio warnings to survive.
-        maybeSpawnRival(spec.sprites?.rival ?? 1.4, "#7C3AED", true, dt);
+        maybeSpawnRival(Math.min(1.0, spec.sprites?.rival ?? 1.0), "#7C3AED", true, dt);
 
         // Start the stereo engine drone if it isn't already playing,
         // and push a (nearest-angle, nearest-nearness) tuple to it
@@ -1216,7 +1575,7 @@ export default function LandCanvas({ state }: Props) {
           if (ramRoll) {
             g.tactic = "TAIL_RAM";
             g.targetX = carXRef.current;
-            g.tacticDurationMs = 2200;
+            g.tacticDurationMs = 3200;
           } else if (Math.random() < 0.18) {
             g.tactic = "RECOVER";
             g.targetX = 0.5;
@@ -1228,7 +1587,7 @@ export default function LandCanvas({ state }: Props) {
             // ~13px, well inside CAR_RADIUS * 1.7 = 30.6px). Previous
             // 0.07 left a 30.9px gap and the dive never connected.
             g.targetX = mirroredSide === -1 ? carXRef.current - 0.03 : carXRef.current + 0.03;
-            g.tacticDurationMs = 2500;
+            g.tacticDurationMs = 2800;
           }
           g.tacticStartedMs = nowG;
           // Radio echo of the grudge's memory-picked move. Keeps the
@@ -1250,71 +1609,68 @@ export default function LandCanvas({ state }: Props) {
         //   TAIL_RAM — grudge slams toward player's x from behind
         //     (y approaches 1 fast).
         //   RECOVER — grudge drops back (y toward 0.3) and resets.
-        const toTarget = g.targetX - g.x;
-        g.x += Math.sign(toTarget) * Math.min(Math.abs(toTarget), 0.8 * dt);
+        // With solid cars the attacks are real moves: a dive first
+        // pulls alongside with a gap, then chops across into our door;
+        // a tail ram drops back past us in another lane, then lines up
+        // behind and shoves. Each telegraphs before it lands.
+        const px = carXRef.current;
+        const sideOf = g.tactic === "LEFT_DIVE" ? -1 : 1;
+        let aimX = g.targetX;
+        let aimY = 0.28;
+        let latRate = 0.45;
         if (g.tactic === "LEFT_DIVE" || g.tactic === "RIGHT_DIVE") {
-          // Push the Grudge forward into the player's depth band so
-          // its dive lines up with the player's y (0.70). Target the
-          // player's y exactly so a non-steering player gets clipped
-          // mid-dive.
-          g.vy = (0.70 - g.y) * 1.3;
+          aimY = PLAYER_ROW;
+          const alongside = Math.abs(g.y - PLAYER_ROW) < 0.06;
+          aimX = px + sideOf * (alongside ? 0.12 : 0.3);
+          latRate = alongside ? 0.4 : 0.7;
         } else if (g.tactic === "TAIL_RAM") {
-          g.vy = (0.95 - g.y) * 1.6;
-        } else {
-          g.vy = (0.28 - g.y) * 1.0;
+          const behind = g.y > PLAYER_ROW + 0.14;
+          aimY = behind ? PLAYER_ROW + 0.02 : 1.0;
+          aimX = behind ? px : px + (g.x < px ? -0.3 : 0.3);
+          latRate = behind ? 0.35 : 0.7;
         }
+        aimX = Math.max(0.12, Math.min(0.88, aimX));
+        const toTarget = aimX - g.x;
+        g.x += Math.sign(toTarget) * Math.min(Math.abs(toTarget), latRate * dt);
+        g.vy = (aimY - g.y) * (g.tactic === "RECOVER" ? 1.0 : 1.4);
         g.y = Math.max(0.05, Math.min(0.98, g.y + g.vy * dt));
 
-        // Collision test — Grudge is a persistent entity; a hit does
-        // NOT consume a life, it adds +0.28 player damage and bumps
-        // the car sideways. If damage reaches 1.0 → DNF.
-        if (nowG > invulnUntilRef.current) {
-          const b = boxRef.current;
-          const px = carXRef.current * b.w;
-          const py = b.h * 0.7;
-          const gx = g.x * b.w;
-          const gy = g.y * b.h;
-          if (
-            gy > b.h * 0.6 &&
-            gy < b.h * 0.85 &&
-            Math.hypot(gx - px, gy - py) < CAR_RADIUS * 1.7
-          ) {
-            // Clip
-            g.playerDamage = Math.min(1, g.playerDamage + 0.28);
-            g.impactFlashMs = 350;
-            // Bump player laterally away from grudge
-            const bump = (carXRef.current - g.x) >= 0 ? 0.09 : -0.09;
-            carXRef.current = Math.max(0.1, Math.min(0.9, carXRef.current + bump));
-            // Grudge also recoils
-            g.y = 0.35;
-            g.tactic = "RECOVER";
-            g.tacticStartedMs = nowG;
-            g.tacticDurationMs = 1500;
-            g.targetX = 0.5;
-            invulnUntilRef.current = nowG + 900;
-            beeps.play("warn");
-            setWarning("GRUDGE HIT — DAMAGE +28%");
-            // Update damage tier (drives cockpit cracks + smoke).
-            // Thresholds 0.25 / 0.5 / 1.0 so the FIRST hit (+0.28) already
-            // registers as tier 1 (hairline cracks) and the engine starts
-            // smoking at tier 2 (0.5, i.e. the second hit at 0.56) — well
-            // before the DNF frame at 1.0.
-            const tierN =
-              g.playerDamage >= 1
-                ? 3
-                : g.playerDamage >= 0.5
-                  ? 2
-                  : g.playerDamage >= 0.25
-                    ? 1
-                    : 0;
-            if (tierN !== damageTierRef.current) {
-              damageTierRef.current = tierN as 0 | 1 | 2 | 3;
-              setDamageTier(tierN as 0 | 1 | 2 | 3);
-            }
-            // DNF at full damage — mechanical failure, not lives.
-            if (g.playerDamage >= 1) {
-              void triggerGameOver("DNF — mechanical failure. Grudge wins.");
-              return;
+        // Contact — the Grudge is a solid car like the rest: the two
+        // cars bounce apart, we take damage (shared with every other
+        // hit), and it backs off to plan its next move.
+        if (airborneRef.current <= 0.6) {
+          const me = speedRef.current;
+          const pb: Body = {
+            x: carXRef.current,
+            y: PLAYER_ROW,
+            spd: me,
+            vx: steerVelRef.current + carVxRef.current,
+          };
+          const gb: Body = { x: g.x, y: g.y, spd: me - g.vy / REL, vx: 0 };
+          const c = resolveContact(pb, gb);
+          if (c) {
+            carXRef.current = Math.max(0.08, Math.min(0.92, pb.x));
+            speedRef.current = pb.spd;
+            carVxRef.current = Math.max(-1.6, Math.min(1.6, pb.vx - steerVelRef.current));
+            g.x = Math.max(0.1, Math.min(0.9, gb.x));
+            g.y = gb.y;
+            fxRef.current.push({ id: nextRivalIdRef.current++, kind: "spark", x: c.x, y: c.y, t: 0 });
+            if (nowG > invulnUntilRef.current) {
+              invulnUntilRef.current = nowG + 450;
+              g.impactFlashMs = 350;
+              g.tactic = "RECOVER";
+              g.tacticStartedMs = nowG;
+              g.tacticDurationMs = 1500;
+              g.targetX = 0.5;
+              shakeRef.current = Math.max(shakeRef.current, 0.5 + c.severity * 0.7);
+              bounceRef.current = Math.max(bounceRef.current, 0.6 + c.severity * 0.4);
+              impactRef.current = Math.max(impactRef.current, c.severity);
+              if (externalHud) landEvent(c.severity > 0.45 ? "crash" : "bump");
+              f1Cue(c.severity > 0.45 ? "crash" : "bump");
+              const amt = 0.06 + c.severity * 0.12;
+              setWarning(`GRUDGE HIT — DAMAGE +${Math.round(amt * 100)}%`);
+              applyDamage(amt, "The Grudge wins.");
+              if (gameOverReasonRef.current) return;
             }
           }
         }
@@ -1322,12 +1678,9 @@ export default function LandCanvas({ state }: Props) {
         if (g.impactFlashMs > 0) {
           g.impactFlashMs = Math.max(0, g.impactFlashMs - dt * 1000);
         }
-        // Damage-driven top-speed penalty — scale smoothed speed
-        // down by up to 30% as damage climbs to 1.0.
-        if (g.playerDamage > 0) {
-          const speedCap = 1 - g.playerDamage * 0.3;
-          if (speedRef.current > speedCap) speedRef.current = speedCap;
-        }
+        // Damage is shared with the rest of the race (top-speed loss
+        // is applied in tickGame).
+        g.playerDamage = damageRef.current;
         break;
       }
       case 12: {
@@ -1416,80 +1769,248 @@ export default function LandCanvas({ state }: Props) {
   const spawnTimerRef = useRef(0);
   const airWasAirborneRef = useRef(false);
   const l4AirMomentLoggedRef = useRef(false);
-  const maybeSpawnRival = (rate: number, color: string, aggressive: boolean, dt: number) => {
+  const makeRival = (
+    o: Partial<Rival> & { x: number; y: number; spd: number; aggressive: boolean },
+  ): Rival => {
+    const k = liveryRef.current++;
+    const [body, accent] = LIVERIES[k % LIVERIES.length];
+    return {
+      id: nextRivalIdRef.current++,
+      vy: 0,
+      color: body,
+      accent,
+      num: 3 + ((k * 7) % 60),
+      base: o.spd,
+      vx: 0,
+      tx: o.x,
+      nextMoveMs: ts() + 1500 + Math.random() * 2000,
+      hitT: 0,
+      dmg: 0,
+      ahead: o.y < PLAYER_ROW,
+      ...o,
+    };
+  };
+
+  // One new car at most per tick. Cars ahead are slower (we close on
+  // them and have to get past); from mid-race on, a quicker car
+  // sometimes comes past from behind, always in a lane away from us.
+  // Spawns never wall off the road: no more than two cars near the
+  // horizon, never in the same lane.
+  const maybeSpawnRival = (rate: number, _color: string, aggressive: boolean, dt: number) => {
     if (rate <= 0) return;
     spawnTimerRef.current += dt;
-    const interval = 1 / rate;
-    while (spawnTimerRef.current >= interval) {
-      spawnTimerRef.current -= interval;
-      rivalsRef.current.push({
-        id: nextRivalIdRef.current++,
-        x: 0.2 + Math.random() * 0.6,
-        y: -0.05,
-        vy: 0.08 + Math.random() * 0.15,
-        color,
-        aggressive,
-      });
+    if (spawnTimerRef.current < 1 / rate) return;
+    spawnTimerRef.current = 0;
+    const n = levelRef.current;
+    const live = rivalsRef.current.filter((r) => !r.out);
+    // A clear, defined field: 12 cars in the race. Cars ahead of us
+    // on the road are only ever the ones we still have to pass (we
+    // are P5 -> at most 4 ahead), cars behind only the ones we have
+    // passed. At P1 nobody new appears ahead; we defend the lead.
+    const cap = Math.min(5, 2 + Math.floor(n / 4));
+    if (live.length >= cap) return;
+    const aheadNow = live.filter((r) => r.ahead && !r.lapped).length;
+    const behindNow = live.filter((r) => !r.ahead && !r.lapped).length;
+    const me = Math.max(0.4, speedRef.current, landThrottleFloor(n));
+    // Leaders get hunted: the nearer the front, the more often a
+    // quicker car charges up from behind to take the place.
+    const chase = posRef.current <= 1 ? 0.3 : posRef.current <= 4 ? 0.22 : n >= 5 ? 0.12 : 0;
+    const canAhead = aheadNow < posRef.current - 1;
+    const canBehind = behindNow < FIELD - posRef.current;
+    const fromBehind =
+      n >= 3 && n !== 11 && canBehind && Math.random() < chase;
+    if (!fromBehind && !canAhead) return;
+    if (fromBehind) {
+      let lane: number = LANES[0];
+      let far = -1;
+      for (const L of LANES) {
+        const d = Math.abs(L - carXRef.current);
+        if (d > far) {
+          far = d;
+          lane = L;
+        }
+      }
+      const blocked = live.some((r) => r.y > 0.9 && Math.abs(r.x - lane) < 0.15);
+      if (blocked) return;
+      rivalsRef.current.push(
+        makeRival({
+          x: lane,
+          y: 1.2,
+          spd: me + 0.14 + Math.random() * 0.08,
+          aggressive: false,
+          ahead: false,
+          charging: true,
+        }),
+      );
+      return;
     }
+    const nearTop = live.filter((r) => r.y < 0.32);
+    if (nearTop.length >= 2) return;
+    const free = LANES.filter((L) => !nearTop.some((r) => Math.abs(r.x - L) < 0.16));
+    if (!free.length) return;
+    const lane = free[Math.floor(Math.random() * free.length)];
+    rivalsRef.current.push(
+      makeRival({
+        x: lane + (Math.random() - 0.5) * 0.05,
+        y: -0.04,
+        spd: me * (0.55 + Math.random() * 0.22),
+        aggressive,
+        ahead: true,
+      }),
+    );
+  };
+
+  const pop = (text: string, x: number, y: number, color = "#FFFFFF") => {
+    fxRef.current.push({ id: nextRivalIdRef.current++, kind: "pop", x, y, t: 0, text, color });
   };
 
   const stepRivals = (dt: number) => {
-    const next: Rival[] = [];
+    const now = ts();
+    const me = speedRef.current;
+    const px = carXRef.current;
     const s = stateRef.current;
-    for (const r of rivalsRef.current) {
-      const ny = r.y + (r.vy + speedRef.current * 0.25) * dt;
-      // Aggressive rivals drift toward our lane, but only weakly so
-      // the writer has time to react. Cap the chase at 0.04/sec.
-      let nx = r.x;
-      if (r.aggressive) {
-        const toPlayer = carXRef.current - r.x;
-        nx = r.x + Math.sign(toPlayer) * Math.min(Math.abs(toPlayer), 0.04) * dt;
+    const keep: Rival[] = [];
+    const all = rivalsRef.current;
+    // On the grid before green everyone sits still together.
+    const gridHold = levelRef.current === 2 && lightsStageRef.current < 3;
+    for (const r of all) {
+      if (gridHold) {
+        r.spd = me;
+        keep.push(r);
+        continue;
       }
-      // Arm overtake snapshot the first time this rival crosses the
-      // approach band (y >= 0.5 while we're still behind-ish). The
-      // snapshot captures:
-      //   • entrySide = which side of us the rival is on
-      //   • brakingPoint = throttle at the commit moment
-      //   • playerLateral = carX at commit
-      // These three together describe the move. On the L11 Grudge
-      // AI tick, the rival picks one at random and tries to mirror
-      // it back.
-      let armed = r.overtakeArmed === true;
-      let eSide = r.overtakeSide;
-      let eThr = r.overtakeThrottle;
-      let ePx = r.overtakePlayerX;
-      if (!armed && r.y < 0.5 && ny >= 0.5) {
-        armed = true;
-        eSide = nx < carXRef.current ? -1 : 1;
-        eThr = Math.max(0, Math.min(1, s?.throttle ?? speedRef.current));
-        ePx = carXRef.current;
+      r.hitT = Math.max(0, r.hitT - dt);
+      // A charger that has got past us settles to just above our
+      // pace, so a tow (slipstream) can take the place back.
+      if (r.charging && r.y < PLAYER_ROW - 0.15) {
+        r.charging = false;
+        r.base = Math.max(0.35, me + 0.02);
+      } else if (r.charging) {
+        r.base = Math.max(r.base, me + 0.12);
       }
-      if (ny < 1.1) {
-        next.push({
-          ...r,
-          x: nx,
-          y: ny,
-          overtakeArmed: armed,
-          overtakeSide: eSide,
-          overtakeThrottle: eThr,
-          overtakePlayerX: ePx,
-        });
-      } else {
-        // Rival has fallen off the bottom — this means the player
-        // just overtook it (if it got armed on the approach, and
-        // wasn't killed in a collision on the way through). Commit
-        // the snapshot to the overtake memory for future Grudge use.
-        if (armed && eSide !== undefined && eThr !== undefined && ePx !== undefined) {
-          overtakeMemoryRef.current.push({
-            entrySide: eSide,
-            brakingPoint: eThr,
-            playerLateral: ePx,
-            recordedAtMs: ts(),
-          });
+      // Pace: settle back to its own speed after a hit or launch.
+      r.spd += (r.base - r.spd) * Math.min(1, dt * 0.7);
+      let rate = 0.14;
+      if (r.out) {
+        // Spun out: slide off toward the grass and crawl.
+        r.base = 0.12;
+        r.tx = r.x < 0.5 ? 0.02 : 0.98;
+        rate = 0.25;
+      } else if (r.attackUntil) {
+        if (now < r.attackUntil) {
+          r.tx = px;
+          rate = r.attackRate ?? 0.1;
+        } else {
+          // Attack over: peel away and drive off up the road.
+          r.attackUntil = undefined;
+          r.tx = px < 0.5 ? LANES[2] : LANES[0];
+          r.base = me + 0.16;
+        }
+      } else if (
+        r.aggressive &&
+        !r.blocked &&
+        r.ahead &&
+        !r.lapped &&
+        r.y > 0.3 &&
+        r.y < PLAYER_ROW - 0.18 &&
+        me > r.spd + 0.05 &&
+        Math.abs(r.x - px) > 0.12 &&
+        Math.abs(r.x - px) < 0.36 &&
+        Math.random() < dt * 1.5
+      ) {
+        // One defensive move: it slides across to cover our line.
+        r.blocked = true;
+        r.tx = LANES[laneOf(px)];
+        r.braking = true;
+        setTimeout(() => {
+          r.braking = false;
+        }, 700);
+      } else if (now > r.nextMoveMs) {
+        r.nextMoveMs = now + 2000 + Math.random() * 2500;
+        if (Math.random() < 0.4) {
+          const li = laneOf(r.x);
+          const cand = LANES[Math.max(0, Math.min(2, li + (Math.random() < 0.5 ? -1 : 1)))];
+          const clash = all.some(
+            (o) => o !== r && !o.out && Math.abs(o.y - r.y) < 0.2 && Math.abs(o.x - cand) < 0.16,
+          );
+          const intoUs = Math.abs(r.y - PLAYER_ROW) < 0.2 && Math.abs(px - cand) < 0.2;
+          if (!clash && !intoUs) r.tx = cand;
         }
       }
+      if (r.blocked && Math.abs(r.tx - r.x) > 0.02) rate = Math.max(rate, 0.26);
+      const to = r.tx - r.x;
+      r.x += Math.sign(to) * Math.min(Math.abs(to), rate * dt) + r.vx * dt;
+      r.vx *= Math.exp(-4 * dt);
+      r.x = r.out ? Math.max(-0.1, Math.min(1.1, r.x)) : Math.max(0.12, Math.min(0.88, r.x));
+      if (!r.blocked || r.hitT > 0) r.braking = r.spd < r.base - 0.04;
+      const prevY = r.y;
+      r.y += (me - r.spd) * REL * dt;
+
+      // Near-miss tracking while alongside.
+      if (Math.abs(r.y - PLAYER_ROW) < CAR_LEN * 1.3) {
+        r.minGap = Math.min(r.minGap ?? 1, Math.abs(r.x - px));
+      }
+      // Position: count every car we pass and every car that passes us.
+      if (!r.lapped && !r.out) {
+        if (r.ahead && r.y > PLAYER_ROW + CAR_LEN * 0.6) {
+          r.ahead = false;
+          posRef.current = Math.max(1, posRef.current - 1);
+          overtakesRef.current += 1;
+          f1Cue("pass");
+          const close = !r.touched && (r.minGap ?? 1) < 2 * CAR_HW + 0.05;
+          if (close) {
+            scoreRef.current += 40;
+            pop(`CLOSE! +40`, r.x, PLAYER_ROW - 0.12, "#FDE68A");
+          } else {
+            scoreRef.current += 15;
+          }
+          pop(`P${posRef.current}`, px, PLAYER_ROW - 0.22, "#86EFAC");
+        } else if (!r.ahead && r.y < PLAYER_ROW - CAR_LEN * 0.6) {
+          r.ahead = true;
+          posRef.current = Math.min(FIELD, posRef.current + 1);
+          f1Cue("pass");
+          pop(`P${posRef.current}`, px, PLAYER_ROW - 0.22, "#FCA5A5");
+        }
+      }
+
+      // Overtake memory for the L11 Grudge (see OvertakeMemory).
+      if (!r.overtakeArmed && prevY < 0.5 && r.y >= 0.5) {
+        r.overtakeArmed = true;
+        r.overtakeSide = r.x < px ? -1 : 1;
+        r.overtakeThrottle = Math.max(0, Math.min(1, s?.throttle ?? me));
+        r.overtakePlayerX = px;
+      }
+      if (r.y > 1.32) {
+        if (
+          r.overtakeArmed &&
+          !r.touched &&
+          r.overtakeSide !== undefined &&
+          r.overtakeThrottle !== undefined &&
+          r.overtakePlayerX !== undefined
+        ) {
+          overtakeMemoryRef.current.push({
+            entrySide: r.overtakeSide,
+            brakingPoint: r.overtakeThrottle,
+            playerLateral: r.overtakePlayerX,
+            recordedAtMs: now,
+          });
+        }
+        lastContactMsRef.current.delete(r.id);
+        continue;
+      }
+      if (r.y < -0.2) {
+        lastContactMsRef.current.delete(r.id);
+        continue;
+      }
+      keep.push(r);
     }
-    rivalsRef.current = next;
+    // AI cars never drive through each other either.
+    for (let i = 0; i < keep.length; i++) {
+      for (let j = i + 1; j < keep.length; j++) {
+        separateRivals(keep[i], keep[j]);
+      }
+    }
+    rivalsRef.current = keep;
   };
 
   const stepCrashes = (dt: number) => {
@@ -1501,72 +2022,184 @@ export default function LandCanvas({ state }: Props) {
     crashesRef.current = next;
   };
 
-  // Scripted dodge window — succeeds if the driver meaningfully
-  // changed bank OR throttle versus the moment the event fired.
-  // Fails on expiry. On L11 the window is SHRUNK by up to 50% as
-  // the player's damage climbs (DNF-adjacent handling feels sloppy).
-  const stepDodge = (s: MGCControlState) => {
+  // Scripted attacks are real cars now: the attack is beaten when the
+  // window runs out without the attacker touching us, and failed the
+  // moment it makes contact (see onContact). On L11 the window
+  // shrinks by up to 50% as damage climbs.
+  const stepDodge = (_s: MGCControlState) => {
     const d = dodgeRef.current;
     if (!d) return;
     const now = ts();
-    const bankDelta = Math.abs(s.bank - d.initialBank);
-    const throttleDelta = Math.abs(s.throttle - d.initialThrottle);
-    // Damage-adjusted window.
-    const dmg = grudgeRef.current?.playerDamage ?? 0;
+    const dmg = damageRef.current;
     const window = d.expiresAt - d.startedAt;
     const adjustedExpires = d.startedAt + window * Math.max(0.5, 1 - dmg * 0.5);
-    if (bankDelta > 0.25 || throttleDelta > 0.25) {
+    if (now > adjustedExpires) {
       dodgeRef.current = null;
       d.onSuccess();
       beeps.play("chime");
+    }
+  };
+
+  const damageTierFor = (d: number): 0 | 1 | 2 | 3 =>
+    d >= 0.85 ? 3 : d >= 0.5 ? 2 : d >= 0.25 ? 1 : 0;
+
+  /** Adds car damage; wrecks the car at 100%. */
+  const applyDamage = (amount: number, reason: string) => {
+    if (gameOverReasonRef.current) return;
+    damageRef.current = Math.min(1, damageRef.current + amount);
+    cleanSinceRef.current = ts();
+    const d = damageRef.current;
+    const tier = damageTierFor(d);
+    if (tier !== damageTierRef.current) {
+      damageTierRef.current = tier;
+      setDamageTier(tier);
+    }
+    if (grudgeRef.current) grudgeRef.current.playerDamage = d;
+    if (d >= 1) {
+      void triggerGameOver(`Debrief: car wrecked on lap ${lapRef.current + 1}. ${reason}`);
       return;
     }
-    if (now > adjustedExpires) {
+    const warnAt = [0.35, 0.65, 0.85];
+    const step = warnAt.filter((w) => d >= w).length;
+    if (step > damageWarnRef.current) {
+      damageWarnRef.current = step;
+      setWarning(
+        step === 1
+          ? `DAMAGE ${Math.round(d * 100)}% · FRONT WING CRACKED`
+          : step === 2
+            ? `DAMAGE ${Math.round(d * 100)}% · SMOKING · KEEP IT CLEAN`
+            : `CRITICAL ${Math.round(d * 100)}% · ONE MORE BIG HIT ENDS IT`,
+      );
+      beeps.play("alert");
+    }
+  };
+
+  const onContact = (r: Rival, c: Contact) => {
+    const now = ts();
+    r.touched = true;
+    r.hitT = 0.6;
+    // An attacker that has landed its hit backs off.
+    if (r.attackUntil && r.attackUntil > now) r.attackUntil = now;
+    const last = lastContactMsRef.current.get(r.id) ?? 0;
+    lastContactMsRef.current.set(r.id, now);
+    cleanSinceRef.current = now;
+    // Grinding door to door keeps throwing sparks.
+    if (now - last > 120) {
+      fxRef.current.push({ id: nextRivalIdRef.current++, kind: "spark", x: c.x, y: c.y, t: 0 });
+    }
+    if (now - last < 450) return;
+    // Being sandwiched or grinding along two cars counts as one hit
+    // at a time, so a squeeze never shreds the car in a blink.
+    if (now - lastDamageMsRef.current < 400) return;
+    lastDamageMsRef.current = now;
+    const amt =
+      c.kind === "rear"
+        ? 0.04 + c.severity * 0.15
+        : c.kind === "tail"
+          ? 0.03 + c.severity * 0.08
+          : 0.025 + c.severity * 0.08;
+    shakeRef.current = Math.max(shakeRef.current, 0.35 + c.severity * 0.8);
+    bounceRef.current = Math.max(bounceRef.current, 0.45 + c.severity * 0.55);
+    impactRef.current = Math.max(impactRef.current, c.severity);
+    const big = c.severity > 0.45;
+    if (externalHud) landEvent(big ? "crash" : "bump");
+    f1Cue(big ? "crash" : "bump");
+    // The other car takes damage too and swerves away from us.
+    r.dmg = Math.min(1, r.dmg + amt * 1.6);
+    r.tx = LANES[Math.max(0, Math.min(2, laneOf(r.x) + (r.x >= carXRef.current ? 1 : -1)))];
+    if (r.dmg >= 1 && !r.out) {
+      r.out = true;
+      r.base = 0.12;
+      crashesRef.current.push({ id: nextRivalIdRef.current++, x: r.x, y: r.y, t: 0 });
+      scoreRef.current += 100;
+      pop("TAKEN OUT +100", r.x, r.y - 0.1, "#FDBA74");
+      if (!r.lapped && r.ahead) {
+        // A wrecked car ahead of us drops out of the order.
+        posRef.current = Math.max(1, posRef.current - 1);
+        r.lapped = true;
+      }
+    }
+    const d = dodgeRef.current;
+    if (d && (d.attackerIds ?? []).includes(r.id)) {
       dodgeRef.current = null;
       d.onFail();
     }
+    applyDamage(
+      amt,
+      c.kind === "rear"
+        ? "Ran into the back of a rival."
+        : c.kind === "tail"
+          ? "Hit from behind."
+          : "Door-to-door contact.",
+    );
   };
 
   const checkCollisions = () => {
-    const b = boxRef.current;
-    const px = carXRef.current * b.w;
-    const py = b.h * 0.7;
+    // Flying over the L4 water: nothing to hit.
+    if (airborneRef.current > 0.6) return;
+    const p: Body = {
+      x: carXRef.current,
+      y: PLAYER_ROW,
+      spd: speedRef.current,
+      vx: steerVelRef.current + carVxRef.current,
+    };
     for (const r of rivalsRef.current) {
-      const rx = r.x * b.w;
-      const ry = r.y * b.h;
-      // Rival only collides when it's near the player's depth band
-      if (ry < b.h * 0.6 || ry > b.h * 0.82) continue;
-      if (Math.hypot(rx - px, ry - py) < CAR_RADIUS * 1.6) {
-        hitPlayer(`Collided with a rival at lap ${Math.max(1, lapRef.current)}.`);
-        rivalsRef.current = rivalsRef.current.filter((x) => x.id !== r.id);
-        return;
+      const c = resolveContact(p, r);
+      if (c) {
+        onContact(r, c);
+        if (gameOverReasonRef.current) break;
       }
     }
+    carXRef.current = Math.max(0.08, Math.min(0.92, p.x));
+    speedRef.current = p.spd;
+    carVxRef.current = Math.max(-1.6, Math.min(1.6, p.vx - steerVelRef.current));
   };
 
-  const hitPlayer = (reason: string) => {
-    if (ts() < invulnUntilRef.current) return;
-    livesRef.current -= 1;
-    invulnUntilRef.current = ts() + INVULN_SEC * 1000;
-    beeps.play("warn");
-    if (livesRef.current <= 0) {
-      void triggerGameOver(`Debrief: ${reason}`);
-    } else {
-      setWarning(`CRASH · ${reason.toUpperCase()}`);
-    }
+  /** Puts a scripted attacker alongside us, on the side with room. */
+  const spawnAttacker = (side: -1 | 1, rate: number, untilMs: number, dy = 0): Rival => {
+    const px = carXRef.current;
+    let x = px + side * 0.33;
+    if (x < 0.12 || x > 0.88) x = px - side * 0.33;
+    x = Math.max(0.12, Math.min(0.88, x));
+    const r = makeRival({
+      x,
+      y: PLAYER_ROW + dy,
+      spd: Math.max(0.3, speedRef.current),
+      aggressive: true,
+      ahead: dy < 0,
+      lapped: true, // scripted cars don't change the running order
+    });
+    r.attackUntil = untilMs;
+    r.attackRate = rate;
+    r.color = "#7F1D1D";
+    r.accent = "#FECACA";
+    rivalsRef.current.push(r);
+    return r;
   };
 
   const advanceLevel = useCallback((fromDebug: boolean = false) => {
     const prev = levelRef.current;
+    // Mission mode: finishing the round's last level is a clear.
+    if (round && prev >= round.last && round.last < LAND_LEVELS.length) {
+      void triggerGameOver(MISSION_CLEARED);
+      return;
+    }
     const next = Math.min(LAND_LEVELS.length, prev + 1);
     if (next === prev) return;
     levelRef.current = next;
     levelElapsedRef.current = 0;
     invulnUntilRef.current = ts() + INVULN_SEC * 1000;
+    if (externalHud) landEvent("level");
     // Clear carry-over rivals from the previous level so the first
     // post-transition frame can't collide with a stale L1/L2 spawn
     // right after the invuln window closes (iter 40 MEDIUM).
-    rivalsRef.current = [];
+    // Exception: the grid we just launched off the line in L2 races
+    // on into L3.
+    if (!(prev === 2 && next === 3)) rivalsRef.current = [];
+    // The crew patches the car up between levels.
+    damageRef.current *= 0.5;
+    damageWarnRef.current = [0.35, 0.65, 0.85].filter((w) => damageRef.current >= w).length;
+    carVxRef.current = 0;
     // iter 61 MEDIUM fix: also clear any live dodge prompt. Scripted
     // attacks fired on the previous level's endLap (e.g. L7 lap 17
     // box-in) can still be in-flight when the frame advances the
@@ -1580,6 +2213,8 @@ export default function LandCanvas({ state }: Props) {
     // every intermediate lap. Natural progression still works —
     // this branch only fires when the caller passes fromDebug=true.
     if (fromDebug) {
+      // Joining the race mid-way (a later Round): somewhere mid-pack.
+      posRef.current = next >= 7 ? 5 : 7;
       const prevSpec = landLevel(Math.max(1, prev));
       lapRef.current = prevSpec.endLap;
       lapAccumRef.current = 0;
@@ -1610,6 +2245,8 @@ export default function LandCanvas({ state }: Props) {
       // (the non-grudge else-branch nulls grudgeRef, which the L12
       // championship block needs to read for the L11 position).
       const carriedL11Damage = grudgeRef.current?.playerDamage ?? 0;
+      // Every Elite race starts from the middle of a full grid.
+      posRef.current = 8;
       lapRef.current = 0;
       lapAccumRef.current = 0;
       lapStartMsRef.current = ts();
@@ -1676,7 +2313,7 @@ export default function LandCanvas({ state }: Props) {
         // did not take a life hit in L10, P2 if a few hits, P3 if
         // three or more hits. Without a hard tracker, we approximate
         // via livesRef (3 = clean, 2 = light contact, <=1 = struggled).
-        const l10Pos: 1 | 2 | 3 = livesRef.current >= 3 ? 1 : livesRef.current === 2 ? 2 : 3;
+        const l10Pos: 1 | 2 | 3 = l10FinishPosRef.current <= 3 ? 1 : l10FinishPosRef.current <= 6 ? 2 : 3;
         const l10Positions: Record<ChampionshipEntrant["id"], number> = {
           PLAYER: l10Pos,
           R0: l10Pos === 1 ? 2 : l10Pos === 2 ? 1 : 1,
@@ -1715,6 +2352,8 @@ export default function LandCanvas({ state }: Props) {
         setPitOpen(false);
         champRivalProgressRef.current = [0, 0, 0];
         // Reset damage on fresh car for L12.
+        damageRef.current = 0;
+        damageWarnRef.current = 0;
         damageTierRef.current = 0;
         setDamageTier(0);
         // Re-assigned here instead of relying on grudgeRef: the
@@ -1734,7 +2373,7 @@ export default function LandCanvas({ state }: Props) {
     setBrief(spec.intro);
     beeps.play("chime");
     setTimeout(() => setBrief(null), 3000);
-  }, [beeps]);
+  }, [beeps, round, triggerGameOver]);
 
   // Elite-tier handoff. Called when the player taps "ENTER BLIND"
   // on the L9 debrief — dismisses the game-over card and bumps us
@@ -1743,8 +2382,41 @@ export default function LandCanvas({ state }: Props) {
     gameOverReasonRef.current = null;
     setGameOverReason(null);
     setRecap(null);
+    if (externalHud) publishLand({ over: false });
     advanceLevel(false);
-  }, [advanceLevel]);
+  }, [advanceLevel, externalHud]);
+
+  // --- Mission hand-off --------------------------------------------
+  // Levels 4 and 7 are entered mid-race (lap counter set the way the
+  // race would have it); Level 10 starts a new race like the Elite
+  // button does. In The Title (L10-L12) each chequered flag before
+  // the last rolls straight into the next race.
+  const jumpTo = useCallback(
+    (lvl: number) => {
+      levelRef.current = lvl - 1;
+      advanceLevel(lvl - 1 !== 9);
+    },
+    [advanceLevel],
+  );
+  useMissionStart(round, jumpTo);
+  const rollOn =
+    !!round &&
+    !!recap &&
+    !!gameOverReason &&
+    LAND_WIN(gameOverReason) &&
+    recap.maxLevel < round.last;
+  useEffect(() => {
+    if (!rollOn) return;
+    const t = setTimeout(enterElite, 1400);
+    return () => clearTimeout(t);
+  }, [rollOn, enterElite]);
+  useMissionReport({
+    mission: round,
+    onMissionEnd,
+    reason: rollOn ? null : gameOverReason,
+    recap: rollOn ? null : recap,
+    isWin: LAND_WIN,
+  });
 
   // Render
   const spec = landLevel(levelRef.current);
@@ -1764,6 +2436,12 @@ export default function LandCanvas({ state }: Props) {
     : 0;
   // Airborne lift of the player's car (0..~18px)
   const airLift = airborneRef.current * 22;
+  // Chase-cam car size: fixed in the old console; in the framed
+  // console window it scales with the window so it never crowds it.
+  const heroW = externalHud
+    ? Math.max(120, Math.min(220, box.w * 0.42, (box.h * 0.45 - 40) * (220 / 130)))
+    : 220;
+  const heroH = (heroW * 130) / 220;
 
   // Active dodge overlay progress (0..1 time remaining). Uses the
   // effective window (which may be shortened when a mirror-adjust
@@ -1776,8 +2454,63 @@ export default function LandCanvas({ state }: Props) {
     ? Math.max(0, (dodge.expiresAt - ts()) / dodgeTotalMs)
     : 0;
 
+  // The start/finish line comes up once a lap; on the deciding lap
+  // (the race's last, or a Round's last) it carries the FINISH gantry.
+  const finishLine = (() => {
+    const n = levelRef.current;
+    if (n === 1 || (n === 2 && lightsStage !== 3) || gameOverReason) return null;
+    const segLast = segmentFinalLap(n);
+    const last = isSegmentFinal(n)
+      ? lapRef.current === segLast - 1
+      : !!round && n === round.last && lapRef.current === landLevel(n).endLap - 1;
+    const y = PLAYER_ROW - (1 - lapAccumRef.current) * 3;
+    return y >= 0 ? { y, last } : null;
+  })();
+
   return (
     <View style={styles.wrap} onLayout={onLayout}>
+      {externalHud ? (
+        <LandScene
+          w={box.w}
+          h={box.h}
+          level={levelRef.current}
+          wet={levelRef.current === 12 && wet}
+          scroll={trackScrollRef.current}
+          carX={carXRef.current}
+          steer={readLandInput().steer}
+          speed={speedRef.current}
+          brake={readLandInput().brake}
+          boost={readLandInput().boost}
+          airLift={airLift}
+          invuln={false}
+          now={ts()}
+          damage={damageRef.current}
+          shake={shakeRef.current}
+          bounce={bounceRef.current}
+          slip={slipRef.current}
+          fx={fxRef.current}
+          finishY={finishLine?.y ?? null}
+          finishGantry={!!finishLine?.last}
+          showPlayer={exteriorView}
+          rivals={rivalsRef.current}
+          grudge={grudgeRef.current ? { x: grudgeRef.current.x, y: grudgeRef.current.y } : null}
+          crashes={crashesRef.current}
+          ghostX={null}
+          cam={camRef.current}
+          yaw={Math.max(-1.5, Math.min(1.5, (steerVelRef.current + carVxRef.current) / 0.9))}
+          lightsStage={lightsStage}
+          chicanes={!!showChicanes}
+          banking={bankTiltDeg}
+          water={!!spec.sprites?.waterSpot}
+          hairpin={showHairpin}
+          pitLane={
+            levelRef.current === 12 &&
+            lapRef.current >= PIT_WINDOW_OPEN &&
+            lapRef.current <= PIT_WINDOW_CLOSE &&
+            !pittedRef.current
+          }
+        />
+      ) : (
       <Svg width="100%" height="100%" viewBox={`0 0 ${box.w} ${box.h}`}>
         <Defs>
           <LinearGradient id="landSky" x1="0" y1="0" x2="0" y2="1">
@@ -2059,22 +2792,28 @@ export default function LandCanvas({ state }: Props) {
           </G>
         )}
       </Svg>
+      )}
 
       {/* Exterior chase-cam overlay */}
-      {exteriorView ? (
+      {exteriorView && !externalHud ? (
         <View
           pointerEvents="none"
           style={[
             styles.exteriorOverlay,
             {
-              left: carXRef.current * box.w - 110,
+              left: externalHud
+                ? Math.max(4, Math.min(box.w - heroW - 4, carXRef.current * box.w - heroW / 2))
+                : carXRef.current * box.w - heroW / 2,
               top: box.h * 0.55,
+              transform: externalHud
+                ? [{ rotate: `${readLandInput().steer * 5}deg` }]
+                : undefined,
             },
           ]}
         >
           <RacecarHero
-            width={220}
-            height={130}
+            width={heroW}
+            height={heroH}
             accent="#15803D"
             leftMirror={mirrorLeftRef.current}
             rightMirror={mirrorRightRef.current}
@@ -2134,8 +2873,8 @@ export default function LandCanvas({ state }: Props) {
               : []
           }
           damageTier={damageTier}
-          damagePct={grudgeRef.current?.playerDamage ?? 0}
-          impactFlash={(grudgeRef.current?.impactFlashMs ?? 0) > 0}
+          damagePct={damageRef.current}
+          impactFlash={impactRef.current > 0.2}
         />
       ) : null}
 
@@ -2144,7 +2883,7 @@ export default function LandCanvas({ state }: Props) {
           carries the same info with richer styling. In cockpit mode
           this strip would overlap the lap chip and BLIND SPOT badge
           at narrow landscape widths (iter 61 LOW fix). */}
-      {exteriorView ? (
+      {exteriorView && !externalHud ? (
         <View style={styles.hudStrip} pointerEvents="none" testID="land-hud-strip">
           <Text style={styles.hudItem}>
             {lapRef.current === 0
@@ -2165,14 +2904,14 @@ export default function LandCanvas({ state }: Props) {
       {/* Warning banner — hoisted here so it's visible in both
           EXTERIOR and COCKPIT views. */}
       {warning ? (
-        <View style={styles.warnBanner} pointerEvents="none" testID="land-warn-banner">
+        <View style={[styles.warnBanner, externalHud && { top: 112 }]} pointerEvents="none" testID="land-warn-banner">
           <Text style={styles.warnBannerText}>{warning}</Text>
         </View>
       ) : null}
 
       {/* Brief banner */}
       {brief ? (
-        <View style={styles.briefBanner} pointerEvents="none" testID="land-brief-banner">
+        <View style={[styles.briefBanner, externalHud && { top: 70 }]} pointerEvents="none" testID="land-brief-banner">
           <Text style={styles.briefBannerText}>{brief}</Text>
         </View>
       ) : null}
@@ -2181,7 +2920,7 @@ export default function LandCanvas({ state }: Props) {
           showing how much time is left to steer / brake / accel out
           of the attack. */}
       {dodge ? (
-        <View style={styles.dodgePill} pointerEvents="none" testID="land-dodge-pill">
+        <View style={[styles.dodgePill, externalHud && { top: 104 }]} pointerEvents="none" testID="land-dodge-pill">
           <Text style={styles.dodgePillText}>
             {dodge.label} — DODGE NOW!
           </Text>
@@ -2205,7 +2944,7 @@ export default function LandCanvas({ state }: Props) {
 
       {/* View toggle — hidden once the debrief card takes over so
           it can't sit on top of REPLAY / EXIT. */}
-      {!gameOverReason ? (
+      {!gameOverReason && !externalHud ? (
         <Pressable
           style={styles.viewToggle}
           onPress={() => { feel("select"); setExteriorView((v) => !v); }}
@@ -2222,7 +2961,7 @@ export default function LandCanvas({ state }: Props) {
           (650ms) to jump to the next level, with the lap counter
           bumped to the entry lap so scripted lap-based events are
           immediately reachable. Hidden once the race is over. */}
-      {!gameOverReason && levelRef.current < LAND_LEVELS.length ? (
+      {!gameOverReason && !externalHud && levelRef.current < LAND_LEVELS.length ? (
         <Pressable
           style={styles.debugJump}
           onLongPress={() => advanceLevel(true)}
@@ -2281,7 +3020,7 @@ export default function LandCanvas({ state }: Props) {
         />
       ) : null}
 
-      <LandGameOverCard
+      {round ? null : <LandGameOverCard
         reason={gameOverReason}
         recap={recap}
         fallbackLevel={levelRef.current}
@@ -2333,14 +3072,14 @@ export default function LandCanvas({ state }: Props) {
           // If launched via deep-link/refresh, there is no history —
           // fall back to the start screen instead of a hard crash.
           if (router.canGoBack()) {
-            router.back();
+            go(() => router.back());
           } else {
-            router.replace("/salihub/land" as any);
+            go(() => router.replace("/salihub/land" as any));
           }
         }}
-      />
+      />}
 
-      {briefingPending ? (
+      {briefingPending && !(externalHud && state?.paused) ? (
         <ThrottleFloorBrief
           slug="land"
           accent="#15803D"

@@ -13,6 +13,7 @@
 // once, ahead of time, and every call is wrapped so audio can never
 // crash the hub.
 
+import { soundOn } from "./sound-prefs";
 import { createAudioPlayer, type AudioPlayer } from "expo-audio";
 
 const PICKS: Record<string, number> = {
@@ -51,6 +52,7 @@ export function warmPickSounds() {
 
 /** Play a game's pick sound. Never throws. */
 export function playPickSound(slug: string) {
+  if (!soundOn()) return;
   const p = playerFor(slug);
   if (!p) return;
   try {

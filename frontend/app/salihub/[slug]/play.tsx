@@ -12,28 +12,43 @@
 //   • Everything else lands here briefly, sees the "coming soon"
 //     block, and is pushed back to the game's start screen.
 
+import { SpaceConsole } from "@/src/games/space/hud/space-console";
+import { SpaceLaunch } from "@/src/games/space/launch/launch-sequence";
+import { LandConsole } from "@/src/games/land/hud/land-console";
+import { RaceStart } from "@/src/games/land/launch/race-start";
+import { AirConsole } from "@/src/games/air/hud/air-console";
+import { InnardsConsole } from "@/src/games/innards/tunnel/innards-console";
+import { HighSeasConsole } from "@/src/games/high-seas/race/high-seas-console";
+import { UnderwaterConsole } from "@/src/games/underwater/dive/underwater-console";
+import { BBGConsole } from "@/src/games/bonus/night/bbg-console";
+import { go } from "@/src/games/salihub/nav";
 import Feather from "@react-native-vector-icons/feather";
 import { Stack, router, useLocalSearchParams } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { gameBySlug, SaliGame } from "@/src/games/registry";
-import { MGCConsole, type MGCControlState, type MGCGameRef } from "@/src/games/mgc/console";
+import {
+  MGCConsole,
+  type MGCControlState,
+  type MGCGameRef,
+} from "@/src/games/mgc/console";
 import SpaceGame from "@/src/games/space/space";
-import type { MissionRun } from "@/src/games/space/space-canvas";
+import type { MissionRun } from "@/src/games/salihub/missions/engine";
 import {
   type Mission,
   missionByN,
+  missionSet,
   pad2,
   progressNow,
   requestMissionList,
   saveOutcome,
-} from "@/src/games/space/missions";
+} from "@/src/games/salihub/missions/data";
 import {
   MissionPause,
   MissionResult,
   type ResultData,
-} from "@/src/games/space/missions-ui";
+} from "@/src/games/salihub/missions/ui";
 import { throttleFloor as spaceThrottleFloor } from "@/src/games/space/levels";
 import AirGame from "@/src/games/air/air";
 import LandGame from "@/src/games/land/land";
@@ -65,13 +80,20 @@ const SHIPPING_TIERS: ReadonlySet<string> = new Set([
 ]);
 
 export default function SaliPlayScreen() {
-  const { slug, mission: missionParam, coords } = useLocalSearchParams<{
+  const {
+    slug,
+    mission: missionParam,
+    coords,
+  } = useLocalSearchParams<{
     slug: string;
     mission?: string;
     coords?: string;
   }>();
   const ent = useEntitlements();
   const game = gameBySlug(String(slug ?? ""));
+  // Every game plays one mission (three levels) at a time.
+  const gameSlug = String(slug ?? "") || "space";
+  const set = missionSet(gameSlug);
 
   const [ctrl, setCtrl] = useState<MGCControlState | null>(null);
   const [leaving, setLeaving] = useState(false);
@@ -85,7 +107,7 @@ export default function SaliPlayScreen() {
     key: number;
     coords: boolean | null;
   }>(() => ({
-    mission: missionByN(Number(missionParam) || 1),
+    mission: missionByN(gameSlug, Number(missionParam) || 1),
     key: 0,
     coords: coords === "1" ? true : coords === "0" ? false : null,
   }));
@@ -94,7 +116,7 @@ export default function SaliPlayScreen() {
   const onMissionEnd = useCallback(
     (r: MissionRun) => {
       const m = run.mission;
-      saveOutcome({
+      saveOutcome(gameSlug, {
         mission: m.n,
         cleared: r.cleared,
         score: r.score,
@@ -105,31 +127,34 @@ export default function SaliPlayScreen() {
           reason: r.reason,
           score: r.score,
           levelsCleared: r.cleared
-            ? 3
-            : Math.max(0, Math.min(3, r.maxLevel - m.first)),
-          ink: r.ink,
+            ? m.last - m.first + 1
+            : Math.max(0, Math.min(m.last - m.first + 1, r.maxLevel - m.first)),
+          extra:
+            r.ink !== undefined
+              ? { label: "Ink", value: String(r.ink) }
+              : undefined,
           best,
           newBest,
         });
       });
     },
-    [run.mission],
+    [run.mission, gameSlug],
   );
 
-  const startMission = useCallback((n: number) => {
+  const startMission = (n: number) => {
     setResult(null);
     setCtrl(null);
     setRun((prev) => ({
-      mission: missionByN(n),
+      mission: missionByN(gameSlug, n),
       key: prev.key + 1,
-      coords: progressNow()?.coordsLocked ?? prev.coords,
+      coords: progressNow(gameSlug)?.coordsLocked ?? prev.coords,
     }));
-  }, []);
+  };
 
-  const toMissions = useCallback(() => {
+  const toMissions = () => {
     requestMissionList();
     setLeaving(true);
-  }, []);
+  };
 
   // Bounce back to start screen only if the writer's tier doesn't
   // own this game. Reserved-but-tier-owned games are allowed in so
@@ -144,7 +169,9 @@ export default function SaliPlayScreen() {
     }
   }, [game, ent.effectiveTier, ent.loading]);
 
-  const isSpace = game?.slug === "space";
+  const isMission = !!set;
+  const unit = (set?.unit ?? "Mission").toUpperCase();
+  const span = run.mission.last - run.mission.first + 1;
 
   if (!game) {
     return (
@@ -169,102 +196,309 @@ export default function SaliPlayScreen() {
           contentStyle: { backgroundColor: sceneBase(game.slug, game.accent) },
         }}
       />
-      <MGCConsole
-        key={isSpace ? `space-${run.key}` : "console"}
-        ref={gameRef}
-        title={game.title}
-        letter={game.letter}
-        initialLevel={isSpace ? run.mission.first : 1}
-        minLevel={isSpace ? run.mission.first : 1}
-        levelLabel={
-          isSpace
-            ? (lvl) =>
-                `MISSION ${pad2(run.mission.n)} · LEVEL ${Math.min(3, Math.max(1, lvl - run.mission.first + 1))} OF 3`
-            : undefined
-        }
-        renderPause={
-          isSpace && !result
-            ? ({ resume, hud, level }) => (
-                <MissionPause
-                  mission={run.mission}
-                  level={level}
-                  hud={hud}
-                  onResume={resume}
-                  onRestart={() => startMission(run.mission.n)}
-                  onMissions={toMissions}
-                />
-              )
-            : undefined
-        }
-        maxLevel={
-          game.slug === "space"
-            ? run.mission.last /* one mission: three of the twelve levels */
-            : game.slug === "air"
-              ? 12 /* Air Elite L10/L11/L12 shipped (L11 placeholder) */
-              : game.slug === "land"
-                ? 12 /* Land Elite L10/L11/L12 shipping */
-                : game.slug === "innards"
-                  ? 12 /* Innards ships Flashback L10 + Escort L11 + Mirror L12 */
-                  : game.slug === "high-seas"
-                    ? 12 /* High Seas home leg L10-L12 */
-                    : game.slug === "bonus"
-                      ? 12 /* Baby Basha Germ Backyard L10 Sandbox Siege + L11 Patio Jungle + L12 Lord Influenza */
-                      : 9 /* Others cap at 9 */
-        }
-        onControlChange={setCtrl}
-        onBack={() => {
-          setLeaving(true);
-        }}
-        throttleFloor={
-          game.slug === "space" ? spaceThrottleFloor : undefined
-        }
-      >
-        {game.slug === "space" ? (
-          // First shipped doodle. Tech-demo surface; see
-          // src/games/space/space.tsx for what each control drives.
+      {game.slug === "space" ? (
+        <SpaceConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 12}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          onControlChange={setCtrl}
+          throttleFloor={spaceThrottleFloor}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        >
           <SpaceGame
             state={ctrl}
             mission={run.mission}
             coordsLocked={run.coords}
             onMissionEnd={onMissionEnd}
-            onExit={() => router.replace(`/salihub/${game.slug}` as any)}
+            externalHud
+            onExit={() =>
+              go(() => router.replace(`/salihub/${game.slug}` as any))
+            }
           />
-        ) : game.slug === "air" ? (
-          // Second shipped doodle. Cockpit-first flight sim.
-          <AirGame state={ctrl} />
-        ) : game.slug === "land" ? (
-          // Third shipped doodle. Graph-paper landspeed F1.
-          <LandGame state={ctrl} />
-        ) : game.slug === "innards" ? (
-          // Fourth shipped doodle. Pill-cam submersible expedition
-          // through the human body — hand-drawn SVG throughout.
-          <InnardsGame state={ctrl} />
-        ) : game.slug === "high-seas" ? (
-          // Fifth shipped doodle. Cigar-boat racing on a watercolour
-          // sea — quad outboards, buoys, aggressive rivals, 9 levels
-          // and 21 laps with the throttle-floor race rule.
-          <HighSeasGame state={ctrl} />
-        ) : game.slug === "underwater" ? (
-          // Sixth shipped doodle. Single-seat deep-sea submersible
-          // with a 9-level scripted descent (launch → beacon lock →
-          // shallow valleys → shadowed canyon → squid pin → deep
-          // chase with rearview mirror → pike siege → emergency
-          // ascent → drift-net escape with the torch arm).
-          <UnderwaterGame state={ctrl} />
-        ) : game.slug === "bonus" ? (
-          // Seventh (and final) SALIHUB doodle. Toddler vs. germs
-          // platformer-basher. BANK aims a bash crosshair, THROTTLE
-          // winds the plush rattle (bash fires above the trigger
-          // threshold), PITCH jumps between crib tiers. Nursery
-          // zone (L1-L3) ships fully playable; Kitchen & Bathroom
-          // zones scaffold the same loop for now.
-          <BonusGame state={ctrl} />
-        ) : (
-          <DebugSurface game={game} state={ctrl} />
-        )}
-      </MGCConsole>
-      {isSpace && result ? (
+        </SpaceConsole>
+      ) : game.slug === "air" ? (
+        <AirConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 12}
+          levelLabel={(lvl) =>
+            isMission
+              ? `Air · ${unit.charAt(0)}${unit.slice(1).toLowerCase()} ${pad2(run.mission.n)} · Level ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} / ${span}`
+              : `Air · Level ${lvl} / 9`
+          }
+          onControlChange={setCtrl}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        >
+          <AirGame
+            state={ctrl}
+            mission={run.mission}
+            coordsLocked={run.coords}
+            onMissionEnd={onMissionEnd}
+            externalHud
+          />
+        </AirConsole>
+      ) : game.slug === "land" ? (
+        <LandConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 12}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          onControlChange={setCtrl}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        >
+          <LandGame
+            state={ctrl}
+            mission={run.mission}
+            coordsLocked={run.coords}
+            onMissionEnd={onMissionEnd}
+            externalHud
+          />
+        </LandConsole>
+      ) : game.slug === "innards" ? (
+        // Innards: pill-cam tunnel with the hospital intro as its
+        // entrance (see src/games/innards/tunnel/).
+        <InnardsConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 12}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          mission={isMission ? run.mission : undefined}
+          onMissionEnd={onMissionEnd}
+          onControlChange={setCtrl}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        />
+      ) : game.slug === "high-seas" ? (
+        // High Seas: 21-lap buoy race on a WebGL ocean, ported from
+        // hanmackay's approved highseas-ui.html (see
+        // src/games/high-seas/race/). One leg = one race = three levels.
+        <HighSeasConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 3}
+          leg={isMission ? run.mission.n : 1}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          mission={isMission ? run.mission : undefined}
+          onMissionEnd={onMissionEnd}
+          onControlChange={setCtrl}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        />
+      ) : game.slug === "underwater" ? (
+        // Underwater: ship-side launch, then a WebGL dive in the SALI-1
+        // sub, from hanmackay's approved redesign (see
+        // src/games/underwater/dive/). One dive = three levels.
+        <UnderwaterConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 3}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          mission={isMission ? run.mission : undefined}
+          onMissionEnd={onMissionEnd}
+          onControlChange={setCtrl}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        />
+      ) : game.slug === "bonus" ? (
+        // Baby Basha Germ: Officer BB's night watch through the house,
+        // with the 2:14 AM wake-up as its entrance (see
+        // src/games/bonus/night/). One room = three levels.
+        <BBGConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          maxLevel={isMission ? run.mission.last : 12}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          mission={isMission ? run.mission : undefined}
+          onMissionEnd={onMissionEnd}
+          onControlChange={setCtrl}
+          onBack={() => setLeaving(true)}
+          onRestart={isMission ? () => startMission(run.mission.n) : undefined}
+          onMissions={isMission ? toMissions : undefined}
+        />
+      ) : (
+        <MGCConsole
+          key={`${gameSlug}-${run.key}`}
+          ref={gameRef}
+          title={game.title}
+          letter={game.letter}
+          initialLevel={isMission ? run.mission.first : 1}
+          minLevel={isMission ? run.mission.first : 1}
+          levelLabel={
+            isMission
+              ? (lvl) =>
+                  `${unit} ${pad2(run.mission.n)} · LEVEL ${Math.min(span, Math.max(1, lvl - run.mission.first + 1))} OF ${span}`
+              : undefined
+          }
+          renderPause={
+            isMission && !result
+              ? ({ resume, hud, level }) => (
+                  <MissionPause
+                    slug={gameSlug}
+                    mission={run.mission}
+                    level={level}
+                    hud={hud}
+                    onResume={resume}
+                    onRestart={() => startMission(run.mission.n)}
+                    onMissions={toMissions}
+                  />
+                )
+              : undefined
+          }
+          maxLevel={
+            isMission
+              ? run.mission.last /* one mission: three of the game's levels */
+              : game.slug === "air"
+                ? 12 /* Air Elite L10/L11/L12 shipped (L11 placeholder) */
+                : game.slug === "land"
+                  ? 12 /* Land Elite L10/L11/L12 shipping */
+                  : game.slug === "innards"
+                    ? 12 /* Innards ships Flashback L10 + Escort L11 + Mirror L12 */
+                    : game.slug === "high-seas"
+                      ? 12 /* High Seas home leg L10-L12 */
+                      : game.slug === "bonus"
+                        ? 12 /* Baby Basha Germ Backyard L10 Sandbox Siege + L11 Patio Jungle + L12 Lord Influenza */
+                        : 9 /* Others cap at 9 */
+          }
+          onControlChange={setCtrl}
+          onBack={() => {
+            setLeaving(true);
+          }}
+          throttleFloor={game.slug === "space" ? spaceThrottleFloor : undefined}
+        >
+          {game.slug === "space" ? (
+            // First shipped doodle. Tech-demo surface; see
+            // src/games/space/space.tsx for what each control drives.
+            <SpaceGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+              onExit={() =>
+                go(() => router.replace(`/salihub/${game.slug}` as any))
+              }
+            />
+          ) : game.slug === "air" ? (
+            // Second shipped doodle. Cockpit-first flight sim.
+            <AirGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : game.slug === "land" ? (
+            // Third shipped doodle. Graph-paper landspeed F1.
+            <LandGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : game.slug === "innards" ? (
+            // Fourth shipped doodle. Pill-cam submersible expedition
+            // through the human body — hand-drawn SVG throughout.
+            <InnardsGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : game.slug === "high-seas" ? (
+            // Fifth shipped doodle. Cigar-boat racing on a watercolour
+            // sea — quad outboards, buoys, aggressive rivals, 9 levels
+            // and 21 laps with the throttle-floor race rule.
+            <HighSeasGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : game.slug === "underwater" ? (
+            // Sixth shipped doodle. Single-seat deep-sea submersible
+            // with a 9-level scripted descent (launch → beacon lock →
+            // shallow valleys → shadowed canyon → squid pin → deep
+            // chase with rearview mirror → pike siege → emergency
+            // ascent → drift-net escape with the torch arm).
+            <UnderwaterGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : game.slug === "bonus" ? (
+            // Seventh (and final) SALIHUB doodle. Toddler vs. germs
+            // platformer-basher. BANK aims a bash crosshair, THROTTLE
+            // winds the plush rattle (bash fires above the trigger
+            // threshold), PITCH jumps between crib tiers. Nursery
+            // zone (L1-L3) ships fully playable; Kitchen & Bathroom
+            // zones scaffold the same loop for now.
+            <BonusGame
+              state={ctrl}
+              mission={run.mission}
+              coordsLocked={run.coords}
+              onMissionEnd={onMissionEnd}
+            />
+          ) : (
+            <DebugSurface game={game} state={ctrl} />
+          )}
+        </MGCConsole>
+      )}
+      {isMission && result ? (
         <MissionResult
+          slug={gameSlug}
           mission={run.mission}
           data={result}
           onNext={() => startMission(run.mission.n + 1)}
@@ -272,18 +506,30 @@ export default function SaliPlayScreen() {
           onMissions={toMissions}
         />
       ) : null}
-      <PlayEntrance
-        key={`entrance-${run.key}`}
-        slug={game.slug}
-        accent={game.accent}
-        letter={game.letter}
-        title={game.title}
-      />
+      {game.slug === "space" ? (
+        <SpaceLaunch key={`entrance-${run.key}`} accent={game.accent} />
+      ) : game.slug === "land" ? (
+        <RaceStart key={`entrance-${run.key}`} />
+      ) : game.slug === "air" ? null /* the takeoff is Air's entrance (AirConsole) */ : game.slug ===
+        "innards" ? null /* the hospital intro is Innards' entrance (InnardsConsole) */ : game.slug ===
+        "high-seas" ? null /* the race rules card and start lights are High Seas' entrance */ : game.slug ===
+        "underwater" ? null /* the ship-side launch is Underwater's entrance (UnderwaterConsole) */ : game.slug ===
+        "bonus" ? null /* the 2:14 AM wake-up is Baby Basha Germ's entrance (BBGConsole) */ : (
+        <PlayEntrance
+          key={`entrance-${run.key}`}
+          slug={game.slug}
+          accent={game.accent}
+          letter={game.letter}
+          title={game.title}
+        />
+      )}
       {leaving ? (
         <PlayExit
           slug={game.slug}
           accent={game.accent}
-          onDone={() => router.dismissTo(`/salihub/${game.slug}` as never)}
+          onDone={() =>
+            go(() => router.dismissTo(`/salihub/${game.slug}` as never))
+          }
         />
       ) : null}
     </>
@@ -323,16 +569,19 @@ function DebugSurface({
       <View style={styles.debugGrid}>
         <DebugStat label="Pitch" value={state ? state.pitch.toFixed(2) : "—"} />
         <DebugStat label="Bank" value={state ? state.bank.toFixed(2) : "—"} />
-        <DebugStat label="Throttle" value={state ? state.throttle.toFixed(2) : "—"} />
+        <DebugStat
+          label="Throttle"
+          value={state ? state.throttle.toFixed(2) : "—"}
+        />
         <DebugStat label="Direction" value={state ? state.direction : "—"} />
         <DebugStat label="Level" value={state ? String(state.level) : "—"} />
         <DebugStat label="Hand" value={state ? state.handedness : "—"} />
       </View>
 
       <Text style={styles.debugHint}>
-        Move any slider, tap any round button — the values update
-        live. Double-tap both bank bars together, twice within 1.5s,
-        to invert the control clusters.
+        Move any slider, tap any round button — the values update live.
+        Double-tap both bank bars together, twice within 1.5s, to invert the
+        control clusters.
       </Text>
     </View>
   );
