@@ -9,10 +9,11 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "deploymentTarget": "15.5",
+      "deploymentTarget": "16.4",
       "bundleIdentifier": "com.emergent.fontlicensetool.k3igu9",
       "infoPlist": {
-        "NSPhotoLibraryUsageDescription": "Pick a logo to add to your covers"
+        "NSPhotoLibraryUsageDescription": "Add pictures you choose to your documents and covers",
+        "NSPhotoLibraryAddUsageDescription": "Save pictures you export from MEE to your photos"
       },
       "config": {
         "usesNonExemptEncryption": false
@@ -62,14 +63,23 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Pick a logo to add to your covers"
+          "photosPermission": "Add pictures you choose to your documents and covers",
+          "cameraPermission": "MEE does not use the camera",
+          "microphonePermission": "MEE does not use the microphone"
         }
       ],
       [
         "expo-audio",
         {
+          "microphonePermission": "MEE does not use the microphone",
           "recordAudioAndroid": false,
           "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Steer the SALIHUB games by tilting your device"
         }
       ],
       [

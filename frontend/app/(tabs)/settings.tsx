@@ -26,6 +26,7 @@ import { useT } from "@/src/i18n";
 import { useBackground } from "@/src/lib/background";
 import { useEntitlements } from "@/src/lib/entitlements";
 import { iap, TIER_INFO, useStorePrices } from "@/src/lib/iap";
+import { PRIVACY_POLICY_URL } from "@/src/lib/legal";
 import { tierVersion } from "@/src/lib/tier";
 import { useLicense } from "@/src/lib/license";
 import { UpdatesStore, useUpdateReady } from "@/src/lib/updates-store";
@@ -396,23 +397,6 @@ export default function SettingsScreen() {
           <View style={styles.rowDivider} />
           <TouchableOpacity
             style={styles.row}
-            onPress={() => router.push("/feature-card?mode=6" as any)}
-            testID="setting-feature-card-6"
-          >
-            <Feather name="columns" size={16} color={colors.brandPrimary} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.rowLabel}>
-                {t("settings.featureCardV6.label")}
-              </Text>
-              <Text style={styles.rowValue}>
-                {t("settings.featureCardV6.subtitle")}
-              </Text>
-            </View>
-            <Feather name="chevron-right" size={18} color={colors.muted} />
-          </TouchableOpacity>
-          <View style={styles.rowDivider} />
-          <TouchableOpacity
-            style={styles.row}
             onPress={() => router.push("/feature-card?mode=4" as any)}
             testID="setting-feature-card-4"
           >
@@ -445,6 +429,10 @@ export default function SettingsScreen() {
             <Feather name="chevron-right" size={18} color={colors.muted} />
           </TouchableOpacity>
           <View style={styles.rowDivider} />
+          {/* Only when over-the-air updates are set up for this build.
+              Without them the row can only say "unavailable". */}
+          {Updates.isEnabled ? (
+            <>
           <TouchableOpacity
             style={styles.row}
             onPress={checkForUpdates}
@@ -480,6 +468,8 @@ export default function SettingsScreen() {
             )}
           </TouchableOpacity>
           <View style={styles.rowDivider} />
+            </>
+          ) : null}
           <View style={styles.row}>
             <View style={{ flex: 1 }}>
               <Text style={styles.rowLabel}>{t("settings.appRow.label")}</Text>
@@ -559,6 +549,18 @@ export default function SettingsScreen() {
               {t("settings.copyrightEula")}
             </Text>
           </TouchableOpacity>
+          {PRIVACY_POLICY_URL ? (
+            <TouchableOpacity
+              onPress={() => Linking.openURL(PRIVACY_POLICY_URL)}
+              hitSlop={8}
+              accessibilityRole="link"
+              testID="setting-privacy-link"
+            >
+              <Text style={styles.copyrightEulaLink}>
+                {t("settings.privacyPolicy")}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
         </View>
       </ScrollView>

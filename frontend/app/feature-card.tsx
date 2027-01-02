@@ -428,7 +428,7 @@ export default function FeatureCardScreen() {
         subtitle={
           mode === "6"
             ? "6 versions · in-app roadmap · V5/V6 planned"
-            : "4 versions · App & Play Store / website"
+            : "4 versions · one-time price each"
         }
       />
 

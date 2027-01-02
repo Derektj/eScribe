@@ -298,6 +298,8 @@ export const iap = {
     try {
       const info = await Purchases.restorePurchases();
       await rememberOwned(info);
+      // One Restore button brings back everything, game slots included.
+      await grantUnlocksFrom(info);
       emit();
       return { ok: true, tier: tierFromCustomerInfo(info) };
     } catch {
@@ -454,48 +456,53 @@ export type RestoreUnlocksResult = {
   asg: number;
 };
 
+// Hands back the game slots (and Elite rooms) found in a restored receipt.
+async function grantUnlocksFrom(info: any): Promise<void> {
+  // RevenueCat returns every product the user has ever purchased
+  // on this Apple ID / Google account. We only care about the
+  // ELU / ASG SKUs defined above — anything else (tier SKUs) is
+  // handled by the `iap.restorePurchases` path.
+  const purchased: string[] =
+    info?.allPurchasedProductIdentifiers ??
+    info?.allPurchasedProductIds ??
+    [];
+  const eluSlugs: string[] = [];
+  const asgSlugs: string[] = [];
+  let eluBundle = false;
+  let asgBundle = false;
+  for (const pid of purchased) {
+    if (pid === ELU_PRODUCT_BUNDLE) {
+      eluBundle = true;
+    } else if (pid === ASG_PRODUCT_BUNDLE) {
+      asgBundle = true;
+    } else if (pid.startsWith(ELU_PRODUCT_SINGLE_PREFIX)) {
+      eluSlugs.push(
+        pid.slice(ELU_PRODUCT_SINGLE_PREFIX.length).replace(/_/g, "-"),
+      );
+    } else if (pid.startsWith(ASG_PRODUCT_SINGLE_PREFIX)) {
+      asgSlugs.push(
+        pid.slice(ASG_PRODUCT_SINGLE_PREFIX.length).replace(/_/g, "-"),
+      );
+    }
+  }
+  const allSlugs = SALIHUB_GAMES.map((g) => g.slug);
+  if (eluBundle) {
+    await grantEluSlugs(allSlugs);
+  } else if (eluSlugs.length) {
+    await grantEluSlugs(eluSlugs);
+  }
+  if (asgBundle) {
+    await grantAsgSlugs(allSlugs);
+  } else if (asgSlugs.length) {
+    await grantAsgSlugs(asgSlugs);
+  }
+}
+
 export async function restoreUnlocks(): Promise<RestoreUnlocksResult> {
   if (await rcActive()) {
     try {
       const info = await Purchases.restorePurchases();
-      // RevenueCat returns every product the user has ever purchased
-      // on this Apple ID / Google account. We only care about the
-      // ELU / ASG SKUs defined above — anything else (tier SKUs) is
-      // handled by the `iap.restorePurchases` path.
-      const purchased: string[] =
-        info?.allPurchasedProductIdentifiers ??
-        info?.allPurchasedProductIds ??
-        [];
-      const eluSlugs: string[] = [];
-      const asgSlugs: string[] = [];
-      let eluBundle = false;
-      let asgBundle = false;
-      for (const pid of purchased) {
-        if (pid === ELU_PRODUCT_BUNDLE) {
-          eluBundle = true;
-        } else if (pid === ASG_PRODUCT_BUNDLE) {
-          asgBundle = true;
-        } else if (pid.startsWith(ELU_PRODUCT_SINGLE_PREFIX)) {
-          eluSlugs.push(
-            pid.slice(ELU_PRODUCT_SINGLE_PREFIX.length).replace(/_/g, "-"),
-          );
-        } else if (pid.startsWith(ASG_PRODUCT_SINGLE_PREFIX)) {
-          asgSlugs.push(
-            pid.slice(ASG_PRODUCT_SINGLE_PREFIX.length).replace(/_/g, "-"),
-          );
-        }
-      }
-      const allSlugs = SALIHUB_GAMES.map((g) => g.slug);
-      if (eluBundle) {
-        await grantEluSlugs(allSlugs);
-      } else if (eluSlugs.length) {
-        await grantEluSlugs(eluSlugs);
-      }
-      if (asgBundle) {
-        await grantAsgSlugs(allSlugs);
-      } else if (asgSlugs.length) {
-        await grantAsgSlugs(asgSlugs);
-      }
+      await grantUnlocksFrom(info);
       emit();
     } catch {
       throw new Error(STORE_UNAVAILABLE);

@@ -19,7 +19,7 @@
     "screenTitle": "Einstellungen",
     "eyebrow": "EINSTELLUNGEN",
     "title": "Präferenzen",
-    "subtitle": "MEE-Präferenzen für Schreibende. Testversion, Plan, Startseitensperre, Umgebung und einige sichere Navigationskürzel finden Sie hier.",
+    "subtitle": "MEE-Präferenzen für Schreibende. Plan, Startseitensperre, Umgebung und einige sichere Navigationskürzel finden Sie hier.",
     "trialBanner": "10-tägige Blueprint-Testversion · {{countdown}}. Kaufen Sie Blueprint ($9.99) jederzeit, um weiterzuschreiben.",
     "upgrade": {
       "title": "Ihren Editor erweitern",
@@ -35,7 +35,8 @@
     "sectionNavigate": "NAVIGIEREN",
     "restore": {
       "label": "Käufe wiederherstellen",
-      "subtitle": "Eine frühere MEE-Quittung aus dem App Store oder Google Play erneut synchronisieren — kostenlos antippbar, sicher auf jedem Gerät."
+      "subtitle": "Eine frühere MEE-Quittung aus dem App Store oder Google Play erneut synchronisieren — kostenlos antippbar, sicher auf jedem Gerät.",
+      "subtitle_ios": "Eine frühere MEE-Quittung aus dem App Store erneut synchronisieren — kostenlos antippbar, sicher auf jedem Gerät."
     },
     "lockRow": {
       "label": "Startseitensperre",
@@ -55,7 +56,7 @@
     },
     "featureCardV4": {
       "label": "Funktionskarte · V1-V4",
-      "subtitle": "App Store / Play Store / Website-Hero"
+      "subtitle": "Alle vier Versionen vergleichen"
     },
     "licensesRow": {
       "label": "Lizenz, Credits, Quellen",
@@ -86,6 +87,7 @@
     "copyright": "© 2026 GCA",
     "copyrightSite": "www.gcazone.com",
     "copyrightEula": "Lizenzvereinbarung anzeigen",
+    "privacyPolicy": "Datenschutzerklärung",
     "alerts": {
       "updateReadyTitle": "Update bereit",
       "updateReadyBodyFirst": "Eine neue Version wurde heruntergeladen und wartet. Jetzt neu laden, um sie anzuwenden, oder fortfahren — sie wird beim nächsten Start angewendet.",
@@ -186,18 +188,20 @@
     "restoreCta": "Käufe wiederherstellen",
     "restoreExplainerTitle": "Was bewirkt das?",
     "restoreExplainerBody": "Käufe wiederherstellen fragt den App Store oder Google Play, ob Ihre Apple-ID oder Ihr Google-Konto früher bereits irgendwo für MEE bezahlt hat — auf einem alten Smartphone, einem zurückgesetzten Gerät oder nach einer Neuinstallation. Wird eine Quittung gefunden, wird Ihre Version ohne zusätzliche Kosten erneut freigeschaltet.",
+    "restoreExplainerBody_ios": "Käufe wiederherstellen fragt den App Store, ob Ihre Apple-ID früher bereits irgendwo für MEE bezahlt hat — auf einem alten Smartphone, einem zurückgesetzten Gerät oder nach einer Neuinstallation. Wird eine Quittung gefunden, wird Ihre Version ohne zusätzliche Kosten erneut freigeschaltet.",
     "restoreExplainerBullet1": "Kostenlos antippbar — es wird niemals erneut berechnet",
     "restoreExplainerBullet2": "Mit demselben Store-Konto angemeldet? Dann sind Sie abgesichert.",
     "restoreExplainerBullet3": "Nichts wiederherzustellen? Sie sehen nur den Hinweis „Keine Käufe gefunden“ — sicher zum Ausprobieren.",
     "restoreExplainerOk": "Verstanden",
     "pickHint": "Wählen Sie eine Version, um fortzufahren",
     "footerLegal": "Preise in USD. Lokale Preise gelten beim Bezahlvorgang. Alle Verkäufe sind endgültig — kontaktieren Sie uns, falls etwas nicht stimmt.",
-    "footNote": "Einmalzahlungen · Keine Abos · Keine Rückerstattungen",
+    "footNote": "Einmalzahlungen · Keine Abos",
     "alerts": {
       "pendingTitle": "Warten auf Freigabe",
       "pendingBody": "Ihre Zahlung ist noch nicht abgeschlossen. Die Version wird freigeschaltet, sobald der Store zustimmt.",
       "tapRestore": "Der Store hat Ihre Zahlung bereits. Tippen Sie auf Käufe wiederherstellen. Es wird nichts erneut berechnet.",
       "storeUnavailable": "App Store oder Google Play ist gerade nicht erreichbar. Es wurde nichts berechnet. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+      "storeUnavailable_ios": "App Store ist gerade nicht erreichbar. Es wurde nichts berechnet. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
       "restoreFailedTitle": "Wiederherstellung fehlgeschlagen",
       "restoredNoneTitle": "Nichts wiederherzustellen",
       "purchaseFailedTitle": "Kauf fehlgeschlagen",
@@ -477,6 +481,7 @@
     "reservedBody": "Für eine zukünftige Sprache reserviert. Sobald hier ein Wörterbuch verfügbar ist, wird dieser Platz automatisch zu einem aktiven Profil.",
     "cantOpenSettingsTitle": "Einstellungen können nicht geöffnet werden",
     "cantOpenSettingsBody": "Öffnen Sie die Einstellungen-App Ihres Geräts und suchen Sie nach Sprache & Eingabe (Android) oder Allgemein › Tastatur (iOS), um eine neue Tastatur hinzuzufügen.",
+    "cantOpenSettingsBody_ios": "Öffnen Sie die Einstellungen-App Ihres Geräts und suchen Sie nach Allgemein › Tastatur, um eine neue Tastatur hinzuzufügen.",
     "keyboardHint": {
       "es": "Ihre Standard-Lateintastatur funktioniert. Wechseln Sie zu einem spanischen Layout, wenn Sie ñ und akzentuierte Vokale per langem Druck möchten.",
       "fr": "Ihre Standard-Lateintastatur funktioniert. Ein französisches Layout (AZERTY) beschleunigt die Eingabe von ç, œ und Accent grave.",

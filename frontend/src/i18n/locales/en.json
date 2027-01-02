@@ -19,7 +19,7 @@
     "screenTitle": "Settings",
     "eyebrow": "SETTINGS",
     "title": "Preferences",
-    "subtitle": "Writer-first MEE preferences. Trial, plan, start-page lock, environment and a small set of safe navigation shortcuts live here.",
+    "subtitle": "Writer-first MEE preferences. Plan, start-page lock, environment and a small set of safe navigation shortcuts live here.",
     "trialBanner": "10-day Blueprint trial · {{countdown}}. Buy Blueprint ($9.99) anytime to keep writing.",
     "upgrade": {
       "title": "Upgrade Your Editor",
@@ -35,7 +35,8 @@
     "sectionNavigate": "NAVIGATE",
     "restore": {
       "label": "Restore purchases",
-      "subtitle": "Re-sync a previous MEE receipt from the App Store or Google Play — free to tap, safe on any device."
+      "subtitle": "Re-sync a previous MEE receipt from the App Store or Google Play — free to tap, safe on any device.",
+      "subtitle_ios": "Re-sync a previous MEE receipt from the App Store — free to tap, safe on any device."
     },
     "lockRow": {
       "label": "Start-page lock",
@@ -55,7 +56,7 @@
     },
     "featureCardV4": {
       "label": "Feature card · V1-V4",
-      "subtitle": "App Store / Play Store / website hero"
+      "subtitle": "Compare all four versions"
     },
     "licensesRow": {
       "label": "License, Credits, Sources",
@@ -86,6 +87,7 @@
     "copyright": "© 2026 GCA",
     "copyrightSite": "www.gcazone.com",
     "copyrightEula": "View License Agreement",
+    "privacyPolicy": "Privacy Policy",
     "alerts": {
       "updateReadyTitle": "Update ready",
       "updateReadyBodyFirst": "A new version is downloaded and waiting. Reload now to apply it, or continue and it'll apply on next launch.",
@@ -186,18 +188,20 @@
     "restoreCta": "Restore purchases",
     "restoreExplainerTitle": "What does this do?",
     "restoreExplainerBody": "Restore Purchases asks the App Store or Google Play whether your Apple ID or Google Account has already paid for MEE somewhere before — on an old phone, a factory-reset device, or a re-install. If it finds a receipt, your version unlocks again at no extra cost.",
+    "restoreExplainerBody_ios": "Restore Purchases asks the App Store whether your Apple ID has already paid for MEE somewhere before — on an old phone, a factory-reset device, or a re-install. If it finds a receipt, your version unlocks again at no extra cost.",
     "restoreExplainerBullet1": "Free to tap — never charges you again",
     "restoreExplainerBullet2": "Signed in with the same store account? You're covered.",
     "restoreExplainerBullet3": "Nothing to restore? You'll just see a \"no purchases found\" note — safe to try.",
     "restoreExplainerOk": "Got it",
     "pickHint": "Pick a version to continue",
     "footerLegal": "Prices shown in USD. Local pricing applies at checkout. All sales final — contact us if something looks wrong.",
-    "footNote": "One-time payments · No subscriptions · No refunds",
+    "footNote": "One-time payments · No subscriptions",
     "alerts": {
       "pendingTitle": "Waiting for approval",
       "pendingBody": "Your payment is not finished yet. The version unlocks by itself once the store approves it.",
       "tapRestore": "The store already has your payment. Tap Restore purchases to unlock it. You won't be charged again.",
       "storeUnavailable": "The App Store or Google Play can't be reached right now. Nothing was charged. Check your connection and try again.",
+      "storeUnavailable_ios": "The App Store can't be reached right now. Nothing was charged. Check your connection and try again.",
       "restoreFailedTitle": "Couldn't restore",
       "restoredNoneTitle": "Nothing to restore",
       "purchaseFailedTitle": "Purchase failed",
@@ -574,6 +578,7 @@
     "footer": "The two reserved slots hold space for future languages. Each language opens with the version on its badge: English with Blueprint, French, Spanish and Portuguese with Author, Russian and Hindi with Studio, German and Chinese with Carpet.",
     "cantOpenSettingsTitle": "Can't open settings",
     "cantOpenSettingsBody": "Open your device's Settings app and look for Language & Input (Android) or General › Keyboard (iOS) to add a new keyboard.",
+    "cantOpenSettingsBody_ios": "Open your device's Settings app and look for General › Keyboard to add a new keyboard.",
     "keyboardHint": {
       "es": "Your default Latin keyboard works. Switch to a Spanish layout if you want ñ and accented vowels under a long-press.",
       "fr": "Your default Latin keyboard works. A French (AZERTY) layout speeds up ç, œ and the accent grave.",

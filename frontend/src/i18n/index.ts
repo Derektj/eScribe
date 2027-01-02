@@ -20,6 +20,7 @@
 
 import { I18n } from "i18n-js";
 import { useEffect, useMemo, useState } from "react";
+import { Platform } from "react-native";
 
 import en from "./locales/en.json";
 
@@ -107,6 +108,16 @@ export function getAppLocale(): Locale {
   return (i18n.locale as Locale) ?? "en";
 }
 
+// Texts that name Google Play or Android have an iPhone/iPad version
+// under "<key>_ios": Apple rejects apps that mention other mobile
+// platforms (Guideline 2.3.10). Keep both versions in every catalog.
+const IOS_TEXTS = new Set([
+  "settings.restore.subtitle",
+  "versions.restoreExplainerBody",
+  "versions.alerts.storeUnavailable",
+  "languages.cantOpenSettingsBody",
+]);
+
 // ---------- Hook ----------
 
 export function useT() {
@@ -121,7 +132,7 @@ export function useT() {
   return useMemo(() => {
     // Bind so callers can do `const t = useT(); t("home.title")`.
     const t = (key: string, options?: object) =>
-      i18n.t(key, options as any);
+      i18n.t(Platform.OS === "ios" && IOS_TEXTS.has(key) ? `${key}_ios` : key, options as any);
     return t;
   }, []);
 }

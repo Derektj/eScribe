@@ -13,6 +13,8 @@
 //   5. In `purchaseTier` call `Purchases.purchasePackage(pkg)` — the
 //      "mock unlock" branch below is only reached in dev preview.
 
+import { Platform } from "react-native";
+
 import { storage } from "@/src/utils/storage";
 
 export { TIER_ORDER } from "./tier";
@@ -78,8 +80,9 @@ async function setStoredActiveTier(t: Tier | null): Promise<void> {
 export const PRETEND_PURCHASES =
   __DEV__ || process.env.EXPO_PUBLIC_DEMO_PURCHASES === "1";
 
-export const STORE_UNAVAILABLE =
-  "The App Store / Google Play isn't reachable right now. Check your connection and try again.";
+export const STORE_UNAVAILABLE = `${
+  Platform.OS === "ios" ? "The App Store" : "Google Play"
+} isn't reachable right now. Check your connection and try again.`;
 
 // ---------- Public API ----------
 
