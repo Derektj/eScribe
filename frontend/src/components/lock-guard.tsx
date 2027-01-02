@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { AppState, Platform, StyleSheet, View } from "react-native";
 
 import { useAutoLock } from "@/src/lib/auto-lock";
+import { useEntitlements } from "@/src/lib/entitlements";
 import { startLock, useLockState } from "@/src/lib/lock-state";
 import { mee, useAccent } from "@/src/theme";
 
@@ -18,7 +19,10 @@ const OPEN_ROUTES = new Set(["", "index", "start", "versions", "eula", "about", 
 
 export function LockGuard() {
   useAccent();
-  useAutoLock();
+  const ent = useEntitlements();
+  // Until the version is known, keep to the safe side and lock.
+  useAutoLock(ent.loading || ent.has("auto_lock"));
+  const masksRecents = ent.loading || ent.has("locked_recents_mask");
   const { status, configured } = useLockState();
   const segments = useSegments() as string[];
   const isPrivate = !OPEN_ROUTES.has(segments[0] ?? "");
@@ -40,7 +44,7 @@ export function LockGuard() {
     router.replace("/start");
   }, [status, isPrivate]);
 
-  const covered = isPrivate && (status !== "open" || (away && configured));
+  const covered = isPrivate && (status !== "open" || (away && configured && masksRecents));
   if (!covered) return null;
   return (
     <View style={[StyleSheet.absoluteFill, styles.cover]} testID="lock-cover">

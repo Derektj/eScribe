@@ -10,6 +10,7 @@ import { Alert, KeyboardAvoidingView, Platform, StyleSheet, Switch, Text, TextIn
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppHeader } from "@/src/components/app-header";
+import { TierLockButton } from "@/src/components/tier-lock-button";
 import { useBackground } from "@/src/lib/background";
 import { listCoverPresets } from "@/src/lib/cover-presets";
 import {
@@ -26,6 +27,7 @@ import {
   type AutoLockChoice,
   type SecurityMode,
 } from "@/src/lib/security";
+import { useEntitlements } from "@/src/lib/entitlements";
 import { setLockConfigured } from "@/src/lib/lock-state";
 import { makeStyles, spacing, useTheme } from "@/src/theme";
 import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
@@ -38,6 +40,13 @@ export default function SecurityScreen() {
   const { colors } = useTheme();
   const insets = useSafeAreaInsets();
   const { bg } = useBackground();
+  // A lock that is already on can always be turned off, whatever the
+  // version, so nobody gets stuck behind one.
+  const ent = useEntitlements();
+  const canLock = ent.has("app_lock");
+  const canRecover = ent.has("recovery_code");
+  const canAutoLock = ent.has("auto_lock");
+  const canBackUp = ent.has("cover_preset_backup");
 
   const [mode, setMode] = useState<SecurityMode>("none");
   const [savedMode, setSavedMode] = useState<SecurityMode>("none");
@@ -73,7 +82,7 @@ export default function SecurityScreen() {
   };
 
   const backupPresets = async () => {
-    if (presetBusy) return;
+    if (presetBusy || !canBackUp) return;
     setPresetBusy(true);
     try {
       const res = await exportCoverPresets();
@@ -98,7 +107,7 @@ export default function SecurityScreen() {
   };
 
   const restorePresets = async () => {
-    if (presetBusy) return;
+    if (presetBusy || !canBackUp) return;
     setPresetBusy(true);
     try {
       const res = await importCoverPresets();
@@ -126,6 +135,7 @@ export default function SecurityScreen() {
   };
 
   const makeRecovery = async () => {
+    if (!canRecover) return;
     setBusy(true);
     try {
       const code = await generateRecoveryCode();
@@ -154,7 +164,7 @@ export default function SecurityScreen() {
       /^[A-Za-z0-9]+$/.test(secret));
 
   const save = async () => {
-    if (!isValid) return;
+    if (!isValid || !canLock) return;
     setBusy(true);
     try {
       await setSecurity(mode, secret, hint.trim().slice(0, 60));
@@ -253,6 +263,8 @@ export default function SecurityScreen() {
             ) : null}
           </View>
 
+          {canLock ? (
+          <>
           <Text style={styles.groupLabel}>PICK A METHOD</Text>
           <View style={styles.segmentRow}>
             {(["pin", "passcode"] as SecurityMode[]).map((m) => {
@@ -344,6 +356,10 @@ export default function SecurityScreen() {
                 : "Update lock"}
             </Text>
           </TouchableOpacity>
+          </>
+          ) : (
+            <TierLockButton feature="app_lock" />
+          )}
 
           {savedMode !== "none" && savedHint ? (
             <Text style={styles.currentHint}>
@@ -386,6 +402,7 @@ export default function SecurityScreen() {
                   No recovery code yet.
                 </Text>
               )}
+              {canRecover ? (
               <TouchableOpacity
                 style={styles.recoveryBtn}
                 onPress={makeRecovery}
@@ -397,6 +414,9 @@ export default function SecurityScreen() {
                   {hasRecovery ? "Generate a new code" : "Generate code"}
                 </Text>
               </TouchableOpacity>
+              ) : (
+                <TierLockButton feature="recovery_code" />
+              )}
             </View>
           ) : null}
 
@@ -417,6 +437,7 @@ export default function SecurityScreen() {
                 ? "No cover presets saved yet."
                 : `${presetCount} preset${presetCount === 1 ? "" : "s"} saved on this device.`}
             </Text>
+            {canBackUp ? (
             <View style={styles.presetBtnRow}>
               <TouchableOpacity
                 style={[
@@ -461,6 +482,9 @@ export default function SecurityScreen() {
                 </Text>
               </TouchableOpacity>
             </View>
+            ) : (
+              <TierLockButton feature="cover_preset_backup" />
+            )}
           </View>
 
           {/* Auto-lock — global toggle plus a duration picker. Kept
@@ -475,6 +499,7 @@ export default function SecurityScreen() {
                 apps for this long. It never interrupts you while you write.
               </Text>
             </View>
+            {canAutoLock ? (
             <Switch
               value={autoLockOn}
               onValueChange={(v) => persistAutoLock(v, autoLockMin)}
@@ -488,9 +513,11 @@ export default function SecurityScreen() {
               }
               testID="auto-lock-toggle"
             />
+            ) : null}
           </View>
+          {canAutoLock ? null : <TierLockButton feature="auto_lock" />}
 
-          {autoLockOn ? (
+          {canAutoLock && autoLockOn ? (
             <View style={styles.autoLockChips}>
               {([10, 20, 30] as AutoLockChoice[]).map((m) => {
                 const active = autoLockMin === m;
@@ -518,7 +545,7 @@ export default function SecurityScreen() {
             </View>
           ) : null}
 
-          {autoLockOn && savedMode === "none" ? (
+          {canAutoLock && autoLockOn && savedMode === "none" ? (
             <Text style={styles.autoLockNote}>
               Set a PIN or passcode above to actually gate the app.
               Auto-lock is inert without one.

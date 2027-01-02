@@ -10,6 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import { Alert, Platform, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { captureRef } from "react-native-view-shot";
 
+import { openVersions, TierLockButton } from "@/src/components/tier-lock-button";
+import { useEntitlements } from "@/src/lib/entitlements";
 import { storage } from "@/src/utils/storage";
 import { makeStyles, spacing, useTheme } from "@/src/theme";
 import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
@@ -74,6 +76,8 @@ export function SnippetComposer({
 }) {
   const styles = useStyles();
   const { colors } = useTheme();
+  // The composer is free; saving looks in it comes with Studio.
+  const canSavePreset = useEntitlements().has("snippet_presets");
   const [text, setText] = useState(() => (initialText || "").slice(0, MAX_LEN));
   const [author, setAuthor] = useState("");
   const [styleIdx, setStyleIdx] = useState(0);
@@ -108,6 +112,7 @@ export function SnippetComposer({
   };
 
   const savePreset = async (name: string) => {
+    if (!canSavePreset) return;
     const preset: Preset = {
       id: `p_${Date.now()}`,
       name: (name || CARD_STYLES[styleIdx].label).slice(0, 24),
@@ -277,6 +282,7 @@ export function SnippetComposer({
 
           <View style={styles.presetsHeader}>
             <Text style={styles.fieldLabel}>PRESETS</Text>
+            {canSavePreset ? (
             <TouchableOpacity
               onPress={() => {
                 setPresetName(CARD_STYLES[styleIdx].label);
@@ -288,9 +294,21 @@ export function SnippetComposer({
               <Feather name="bookmark" size={12} color={colors.brandPrimary} />
               <Text style={styles.savePresetText}>Save current</Text>
             </TouchableOpacity>
+            ) : null}
           </View>
 
-          {showSaveName ? (
+          {canSavePreset ? null : (
+            <TierLockButton
+              feature="snippet_presets"
+              onPress={() => {
+                onClose();
+                // iOS drops a page change made while the sheet is closing.
+                setTimeout(openVersions, 450);
+              }}
+            />
+          )}
+
+          {showSaveName && canSavePreset ? (
             <View style={styles.saveNameRow}>
               <TextInput
                 value={presetName}
@@ -361,7 +379,7 @@ export function SnippetComposer({
                 );
               })}
             </ScrollView>
-          ) : (
+          ) : !canSavePreset ? null : (
             <Text style={styles.presetsEmpty}>
               Save a look with the bookmark to reuse it later.
             </Text>

@@ -15,7 +15,12 @@ import { AppState, type AppStateStatus } from "react-native";
 import { lockNow } from "@/src/lib/lock-state";
 import { readSecurity } from "@/src/lib/security";
 
-export function useAutoLock() {
+// `included` is false only once we know the version has no auto-lock.
+export function useAutoLock(included: boolean) {
+  const includedRef = useRef(included);
+  useEffect(() => {
+    includedRef.current = included;
+  }, [included]);
   const lastBackgroundedAtRef = useRef<number>(0);
   const appStateRef = useRef<AppStateStatus>(AppState.currentState);
 
@@ -37,7 +42,7 @@ export function useAutoLock() {
         lastBackgroundedAtRef.current = 0;
         const cfg = await readSecurity();
         const enabled =
-          cfg.mode !== "none" && cfg.autoLockOn && cfg.autoLockMin > 0;
+          includedRef.current && cfg.mode !== "none" && cfg.autoLockOn && cfg.autoLockMin > 0;
         if (enabled) {
           const thresholdMs = cfg.autoLockMin * 60_000;
           if (elapsed >= thresholdMs) {

@@ -43,6 +43,8 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+import { openVersions, TierLockButton } from "@/src/components/tier-lock-button";
+import { useEntitlements } from "@/src/lib/entitlements";
 import {
   EditorScrollRail,
   type RailHeading,
@@ -937,6 +939,13 @@ function CoverEditor({
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetName, setPresetName] = useState("");
   const [gridOpen, setGridOpen] = useState(false);
+  // Saving new looks comes with Studio. Ones already saved stay usable.
+  const canSavePreset = useEntitlements().has("cover_presets_device");
+  const seeVersions = () => {
+    onClose();
+    // iOS drops a page change made while the sheet is still closing.
+    setTimeout(openVersions, 450);
+  };
 
   useEffect(() => {
     if (!visible) return;
@@ -1000,6 +1009,7 @@ function CoverEditor({
 
   // Persist the current config as a named preset for one-tap reuse.
   const commitPreset = async () => {
+    if (!canSavePreset) return;
     const trimmed = presetName.trim() || `Preset ${presets.length + 1}`;
     await saveCoverPreset(trimmed, coverId, config);
     setSavingPreset(false);
@@ -1356,7 +1366,7 @@ function CoverEditor({
                 {/* Presets */}
                 <View style={styles.presetHeadRow}>
                   <Text style={styles.groupLabelInline}>PRESETS</Text>
-                  {savingPreset ? null : (
+                  {savingPreset || !canSavePreset ? null : (
                     <TouchableOpacity
                       onPress={() => setSavingPreset(true)}
                       style={styles.savePresetBtn}
@@ -1371,7 +1381,12 @@ function CoverEditor({
                     </TouchableOpacity>
                   )}
                 </View>
-                {savingPreset ? (
+                {canSavePreset ? null : (
+                  <View style={{ paddingHorizontal: spacing.xl, marginBottom: spacing.md }}>
+                    <TierLockButton feature="cover_presets_device" onPress={seeVersions} />
+                  </View>
+                )}
+                {savingPreset && canSavePreset ? (
                   <View style={styles.savePresetRow}>
                     <TextInput
                       style={[styles.field, { flex: 1 }]}

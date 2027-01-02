@@ -2488,7 +2488,7 @@ export default function EditorScreen() {
 
       {/* Distraction timer (only in Focus reading theme) */}
       <DistractionTimer
-        visible={readingTheme === "focus"}
+        visible={readingTheme === "focus" && ent.has("distraction_timer")}
         textColor={READING_THEMES[readingTheme].text}
       />
 
