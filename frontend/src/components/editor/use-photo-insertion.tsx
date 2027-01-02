@@ -22,6 +22,7 @@ import {
   type PhotoInsertStyle,
 } from "@/src/components/photo-insert-options";
 import { PhotoMultiReview } from "@/src/components/photo-multi-review";
+import { useEntitlements } from "@/src/lib/entitlements";
 import {
   buildCoverHtml,
   buildFiguresHtml,
@@ -61,6 +62,8 @@ export function usePhotoInsertion(
 ): PhotoInsertionApi {
   const { insertHtmlAtCaret, onBeforePick } = opts;
 
+  const printQuality = useEntitlements().has("print_ready_pdf");
+
   const [pendingSingle, setPendingSingle] = useState<ProcessedPhoto | null>(
     null,
   );
@@ -69,7 +72,7 @@ export function usePhotoInsertion(
   const pickAndInsertImage = useCallback(async () => {
     onBeforePick?.();
     try {
-      const photos = await pickAndProcessPhotos({ multiple: true });
+      const photos = await pickAndProcessPhotos({ multiple: true, printQuality });
       if (!photos || photos.length === 0) return;
       if (photos.length === 1) {
         // Show the Figure vs Cover chooser for a single photo.
@@ -85,7 +88,7 @@ export function usePhotoInsertion(
         e instanceof Error ? e.message : "Please try again.",
       );
     }
-  }, [onBeforePick]);
+  }, [onBeforePick, printQuality]);
 
   const pickAndInsertLogo = useCallback(async () => {
     onBeforePick?.();

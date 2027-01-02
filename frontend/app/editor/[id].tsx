@@ -29,6 +29,7 @@ import { exportDocument, htmlToText, ExportFormat } from "@/src/lib/exporters";
 import { composePubBody, renderPrintableHtml } from "@/src/lib/print-renderer";
 import {
   buildStationeryPrintHtml,
+  pressPoints,
   sheetSpec,
   stationeryContentCss,
   stationeryPaginateScript,
@@ -1100,12 +1101,13 @@ export default function EditorScreen() {
   const buildStationeryPrint = async (
     bodyHtml: string,
     docTitle: string,
-  ): Promise<{ html: string; pointsW: number; pointsH: number } | null> => {
+    printReady = false,
+  ): Promise<{ html: string; pointsW: number; pointsH: number; lowRes: number } | null> => {
     const paperId = stationeryRef.current;
     // Documents with a cover page use this path too, so the cover gets a
     // whole page of its own in every export.
     const hasCover = /<section[^>]*class="[^"]*\bmee-cover\b(?![^"]*mee-cover-frame)/i.test(bodyHtml);
-    if ((!paperId && !hasCover) || isWeb) return null;
+    if ((!paperId && !hasCover && !printReady) || isWeb) return null;
     const spec = sheetSpec(prefs.pageSize);
     const c = paperId
       ? stationeryColors(paperId)
@@ -1124,7 +1126,7 @@ export default function EditorScreen() {
       const timer = setTimeout(() => {
         pageWaiters.current.delete(req);
         resolve(null);
-      }, 12000);
+      }, printReady ? 25000 : 12000);
       pageWaiters.current.set(req, (d) => {
         clearTimeout(timer);
         resolve(d);
@@ -1136,6 +1138,7 @@ export default function EditorScreen() {
           css,
           contentW: spec.contentW,
           contentH: spec.contentH,
+          sheetW: spec.w,
         }),
       );
     });
@@ -1150,9 +1153,12 @@ export default function EditorScreen() {
         fontSize: docFont.size,
         pageNumbers: prefs.pageNumbers,
         tint: tintRef.current,
+        printReady,
       }),
-      pointsW: spec.pointsW,
-      pointsH: spec.pointsH,
+      ...(printReady
+        ? pressPoints(prefs.pageSize)
+        : { pointsW: spec.pointsW, pointsH: spec.pointsH }),
+      lowRes: Number(result.lowRes) || 0,
     };
   };
 
@@ -1167,16 +1173,38 @@ export default function EditorScreen() {
       setShowPaywall(true);
       return;
     }
+    if (format === "printpdf" && !ent.has("print_ready_pdf")) {
+      setShowPaywall(true);
+      return;
+    }
+    const formatName = format === "printpdf" ? "PDF" : format.toUpperCase();
     const guardLabel = mode === "save"
-      ? t("editor.guards.action.save", { format: format.toUpperCase() })
-      : t("editor.guards.action.export", { format: format.toUpperCase() });
+      ? t("editor.guards.action.save", { format: formatName })
+      : t("editor.guards.action.export", { format: formatName });
     if (!guardExportOrPrint(guardLabel)) return;
     try {
       await flushSave();
       const prebuilt =
-        format === "pdf" || format === "html"
-          ? await buildStationeryPrint(stripDocLegend(latestHtml.current), title)
+        format === "pdf" || format === "html" || format === "printpdf"
+          ? await buildStationeryPrint(stripDocLegend(latestHtml.current), title, format === "printpdf")
           : null;
+      if (format === "printpdf" && prebuilt && prebuilt.lowRes > 0) {
+        // iOS drops an alert shown while the menu is still closing.
+        await new Promise((r) => setTimeout(r, 450));
+        const n = prebuilt.lowRes;
+        const goOn = await new Promise<boolean>((resolve) =>
+          Alert.alert(
+            n === 1 ? "One picture is below 300 dpi" : `${n} pictures are below 300 dpi`,
+            "They may look soft on paper. For the sharpest print, make them smaller on the page or add them again from a larger photo.",
+            [
+              { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
+              { text: "Export anyway", onPress: () => resolve(true) },
+            ],
+            { cancelable: false },
+          ),
+        );
+        if (!goOn) return;
+      }
       const uri = await exportDocument({
         title,
         prebuilt: prebuilt ?? undefined,
@@ -2505,6 +2533,7 @@ export default function EditorScreen() {
         onClose={() => setShowFileOps(false)}
         topInset={insets.top}
         hasRtf={ent.has("rtf")}
+        hasPrintReady={ent.has("print_ready_pdf")}
         onSaveAs={onSaveAsFormat}
         onExport={onExportFormat}
         onPrint={onPrint}
@@ -2548,6 +2577,7 @@ export default function EditorScreen() {
         hasFindReplace={ent.has("snippet_presets")}
         hasUserTemplates={ent.has("user_templates")}
         hasDocxImport={ent.has("docx_import")}
+        hasPrintReady={ent.has("print_ready_pdf")}
         hasHandwritingRaw={ent.has("handwriting_raw")}
         hasHandwritingPolished={ent.has("handwriting")}
         onFindReplace={() => {

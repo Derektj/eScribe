@@ -14,7 +14,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 export type ExportMode = "save" | "export";
-export type RecentFileFormat = "txt" | "html" | "rtf" | "pdf";
+export type RecentFileFormat = "txt" | "html" | "rtf" | "pdf" | "printpdf";
 
 export type RecentExport = {
   format: RecentFileFormat;

@@ -15,7 +15,7 @@ import { decodeEntities } from "./html-entities";
 import { renderPrintableHtml, stripCommandPills } from "./print-renderer";
 import { stripStationery } from "./stationery";
 
-export type ExportFormat = "html" | "txt" | "rtf" | "pdf";
+export type ExportFormat = "html" | "txt" | "rtf" | "pdf" | "printpdf";
 
 const documentsDir = (): string => {
   // Scoped cacheDirectory is the only path Expo Go lets us write to AND
@@ -59,6 +59,7 @@ const mimeFor = (format: ExportFormat): string => {
     case "rtf":
       return "application/rtf";
     case "pdf":
+    case "printpdf":
       return "application/pdf";
   }
 };
@@ -333,6 +334,10 @@ export async function exportDocument(params: {
       uri = await writeFile(`${base}.rtf`, htmlToRtf(stripCommandPills(html), fontFamily), mime);
       break;
     }
+    case "printpdf":
+      // Laid out by the editor, with bleed and crop marks.
+      if (!prebuilt) throw new Error("The pages could not be laid out for print. Please try again.");
+    // falls through
     case "pdf": {
       // Honour rotation + numbering pill markers when producing the PDF.
       const printable = await withEmbeddedFonts(prebuilt ? prebuilt.html : renderPrintableHtml({
@@ -380,7 +385,7 @@ export async function exportDocument(params: {
           ...(prebuilt ? { width: prebuilt.pointsW, height: prebuilt.pointsH } : {}),
         });
         if (!result?.base64) throw new Error("PDF generation returned no base64");
-        uri = await writeBinary(`${base}.pdf`, result.base64);
+        uri = await writeBinary(`${base}${format === "printpdf" ? "-print-ready" : ""}.pdf`, result.base64);
       }
       break;
     }

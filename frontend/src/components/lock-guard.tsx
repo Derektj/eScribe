@@ -10,6 +10,7 @@ import { router, useSegments } from "expo-router";
 import { useEffect, useState } from "react";
 import { AppState, Platform, StyleSheet, View } from "react-native";
 
+import RecentsMask from "@/modules/expo-recents-mask";
 import { useAutoLock } from "@/src/lib/auto-lock";
 import { useEntitlements } from "@/src/lib/entitlements";
 import { startLock, useLockState } from "@/src/lib/lock-state";
@@ -29,6 +30,12 @@ export function LockGuard() {
   const [away, setAway] = useState(false);
 
   useEffect(startLock, []);
+
+  // Android needs telling ahead of time, and covers every page.
+  const hideRecents = configured && masksRecents;
+  useEffect(() => {
+    if (Platform.OS === "android") RecentsMask?.setHidden(hideRecents).catch(() => {});
+  }, [hideRecents]);
 
   // iPhone takes its app-switcher picture as the app goes inactive.
   useEffect(() => {

@@ -5,13 +5,16 @@
 
 import Feather from "@react-native-vector-icons/feather";
 import * as FileSystem from "expo-file-system/legacy";
+import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
-import { useEffect, useRef, useState } from "react";
-import { Alert, Platform, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { Alert, PixelRatio, Platform, Pressable, StyleSheet, Switch, Text, TextInput, TouchableOpacity, View } from "react-native";
 import { captureRef } from "react-native-view-shot";
 
+import { BASE_W, SNIPPET_BRAND, SNIPPET_SIZES, SnippetCard, snippetHtml } from "@/src/components/snippet-card";
 import { openVersions, TierLockButton } from "@/src/components/tier-lock-button";
 import { useEntitlements } from "@/src/lib/entitlements";
+import { withEmbeddedFonts } from "@/src/lib/font-embed";
 import { storage } from "@/src/utils/storage";
 import { makeStyles, spacing, useTheme } from "@/src/theme";
 import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
@@ -60,6 +63,14 @@ type Preset = {
   font_family: string;
 };
 
+// Advanced exports (Carpet): social sizes, file types, no MEE name.
+type FileType = "png" | "jpg" | "pdf";
+const FILE_TYPES: { key: FileType; label: string; mime: string; uti: string }[] = [
+  { key: "png", label: "PNG", mime: "image/png", uti: "public.png" },
+  { key: "jpg", label: "JPG", mime: "image/jpeg", uti: "public.jpeg" },
+  { key: "pdf", label: "PDF", mime: "application/pdf", uti: "com.adobe.pdf" },
+];
+
 const MAX_LEN = 320;
 const PRESETS_KEY = "snippet.presets";
 
@@ -76,8 +87,17 @@ export function SnippetComposer({
 }) {
   const styles = useStyles();
   const { colors } = useTheme();
-  // The composer is free; saving looks in it comes with Studio.
-  const canSavePreset = useEntitlements().has("snippet_presets");
+  // The composer is free; saving looks in it comes with Studio, and
+  // choosing the size, file type and name with Carpet.
+  const ent = useEntitlements();
+  const canSavePreset = ent.has("snippet_presets");
+  const advanced = ent.has("advanced_snippets");
+  const [sizePick, setSizePick] = useState(0);
+  const [typePick, setTypePick] = useState<FileType>("png");
+  const [brandPick, setBrandPick] = useState(true);
+  const [cardH, setCardH] = useState(BASE_W);
+  const size = SNIPPET_SIZES[advanced ? sizePick : 0];
+  const fileType: FileType = advanced ? typePick : "png";
   const [text, setText] = useState(() => (initialText || "").slice(0, MAX_LEN));
   const [author, setAuthor] = useState("");
   const [styleIdx, setStyleIdx] = useState(0);
@@ -86,9 +106,23 @@ export function SnippetComposer({
   const [presets, setPresets] = useState<Preset[]>([]);
   const [showSaveName, setShowSaveName] = useState(false);
   const [presetName, setPresetName] = useState("");
-  const cardRef = useRef<View>(null);
+  const cardRef = useRef<ComponentRef<typeof View>>(null);
+  const fullRef = useRef<ComponentRef<typeof View>>(null);
 
-  const style: CardStyle = CARD_STYLES[styleIdx];
+  const look: CardStyle = CARD_STYLES[styleIdx];
+  const card = {
+    text: text.trim(),
+    author: author.trim(),
+    font: activeFont,
+    look,
+    size,
+    brand: !advanced || brandPick,
+  };
+  const seeVersions = () => {
+    onClose();
+    // iOS drops a page change made while the sheet is still closing.
+    setTimeout(openVersions, 450);
+  };
 
   // Load saved presets on mount / when visible flips true.
   useEffect(() => {
@@ -156,11 +190,27 @@ export function SnippetComposer({
       // Android rejects reads/copies/shares of paths outside the
       // current experience's scoped cache, which previously caused the
       // "Not allowed to read the file" error.
-      const b64raw = await captureRef(cardRef, {
-        format: "png",
-        quality: 1,
-        result: "base64",
-      });
+      let b64raw: string;
+      if (fileType === "pdf") {
+        const page = snippetHtml({ ...card, cardHeight: cardH });
+        const made = await Print.printToFileAsync({
+          html: await withEmbeddedFonts(page.html),
+          width: page.pointsW,
+          height: page.pointsH,
+          base64: true,
+        });
+        if (!made.base64) throw new Error("The PDF came back empty. Please try again.");
+        b64raw = made.base64;
+      } else {
+        // iOS counts in points, Android in pixels.
+        const per = Platform.OS === "ios" ? PixelRatio.get() : 1;
+        b64raw = await captureRef(size.w ? fullRef : cardRef, {
+          format: fileType,
+          quality: fileType === "jpg" ? 0.95 : 1,
+          result: "base64",
+          ...(size.w ? { width: size.w / per, height: size.h / per } : {}),
+        });
+      }
       // Belt-and-braces: strip any `data:…;base64,` prefix and
       // whitespace, pad to a multiple of 4.
       let b64 = b64raw.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
@@ -170,21 +220,22 @@ export function SnippetComposer({
       else if (mod === 1) b64 = b64.slice(0, -1);
 
       const dir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory ?? "";
-      const nice = `${dir}freetype-snippet-${Date.now()}.png`;
+      const nice = `${dir}mee-snippet-${Date.now()}.${fileType}`;
       try { await FileSystem.deleteAsync(nice, { idempotent: true }); } catch {}
       await FileSystem.writeAsStringAsync(nice, b64, {
         encoding: FileSystem.EncodingType.Base64,
       });
+      const type = FILE_TYPES.find((f) => f.key === fileType) ?? FILE_TYPES[0];
       const canShare = await Sharing.isAvailableAsync();
       if (canShare) {
         await Sharing.shareAsync(nice, {
-          mimeType: "image/png",
+          mimeType: type.mime,
           dialogTitle: "Share snippet",
-          UTI: "public.png",
+          UTI: type.uti,
         });
       }
     } catch (e) {
-      Alert.alert("Could not create image", e instanceof Error ? e.message : "Please try again.");
+      Alert.alert(fileType === "pdf" ? "Could not create PDF" : "Could not create image", e instanceof Error ? e.message : "Please try again.");
     } finally {
       setSharing(false);
     }
@@ -207,31 +258,14 @@ export function SnippetComposer({
             Compose a beautifully typeset image card that anyone can share.
           </Text>
 
-          {/* Preview card (this View is captured) */}
           <View style={styles.previewWrap}>
-            <View
+            <SnippetCard
               ref={cardRef}
-              collapsable={false}
-              style={[styles.card, { backgroundColor: style.bg }]}
+              {...card}
+              width={size.key === "story" ? 210 : size.key === "portrait" ? 250 : BASE_W}
+              onLayout={(e) => setCardH(e.nativeEvent.layout.height)}
               testID="snippet-preview"
-            >
-              <View style={[styles.cardAccent, { backgroundColor: style.accent }]} />
-              <Text
-                style={[
-                  styles.cardQuote,
-                  { color: style.text, fontFamily: activeFont },
-                ]}
-              >
-                “{text.trim() || "Your passage will appear here."}”
-              </Text>
-              <View style={styles.cardFooter}>
-                <View style={[styles.cardFooterRule, { backgroundColor: style.muted }]} />
-                {author.trim() ? (
-                  <Text style={[styles.cardAuthor, { color: style.muted }]}>— {author.trim()}</Text>
-                ) : null}
-                <Text style={[styles.cardBrand, { color: style.accent }]}>FreeType</Text>
-              </View>
-            </View>
+            />
           </View>
 
           <Text style={styles.fieldLabel}>PASSAGE ({text.length}/{MAX_LEN})</Text>
@@ -280,6 +314,54 @@ export function SnippetComposer({
             })}
           </ScrollView>
 
+          <Text style={styles.fieldLabel}>SIZE AND FILE</Text>
+          {advanced ? (
+            <>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.styleRow}
+              >
+                {SNIPPET_SIZES.map((s, i) => (
+                  <TouchableOpacity
+                    key={s.key}
+                    onPress={() => setSizePick(i)}
+                    style={[styles.optionChip, i === sizePick && styles.styleChipActive]}
+                    accessibilityState={{ selected: i === sizePick }}
+                    testID={`snippet-size-${s.key}`}
+                  >
+                    <Text style={[styles.styleLabel, i === sizePick && styles.styleLabelActive]}>{s.label}</Text>
+                    <Text style={styles.optionHint}>{s.hint}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+              <View style={[styles.styleRow, { flexDirection: "row" }]}>
+                {FILE_TYPES.map((f) => (
+                  <TouchableOpacity
+                    key={f.key}
+                    onPress={() => setTypePick(f.key)}
+                    style={[styles.optionChip, { flex: 1 }, f.key === typePick && styles.styleChipActive]}
+                    accessibilityState={{ selected: f.key === typePick }}
+                    testID={`snippet-type-${f.key}`}
+                  >
+                    <Text style={[styles.styleLabel, f.key === typePick && styles.styleLabelActive]}>{f.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+              <View style={styles.brandRow}>
+                <Text style={[styles.styleLabel, { flex: 1 }]}>Show “{SNIPPET_BRAND}”</Text>
+                <Switch
+                  value={brandPick}
+                  onValueChange={setBrandPick}
+                  trackColor={{ true: colors.brandPrimary, false: colors.border }}
+                  testID="snippet-brand"
+                />
+              </View>
+            </>
+          ) : (
+            <TierLockButton feature="advanced_snippets" onPress={seeVersions} />
+          )}
+
           <View style={styles.presetsHeader}>
             <Text style={styles.fieldLabel}>PRESETS</Text>
             {canSavePreset ? (
@@ -300,11 +382,7 @@ export function SnippetComposer({
           {canSavePreset ? null : (
             <TierLockButton
               feature="snippet_presets"
-              onPress={() => {
-                onClose();
-                // iOS drops a page change made while the sheet is closing.
-                setTimeout(openVersions, 450);
-              }}
+              onPress={seeVersions}
             />
           )}
 
@@ -386,6 +464,13 @@ export function SnippetComposer({
           )}
         </ScrollView>
 
+        {/* Full-size copy, off screen, so big exports stay sharp. */}
+        {size.w ? (
+          <View style={styles.offscreen} pointerEvents="none" aria-hidden>
+            <SnippetCard ref={fullRef} {...card} width={size.w / PixelRatio.get()} />
+          </View>
+        ) : null}
+
         <View style={styles.actions}>
           <TouchableOpacity style={styles.secondaryBtn} onPress={onClose} testID="snippet-cancel">
             <Text style={styles.secondaryBtnText}>Cancel</Text>
@@ -397,7 +482,7 @@ export function SnippetComposer({
             testID="snippet-share"
           >
             <Feather name="share-2" size={14} color={colors.onBrandPrimary} />
-            <Text style={styles.primaryBtnText}>{sharing ? "Preparing…" : "Share image"}</Text>
+            <Text style={styles.primaryBtnText}>{sharing ? "Preparing…" : fileType === "pdf" ? "Share PDF" : "Share image"}</Text>
           </TouchableOpacity>
         </View>
       </Pressable>
@@ -435,28 +520,6 @@ const useStyles = makeStyles((colors) => ({
     borderRadius: 6,
     marginBottom: spacing.lg,
   },
-  card: {
-    width: 300,
-    minHeight: 300,
-    padding: spacing.xl,
-    borderRadius: 6,
-    justifyContent: "space-between",
-  },
-  cardAccent: { width: 32, height: 3, marginBottom: spacing.md },
-  cardQuote: {
-    fontSize: 20,
-    lineHeight: 28,
-    flex: 1,
-  },
-  cardFooter: { marginTop: spacing.lg, gap: 8 },
-  cardFooterRule: { height: StyleSheet.hairlineWidth, width: 40, opacity: 0.6 },
-  cardAuthor: { fontSize: 12, fontStyle: "italic" },
-  cardBrand: {
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 2,
-  },
-
   fieldLabel: {
     color: colors.muted,
     fontSize: 10,
@@ -485,6 +548,18 @@ const useStyles = makeStyles((colors) => ({
     fontSize: 14,
     backgroundColor: colors.surfaceSecondary,
   },
+  offscreen: { position: "absolute", left: -6000, top: 0 },
+  optionChip: {
+    minHeight: 44,
+    paddingHorizontal: spacing.md,
+    justifyContent: "center",
+    alignItems: "center",
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: colors.border,
+  },
+  optionHint: { color: colors.muted, fontSize: 10, marginTop: 2 },
+  brandRow: { flexDirection: "row", alignItems: "center", minHeight: 44, marginBottom: spacing.md },
   styleRow: { gap: spacing.sm, paddingVertical: spacing.xs },
   styleChip: {
     alignItems: "center",

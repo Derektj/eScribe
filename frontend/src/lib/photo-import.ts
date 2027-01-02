@@ -29,7 +29,10 @@ const SAFE_MIMES = new Set([
   "image/webp",
 ]);
 
-const MAX_EDGE = 1600; // px — plenty of resolution for A4 / Letter print
+const MAX_EDGE = 1600; // px — sharp on screen and for everyday printing
+// Studio keeps enough pixels to fill the text area of an A4 or Letter
+// page at 300 dots per inch.
+const PRINT_BOX = { width: 2200, height: 3000 };
 
 async function requestPerm(): Promise<boolean> {
   const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -53,6 +56,8 @@ async function requestPerm(): Promise<boolean> {
 export interface PickOptions {
   multiple: boolean;
   selectionLimit?: number;
+  /** Keep enough pixels for a 300 dpi print. */
+  printQuality?: boolean;
 }
 
 export async function pickAndProcessPhotos(
@@ -111,14 +116,20 @@ export async function pickAndProcessPhotos(
     }
 
     const longestEdge = Math.max(asset.width ?? 0, asset.height ?? 0);
-    const needsResize = longestEdge > MAX_EDGE;
+    const w = asset.width ?? 0;
+    const h = asset.height ?? 0;
+    const byHeight = opts.printQuality
+      ? h / PRINT_BOX.height > w / PRINT_BOX.width
+      : h > w;
+    const needsResize = opts.printQuality
+      ? w > PRINT_BOX.width || h > PRINT_BOX.height
+      : longestEdge > MAX_EDGE;
     const resizeSpec = needsResize
       ? [
           {
-            resize:
-              (asset.width ?? 0) >= (asset.height ?? 0)
-                ? { width: MAX_EDGE }
-                : { height: MAX_EDGE },
+            resize: byHeight
+              ? { height: opts.printQuality ? PRINT_BOX.height : MAX_EDGE }
+              : { width: opts.printQuality ? PRINT_BOX.width : MAX_EDGE },
           },
         ]
       : [];

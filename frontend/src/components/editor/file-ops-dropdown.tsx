@@ -36,6 +36,8 @@ import {
   View,
 } from "react-native";
 
+import { FEATURE_TIER } from "@/src/lib/entitlements";
+import { TIER_INFO } from "@/src/lib/iap";
 import {
   loadRecentExports,
   subscribeRecentExports,
@@ -43,7 +45,7 @@ import {
 } from "@/src/lib/recent-exports";
 import { makeStyles, spacing, useTheme } from "@/src/theme";
 
-export type FileFormat = "txt" | "html" | "rtf" | "pdf";
+export type FileFormat = "txt" | "html" | "rtf" | "pdf" | "printpdf";
 
 type Props = {
   visible: boolean;
@@ -63,6 +65,7 @@ type Props = {
    *  always shown so writers can see the format exists, but tapping
    *  it will route through the editor's paywall when not entitled. */
   hasRtf?: boolean;
+  hasPrintReady?: boolean;
 };
 
 type Submenu = "save" | "export" | null;
@@ -76,6 +79,7 @@ export function FileOpsDropdown({
   onExport,
   onMoreTools,
   hasRtf,
+  hasPrintReady,
 }: Props) {
   const { colors } = useTheme();
   const styles = useStyles();
@@ -152,7 +156,7 @@ export function FileOpsDropdown({
                           color={colors.brandPrimary}
                         />
                         <Text style={styles.recentChipText}>
-                          {r.format.toUpperCase()}
+                          {r.format === "printpdf" ? "PRINT PDF" : r.format.toUpperCase()}
                         </Text>
                       </TouchableOpacity>
                     ))}
@@ -272,7 +276,12 @@ export function FileOpsDropdown({
               </View>
 
               {FORMAT_ROWS.map((f) => {
-                const locked = f.key === "rtf" && !hasRtf;
+                const needs =
+                  f.key === "rtf" && !hasRtf
+                    ? "rtf"
+                    : f.key === "printpdf" && !hasPrintReady
+                      ? "print_ready_pdf"
+                      : null;
                 return (
                   <TouchableOpacity
                     key={f.key}
@@ -287,14 +296,14 @@ export function FileOpsDropdown({
                       <Text style={styles.rowLabel}>{f.label}</Text>
                       <Text style={styles.rowHint}>{f.hint}</Text>
                     </View>
-                    {locked ? (
+                    {needs ? (
                       <View style={styles.lockChip}>
                         <Feather
                           name="lock"
                           size={10}
                           color={colors.brandPrimary}
                         />
-                        <Text style={styles.lockChipText}>Studio</Text>
+                        <Text style={styles.lockChipText}>{TIER_INFO[FEATURE_TIER[needs]].name}</Text>
                       </View>
                     ) : null}
                   </TouchableOpacity>
@@ -315,6 +324,7 @@ const FORMAT_ROWS: {
   badge: string;
 }[] = [
   { key: "pdf",  label: "PDF",   hint: "Final delivery format",            badge: "PDF" },
+  { key: "printpdf", label: "Print-ready PDF", hint: "For a print shop: 300 dpi, bleed, crop marks", badge: "300" },
   { key: "html", label: "HTML",  hint: "Opens in any browser or Word",     badge: "HT" },
   { key: "txt",  label: "Plain text", hint: "Just the words, no styling",  badge: "TXT" },
   { key: "rtf",  label: "RTF",   hint: "Interchange with word processors", badge: "RTF" },

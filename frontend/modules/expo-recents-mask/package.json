@@ -1,0 +1,13 @@
+{
+  "name": "expo-recents-mask",
+  "version": "0.1.0",
+  "description": "Hides MEE's picture in Android's recent-apps screen.",
+  "main": "index.ts",
+  "types": "index.ts",
+  "license": "MIT",
+  "private": true,
+  "peerDependencies": {
+    "expo": "*",
+    "react-native": "*"
+  }
+}

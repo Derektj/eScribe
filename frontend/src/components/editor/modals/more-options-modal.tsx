@@ -34,7 +34,8 @@ type ExportRow = {
 };
 
 const EXPORTS: readonly ExportRow[] = [
-  { key: "pdf", label: "PDF", hint: "Universal, print-ready", icon: "file" },
+  { key: "pdf", label: "PDF", hint: "Universal, ready to share", icon: "file" },
+  { key: "printpdf", label: "Print-ready PDF", hint: "For a print shop: 300 dpi, bleed, crop marks", icon: "crop" },
   { key: "html", label: "HTML", hint: ".html — opens directly in Word", icon: "code" },
   { key: "rtf", label: "Rich Text (RTF)", hint: "Classic word-processor interchange", icon: "align-left" },
   { key: "txt", label: "Plain text", hint: ".txt — pure content", icon: "file-text" },
@@ -57,6 +58,7 @@ export type MoreOptionsModalProps = {
   hasFindReplace: boolean;
   hasUserTemplates: boolean;
   hasDocxImport: boolean;
+  hasPrintReady: boolean;
   hasHandwritingRaw: boolean;
   hasHandwritingPolished: boolean;
 
@@ -89,6 +91,7 @@ export function MoreOptionsModal({
   hasFindReplace,
   hasUserTemplates,
   hasDocxImport,
+  hasPrintReady,
   hasHandwritingRaw,
   hasHandwritingPolished,
   onFindReplace,
@@ -487,10 +490,17 @@ export function MoreOptionsModal({
               >
                 <Feather name={item.icon} size={18} color={colors.brandPrimary} />
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.moreRowLabel}>{item.label}</Text>
+                  <Text style={styles.moreRowLabel}>
+                    {item.label}
+                    {item.key === "printpdf" && !hasPrintReady ? " · Studio" : ""}
+                  </Text>
                   <Text style={styles.moreRowHint}>{item.hint}</Text>
                 </View>
-                <Feather name="share" size={16} color={colors.muted} />
+                <Feather
+                  name={item.key === "printpdf" && !hasPrintReady ? "lock" : "share"}
+                  size={16}
+                  color={colors.muted}
+                />
               </TouchableOpacity>
             ))}
           </ScrollView>

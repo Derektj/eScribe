@@ -61,6 +61,40 @@ export function sheetSpec(pageSize: string): SheetSpec {
   };
 }
 
+// Print-ready pages (Studio). A print shop cuts the paper after printing,
+// so colour has to run past the cut (the bleed) and little lines outside
+// it show where to cut (the crop marks).
+/** Bleed on each side: 1/8 inch, just over the usual 3 mm. */
+const BLEED = 12;
+/** Bleed plus the strip that holds the crop marks. */
+const SLUG = 36;
+
+/** Page size for a print-ready file, in points. */
+export function pressPoints(pageSize: string): { pointsW: number; pointsH: number } {
+  const s = sheetSpec(pageSize);
+  return {
+    pointsW: Math.round(((s.w + 2 * SLUG) * 72) / 96),
+    pointsH: Math.round(((s.h + 2 * SLUG) * 72) / 96),
+  };
+}
+
+function cropMarks(w: number, h: number): string {
+  const W = w + 2 * SLUG;
+  const H = h + 2 * SLUG;
+  const len = SLUG - BLEED - 4;
+  const lines: string[] = [];
+  for (const x of [SLUG, SLUG + w]) {
+    lines.push(`M${x} 0V${len}`, `M${x} ${H}V${H - len}`);
+  }
+  for (const y of [SLUG, SLUG + h]) {
+    lines.push(`M0 ${y}H${len}`, `M${W} ${y}H${W - len}`);
+  }
+  return (
+    `<svg class="marks" xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">` +
+    `<path d="${lines.join("")}" fill="none" stroke="#000" stroke-width="0.4"/></svg>`
+  );
+}
+
 /** Typography for text on a printed sheet. Used for measuring AND printing. */
 export function stationeryContentCss(opts: {
   fontFamily: string;
@@ -98,7 +132,8 @@ export function stationeryContentCss(opts: {
 
 /**
  * Script for the editor WebView: lays `html` out into pages and posts
- * { type: "MEE_ST_PAGES", data: { req, pages } } back to React Native.
+ * { type: "MEE_ST_PAGES", data: { req, pages, lowRes } } back to React
+ * Native. lowRes counts the pictures that would print under 300 dpi.
  */
 export function stationeryPaginateScript(opts: {
   req: string;
@@ -106,6 +141,8 @@ export function stationeryPaginateScript(opts: {
   css: string;
   contentW: number;
   contentH: number;
+  /** Full sheet width, which covers fill. */
+  sheetW?: number;
 }): string {
   return `(() => {
   var req = ${JSON.stringify(opts.req)};
@@ -130,6 +167,41 @@ export function stationeryPaginateScript(opts: {
     src.innerHTML = ${JSON.stringify(opts.html)};
     host.appendChild(src);
 
+    // A picture has no height until it is decoded, and a page measured
+    // before that would overflow once it is. Give pictures 5 s at most.
+    var pics = Array.prototype.slice.call(src.querySelectorAll('img')).filter(function (im) { return !im.complete; });
+    if (pics.length) {
+      var left = pics.length, started = false;
+      var go = function () { if (!started) { started = true; lay(); } };
+      pics.forEach(function (im) {
+        im.onload = im.onerror = function () { im.onload = im.onerror = null; if (--left <= 0) go(); };
+      });
+      setTimeout(go, 5000);
+    } else {
+      lay();
+    }
+  } catch (e) {
+    post({ req: req, error: String(e && e.message || e) });
+  }
+
+  function countLowRes(pages) {
+    var low = 0;
+    pages.forEach(function (pg) {
+      var k = pg.__meeCover ? ${opts.sheetW ?? Math.floor(opts.contentW)} / W : 1;
+      pg.querySelectorAll('img').forEach(function (im) {
+        var r = im.getBoundingClientRect();
+        if (/^data:image\\/svg/i.test(im.src) || !im.naturalWidth || r.width < 2 || r.height < 2) return;
+        var s = getComputedStyle(im);
+        var sx = (r.width * k) / im.naturalWidth, sy = (r.height * k) / im.naturalHeight;
+        var drawn = s.objectFit === 'contain' ? Math.min(sx, sy) : Math.max(sx, sy);
+        // Android flattens filtered pictures to screen resolution.
+        if (96 / drawn < 295 || (s.filter && s.filter !== 'none')) low++;
+      });
+    });
+    return low;
+  }
+
+  function lay() { try {
     var pages = [];
     var cur = null;
     function newPage() {
@@ -297,11 +369,12 @@ export function stationeryPaginateScript(opts: {
     var out = pages
       .map(function (pg) { return { html: pg.innerHTML, cover: !!pg.__meeCover }; })
       .filter(function (pg, i, a) { return pg.html.trim() || a.length === 1; });
+    var lowRes = countLowRes(pages);
     document.body.removeChild(host);
-    post({ req: req, pages: out });
+    post({ req: req, pages: out, lowRes: lowRes });
   } catch (e) {
     post({ req: req, error: String(e && e.message || e) });
-  }
+  } }
   true;
 })();`;
 }
@@ -322,7 +395,10 @@ export function buildStationeryPrintHtml(opts: {
   pageNumbers?: boolean;
   /** Colour wash over the paper (Aa > Paper tint). */
   tint?: PaperTint | null;
+  /** Add bleed and crop marks for a print shop. */
+  printReady?: boolean;
 }): string {
+  const press = !!opts.printReady;
   const spec = sheetSpec(opts.pageSize);
   const base = opts.paperId
     ? stationeryColors(opts.paperId)
@@ -331,8 +407,14 @@ export function buildStationeryPrintHtml(opts: {
   const frameUrl = opts.paperId
     ? `data:image/svg+xml;charset=utf-8,${encodeURIComponent(stationerySvg(opts.paperId, { width: spec.w, height: spec.h, tint: opts.tint }))}`
     : "";
-  const coverK = spec.w / COVER_W;
-  const coverH = Math.round(spec.h / coverK);
+  // A print-ready cover is laid out a touch larger, so its colour runs
+  // through the bleed.
+  const extra = press ? 2 * BLEED : 0;
+  const coverK = (spec.w + extra) / COVER_W;
+  const coverH = Math.round((spec.h + extra) / coverK);
+  const marks = press ? cropMarks(spec.w, spec.h) : "";
+  const wrap = (sheet: string, last: string, bleed: string) =>
+    press ? `<div class="press${last}"><div class="bleed${bleed}">${sheet}</div>${marks}</div>` : sheet;
   const css = stationeryContentCss({
     fontFamily: opts.fontFamily,
     fontSize: opts.fontSize,
@@ -352,19 +434,42 @@ export function buildStationeryPrintHtml(opts: {
         // The cover fills the whole page with no paper: laid out at its
         // 940px design width and zoomed to the page (zoom, not transform,
         // so print never cuts it at the page edge).
-        return (
-          `<div class="sheet cover${last}"><div class="cover-fit" style="width:${COVER_W}px;height:${coverH - 1}px;zoom:${coverK.toFixed(5)};">${html}</div></div>`
+        return wrap(
+          `<div class="sheet cover${last}"><div class="cover-fit" style="width:${COVER_W}px;height:${press ? coverH : coverH - 1}px;zoom:${coverK.toFixed(5)};">${html}</div></div>`,
+          last,
+          " white",
         );
       }
-      return (
+      return wrap(
         `<div class="sheet${last}">` +
         (frameUrl ? `<img class="frame" alt="" src="${frameUrl}"/>` : "") +
         `<div class="mee-pc content">${html}</div>` +
         (opts.pageNumbers ? `<div class="num">${i + 1}</div>` : "") +
-        `</div>`
+        `</div>`,
+        last,
+        "",
       );
     })
     .join("\n");
+  const pressW = spec.w + 2 * SLUG;
+  const pressH = spec.h + 2 * SLUG;
+  const pressCss = press
+    ? `
+@page { size: ${pressW}px ${pressH}px; margin: 0; }
+html, body { background: #FFFFFF; }
+.press { position: relative; width: ${pressW}px; height: ${pressH - 1}px; overflow: hidden; background: #FFFFFF;
+  page-break-after: always; break-after: page; page-break-inside: avoid; break-inside: avoid; }
+.press.last { page-break-after: auto; break-after: auto; }
+.press .marks { position: absolute; left: 0; top: 0; }
+.press .bleed { position: absolute; left: ${SLUG - BLEED}px; top: ${SLUG - BLEED}px; width: ${spec.w + extra}px; height: ${spec.h + extra}px;
+  overflow: hidden; background: ${colors.paper}; }
+.press .bleed.white { background: #FFFFFF; }
+.press .sheet { position: absolute; left: ${BLEED}px; top: ${BLEED}px; margin: 0; height: ${spec.h}px;
+  page-break-after: auto; break-after: auto; }
+.press .sheet.cover { left: 0; top: 0; width: ${spec.w + extra}px; height: ${spec.h + extra}px; }
+/* Blurred shadows are the one thing print engines flatten to pixels. */
+.press * { box-shadow: none !important; text-shadow: none !important; }`
+    : "";
   return `<!doctype html>
 <html><head><meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -386,7 +491,7 @@ html, body { margin: 0; padding: 0; background: ${colors.paper}; -webkit-print-c
   font: 600 11px -apple-system, system-ui, sans-serif; color: ${colors.deep}; letter-spacing: 1px; }
 @media screen { body { background: #E4DFD6; } .sheet { margin: 16px auto; box-shadow: 0 4px 18px rgba(0,0,0,0.15); } }
 @media print { .sheet { margin: 0; box-shadow: none; } }
-${css}
+${css}${pressCss}
 </style></head>
 <body>
 ${sheets}
