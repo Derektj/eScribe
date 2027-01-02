@@ -11,21 +11,24 @@
 //   docs/<id>.json          one full document (HTML can hold photos)
 //   versions/<id>.json      that document's saved versions, newest first
 //
-// On web (dev preview only) the same keys go to AsyncStorage.
-//
 // The functions mirror the old REST API (same shapes, ISO date
 // strings), so screens did not have to change.
 
-import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Crypto from "expo-crypto";
-import * as FileSystem from "expo-file-system/legacy";
-import { Platform } from "react-native";
 
 import type {
   DocumentFull,
   DocumentListItem,
   DocumentVersionSummary,
 } from "@/src/lib/api";
+import {
+  createQueue,
+  DamagedFileError,
+  listKeys,
+  readJson,
+  removeKey,
+  writeJson,
+} from "@/src/lib/file-store";
 
 type StoredDocument = DocumentFull;
 type StoredVersion = DocumentVersionSummary & {
@@ -36,8 +39,15 @@ type StoredVersion = DocumentVersionSummary & {
 // Autosave fires often; only keep a version if the last one is older
 // than this, so a burst of typing doesn't fill the list.
 const VERSION_THROTTLE_MS = 60_000;
-// Versions hold full HTML (photos included), so cap them per document.
-const MAX_VERSIONS = 50;
+// History goes back 120 days (Carpet's window; lower tiers see less).
+// Recent versions are all kept, older ones thin out to one an hour,
+// then one a day, so an afternoon of writing can't push out last week.
+const HISTORY_MS = 120 * 24 * 60 * 60 * 1000;
+const KEEP_NEWEST = 10;
+// Versions hold full HTML, photos included, and load into memory in one
+// go, so a photo-heavy document keeps fewer of them.
+const MAX_HISTORY_CHARS = 12_000_000;
+const KEEP_ALWAYS = 2;
 
 export class DocumentNotFoundError extends Error {
   constructor() {
@@ -46,78 +56,9 @@ export class DocumentNotFoundError extends Error {
   }
 }
 
-// ---------- tiny key/value layer: files on native, AsyncStorage on web
-
-const IS_WEB = Platform.OS === "web";
-const ROOT = `${FileSystem.documentDirectory ?? ""}mee/`;
-let dirsReady: Promise<void> | null = null;
-
-function ensureDirs(): Promise<void> {
-  if (IS_WEB) return Promise.resolve();
-  if (!dirsReady) {
-    dirsReady = (async () => {
-      for (const sub of ["", "docs/", "versions/"]) {
-        const info = await FileSystem.getInfoAsync(ROOT + sub);
-        if (!info.exists) {
-          await FileSystem.makeDirectoryAsync(ROOT + sub, { intermediates: true });
-        }
-      }
-    })().catch((e) => {
-      dirsReady = null;
-      throw e;
-    });
-  }
-  return dirsReady;
-}
-
-async function readJson<T>(key: string, fallback: T): Promise<T> {
-  try {
-    if (IS_WEB) {
-      const raw = await AsyncStorage.getItem(`mee.fs.${key}`);
-      return raw ? (JSON.parse(raw) as T) : fallback;
-    }
-    await ensureDirs();
-    const path = ROOT + key;
-    const info = await FileSystem.getInfoAsync(path);
-    if (!info.exists) return fallback;
-    return JSON.parse(await FileSystem.readAsStringAsync(path)) as T;
-  } catch {
-    return fallback;
-  }
-}
-
-async function writeJson(key: string, value: unknown): Promise<void> {
-  const body = JSON.stringify(value);
-  if (IS_WEB) {
-    await AsyncStorage.setItem(`mee.fs.${key}`, body);
-    return;
-  }
-  await ensureDirs();
-  // Write next to the target, then swap, so a crash mid-write never
-  // leaves a half-written document behind.
-  const path = ROOT + key;
-  const tmp = `${path}.tmp`;
-  await FileSystem.writeAsStringAsync(tmp, body);
-  await FileSystem.deleteAsync(path, { idempotent: true });
-  await FileSystem.moveAsync({ from: tmp, to: path });
-}
-
-async function removeKey(key: string): Promise<void> {
-  if (IS_WEB) {
-    await AsyncStorage.removeItem(`mee.fs.${key}`);
-    return;
-  }
-  await FileSystem.deleteAsync(ROOT + key, { idempotent: true });
-}
-
-// All writes go through one queue so two saves can't interleave and
-// lose each other's index update.
-let queue: Promise<unknown> = Promise.resolve();
-function serial<T>(task: () => Promise<T>): Promise<T> {
-  const run = queue.then(task, task);
-  queue = run.catch(() => undefined);
-  return run;
-}
+// Reads and writes share one queue: a read can't land in the middle of
+// a save, and two saves can't lose each other's index update.
+const serial = createQueue();
 
 // ---------- helpers
 
@@ -164,9 +105,41 @@ function toListItem(d: StoredDocument): DocumentListItem {
   };
 }
 
+// The list is checked against the document files once per launch. The
+// files are the truth: a document missing from the list (the app was
+// closed mid-save, or the list file was damaged) is added back.
+let indexChecked = false;
+
 async function readIndex(): Promise<DocumentListItem[]> {
-  const rows = await readJson<DocumentListItem[]>(INDEX_KEY, []);
-  return Array.isArray(rows) ? rows : [];
+  let rows: DocumentListItem[] = [];
+  let damaged = false;
+  try {
+    const stored = await readJson<DocumentListItem[]>(INDEX_KEY);
+    if (Array.isArray(stored)) rows = stored;
+    else damaged = stored !== null;
+  } catch (e) {
+    if (!(e instanceof DamagedFileError)) throw e;
+    damaged = true;
+  }
+  if (indexChecked && !damaged) return rows;
+
+  const files = new Set(await listKeys("docs/"));
+  const fixed = rows.filter((r) => files.has(docKey(r.id)));
+  const listed = new Set(fixed.map((r) => docKey(r.id)));
+  for (const key of files) {
+    if (listed.has(key)) continue;
+    try {
+      const doc = await readJson<StoredDocument>(key);
+      if (doc?.id) fixed.push(toListItem(doc));
+    } catch {
+      // One unreadable document must not hide the others.
+    }
+  }
+  if (damaged || fixed.length !== rows.length || fixed.some((r, i) => r !== rows[i])) {
+    await writeJson(INDEX_KEY, fixed);
+  }
+  indexChecked = true;
+  return fixed;
 }
 
 async function upsertIndex(doc: StoredDocument): Promise<void> {
@@ -176,9 +149,44 @@ async function upsertIndex(doc: StoredDocument): Promise<void> {
 }
 
 async function readDoc(id: string): Promise<StoredDocument> {
-  const doc = await readJson<StoredDocument | null>(docKey(id), null);
+  const doc = await readJson<StoredDocument>(docKey(id));
   if (!doc) throw new DocumentNotFoundError();
   return doc;
+}
+
+async function readVersions(id: string): Promise<StoredVersion[]> {
+  try {
+    const list = await readJson<StoredVersion[]>(versionsKey(id));
+    return Array.isArray(list) ? list : [];
+  } catch (e) {
+    if (e instanceof DamagedFileError) return [];
+    throw e;
+  }
+}
+
+/** Which versions to keep, newest first (see HISTORY_MS above). */
+export function thinVersions<
+  V extends { created_at: string; content_html: string; content_text: string },
+>(versions: V[], now: number): V[] {
+  const hour = 60 * 60 * 1000;
+  const day = 24 * hour;
+  const seen = new Set<string>();
+  const out: V[] = [];
+  let chars = 0;
+  for (const v of versions) {
+    const at = new Date(v.created_at).getTime();
+    const age = now - at;
+    if (out.length >= KEEP_NEWEST) {
+      if (age > HISTORY_MS) continue;
+      const slot = age < day ? `h${Math.floor(at / hour)}` : `d${Math.floor(at / day)}`;
+      if (seen.has(slot)) continue;
+      seen.add(slot);
+    }
+    chars += v.content_html.length + v.content_text.length;
+    if (out.length >= KEEP_ALWAYS && chars > MAX_HISTORY_CHARS) break;
+    out.push(v);
+  }
+  return out;
 }
 
 function snapshotOf(doc: StoredDocument): StoredVersion {
@@ -196,7 +204,7 @@ function snapshotOf(doc: StoredDocument): StoredVersion {
 }
 
 async function pushVersion(doc: StoredDocument, throttle: boolean): Promise<void> {
-  const versions = await readJson<StoredVersion[]>(versionsKey(doc.id), []);
+  const versions = await readVersions(doc.id);
   const latest = versions[0];
   if (
     throttle &&
@@ -206,7 +214,7 @@ async function pushVersion(doc: StoredDocument, throttle: boolean): Promise<void
     return;
   }
   versions.unshift(snapshotOf(doc));
-  await writeJson(versionsKey(doc.id), versions.slice(0, MAX_VERSIONS));
+  await writeJson(versionsKey(doc.id), thinVersions(versions, Date.now()));
 }
 
 function newDocument(payload: Partial<DocumentFull>): StoredDocument {
@@ -226,13 +234,15 @@ function newDocument(payload: Partial<DocumentFull>): StoredDocument {
 // ---------- public API (same shapes as the old server routes)
 
 export const localDocuments = {
-  async listDocuments(): Promise<DocumentListItem[]> {
-    const rows = await readIndex();
-    return rows.sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
+  listDocuments(): Promise<DocumentListItem[]> {
+    return serial(async () => {
+      const rows = await readIndex();
+      return rows.sort((a, b) => (a.updated_at < b.updated_at ? 1 : -1));
+    });
   },
 
-  async getDocument(id: string): Promise<DocumentFull> {
-    return readDoc(id);
+  getDocument(id: string): Promise<DocumentFull> {
+    return serial(() => readDoc(id));
   },
 
   createDocument(payload: Partial<DocumentFull>): Promise<DocumentFull> {
@@ -257,7 +267,9 @@ export const localDocuments = {
         (updates.content_html !== undefined && updates.content_html !== existing.content_html) ||
         (updates.title !== undefined && updates.title !== existing.title);
       if (contentChanging) {
-        await pushVersion(existing, true);
+        // History is a safety net: if it can't be written, the save
+        // itself must still go through.
+        await pushVersion(existing, true).catch(() => undefined);
       }
       const next: StoredDocument = { ...existing, ...updates, updated_at: nowIso() };
       await writeJson(docKey(id), next);
@@ -270,9 +282,11 @@ export const localDocuments = {
     return serial(async () => {
       const rows = await readIndex();
       if (!rows.some((r) => r.id === id)) throw new DocumentNotFoundError();
-      await writeJson(INDEX_KEY, rows.filter((r) => r.id !== id));
+      // Document first: if the app closes part way, the next launch
+      // drops the leftover list row instead of bringing the text back.
       await removeKey(docKey(id));
       await removeKey(versionsKey(id));
+      await writeJson(INDEX_KEY, rows.filter((r) => r.id !== id));
       return { success: true };
     });
   },
@@ -294,16 +308,17 @@ export const localDocuments = {
     });
   },
 
-  async listVersions(id: string): Promise<DocumentVersionSummary[]> {
-    await readDoc(id);
-    const versions = await readJson<StoredVersion[]>(versionsKey(id), []);
-    return versions.map(({ content_html: _h, content_text: _t, ...summary }) => summary);
+  listVersions(id: string): Promise<DocumentVersionSummary[]> {
+    return serial(async () => {
+      const versions = await readVersions(id);
+      return versions.map(({ content_html: _h, content_text: _t, ...summary }) => summary);
+    });
   },
 
   restoreVersion(docId: string, versionId: string): Promise<DocumentFull> {
     return serial(async () => {
       const doc = await readDoc(docId);
-      const versions = await readJson<StoredVersion[]>(versionsKey(docId), []);
+      const versions = await readVersions(docId);
       const v = versions.find((x) => x.id === versionId);
       if (!v) throw new Error("Version not found");
       // Keep the current text as a version first, so a wrong restore

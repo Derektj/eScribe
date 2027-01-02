@@ -36,6 +36,8 @@ interface Props {
   effectiveTier: Tier;
   onLockedTap?: () => void;
   onRestored?: () => void;
+  /** Saves waiting edits first, so they can be restored too. */
+  beforeRestore?: () => Promise<boolean>;
 }
 
 function humanTime(iso: string): string {
@@ -62,6 +64,7 @@ export function VersionHistoryModal({
   effectiveTier,
   onLockedTap,
   onRestored,
+  beforeRestore,
 }: Props) {
   const qc = useQueryClient();
   const retentionDays = VERSION_RETENTION_DAYS[effectiveTier];
@@ -88,7 +91,12 @@ export function VersionHistoryModal({
   }, [data, retentionMs]);
 
   const restore = useMutation({
-    mutationFn: (versionId: string) => api.restoreVersion(documentId, versionId),
+    mutationFn: async (versionId: string) => {
+      if (beforeRestore && !(await beforeRestore())) {
+        throw new Error("Your latest changes could not be saved, so nothing was restored.");
+      }
+      return api.restoreVersion(documentId, versionId);
+    },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["document", documentId] });
       await qc.invalidateQueries({ queryKey: ["documents"] });

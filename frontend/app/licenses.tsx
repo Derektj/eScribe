@@ -35,8 +35,6 @@ const SOFTWARE_LIBRARIES: {
   { name: "expo-print", license: "MIT", url: "https://github.com/expo/expo", purpose: "PDF export" },
   { name: "expo-document-picker", license: "MIT", url: "https://github.com/expo/expo", purpose: "File import" },
   { name: "expo-sharing", license: "MIT", url: "https://github.com/expo/expo", purpose: "Share sheet" },
-  { name: "FastAPI", license: "MIT", url: "https://github.com/tiangolo/fastapi", purpose: "Backend API" },
-  { name: "MongoDB Motor", license: "Apache-2.0", url: "https://github.com/mongodb/motor", purpose: "Async Mongo driver" },
 ];
 
 export default function LicensesScreen() {

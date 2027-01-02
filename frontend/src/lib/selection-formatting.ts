@@ -23,8 +23,12 @@
 
 /** Wraps `body` as `(function(){ try { body } catch(e){} })();`. */
 function wrapIIFE(body: string): string {
-  return `(function(){try{${body}}catch(e){}})();`;
+  return `(function(){try{${TELL_APP}${body}}catch(e){}})();`;
 }
+
+// A change made with nothing selected is for the whole document; the
+// editor saves it with the document when it hears about it.
+const TELL_APP = `function tellApp(d){if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify({type:"MEE_DOC_STYLE",data:d}));}`;
 
 /**
  * Applies a font family to the current selection. Also injects the
@@ -32,19 +36,15 @@ function wrapIIFE(body: string): string {
  * so the font actually renders on both the native WebView and the web
  * contenteditable surface.
  *
- * For writer-uploaded (Carpet "custom-font upload") families there is
- * no Google Fonts URL — pass `customFontUri` instead and the script
- * injects a `@font-face` rule pointing at the local file:// URI so
- * the WebView can render it.
+ * Writer-uploaded (Carpet) families have no Google Fonts URL; their
+ * file is given to the page by embedFontsScript (font-embed.ts).
  */
 export function fontFamilyScript(
   family: string,
   googleFontsUrl?: string,
-  customFontUri?: string,
 ): string {
   const safe = family.replace(/"/g, '\\"');
   const cssHref = googleFontsUrl ? JSON.stringify(googleFontsUrl) : "null";
-  const customUri = customFontUri ? JSON.stringify(customFontUri) : "null";
   return wrapIIFE(`
     var _sel = window.getSelection && window.getSelection();
     var _hasSelection = _sel && _sel.rangeCount > 0 && !_sel.getRangeAt(0).collapsed && _sel.toString().length > 0;
@@ -52,7 +52,6 @@ export function fontFamilyScript(
     // of selection state so the font actually renders when applied
     // document-wide below). Idempotent via a data-attribute key.
     var href = ${cssHref};
-    var customUri = ${customUri};
     var key = "gf-" + ${JSON.stringify(safe)}.replace(/[^a-z0-9]/gi, "-").toLowerCase();
     if (href) {
       if (!document.querySelector('link[data-gfkey="' + key + '"]')) {
@@ -61,19 +60,6 @@ export function fontFamilyScript(
         l.href = href;
         l.setAttribute("data-gfkey", key);
         document.head.appendChild(l);
-      }
-    } else if (customUri) {
-      // Writer-uploaded family — inject a @font-face rule pointing at
-      // the local file URI. Idempotent via the same key.
-      if (!document.querySelector('style[data-gfkey="' + key + '"]')) {
-        var s = document.createElement("style");
-        s.setAttribute("data-gfkey", key);
-        s.textContent =
-          '@font-face { font-family: "' + ${JSON.stringify(safe)} +
-          '"; src: url("' + customUri + '") format("truetype"), ' +
-          'url("' + customUri + '") format("opentype"); ' +
-          'font-display: swap; }';
-        document.head.appendChild(s);
       }
     }
     if (_hasSelection) {
@@ -99,6 +85,7 @@ export function fontFamilyScript(
       // Also set on body so inherited contexts (e.g. the editor's
       // own placeholder paragraph before any typing) pick it up.
       try { document.body.style.fontFamily = _fam; } catch (e) {}
+      tellApp({ family: ${JSON.stringify(family)} });
       // Strip any inline font-family on the direct children of the
       // editable area so the new document-wide family actually
       // shows through on the empty/placeholder paragraph the
@@ -169,6 +156,7 @@ export function fontSizeScript(px: number): string {
         document.body;
       try { _editable.style.fontSize = "${size}px"; } catch (e) {}
       try { document.body.style.fontSize = "${size}px"; } catch (e) {}
+      tellApp({ size: ${size} });
       // Also strip any font-size inline styles from the PLACEHOLDER
       // typing paragraphs (direct children of the editable element
       // or of our tamed cover's wrapper) so the body-level size

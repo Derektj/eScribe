@@ -11,7 +11,7 @@ import { File } from "expo-file-system";
 import * as Print from "expo-print";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Alert, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Alert, AppState, Keyboard, KeyboardAvoidingView, Modal, Platform, Pressable, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from "react-native";
 import { RichEditor } from "react-native-pell-rich-editor";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, {
@@ -23,7 +23,7 @@ import Animated, {
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useT } from "@/src/i18n";
-import { api } from "@/src/lib/api";
+import { api, type DocumentFull } from "@/src/lib/api";
 import { useBackground } from "@/src/lib/background";
 import { exportDocument, htmlToText, ExportFormat } from "@/src/lib/exporters";
 import { composePubBody, renderPrintableHtml } from "@/src/lib/print-renderer";
@@ -117,12 +117,15 @@ import { EditorSubBar } from "@/src/components/editor/toolbars/editor-sub-bar";
 import { EditorFormatDock } from "@/src/components/editor/toolbars/editor-format-dock";
 import { EditorScrollRail, type RailHeading } from "@/src/components/editor/editor-scroll-rail";
 import { useHeadingMarkers } from "@/src/components/editor/hooks/use-heading-markers";
+import { embedFontsScript, familiesIn, withEmbeddedFonts } from "@/src/lib/font-embed";
 import { usePinchZoom } from "@/src/components/editor/hooks/use-pinch-zoom";
 import {
   describeTitleValidation,
   useSaveStatusLabel,
 } from "@/src/components/editor/hooks/use-save-status-label";
 import { stripDocLegend } from "@/src/lib/editor-save-sanitizer";
+import { countInHtml, replaceInHtml } from "@/src/lib/html-replace";
+import { sanitizeImportedHtml } from "@/src/lib/sanitize-html";
 import {
   readPaperTint,
   readStationery,
@@ -160,6 +163,19 @@ const LAYOUT_PROBE_SCRIPT = `(() => {
   } catch (e) {}
   true;
 })();`;
+
+type DocumentPatch = Partial<
+  Pick<DocumentFull, "title" | "content_html" | "content_text" | "font_family" | "font_size">
+>;
+
+// Exported files carry an encoded name so any language works in a path.
+function decodeFileName(name: string): string {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
 
 // pell only re-measures the WebView height when the writer types or
 // the HTML is replaced. Our injected styles (reading theme, fonts,
@@ -310,6 +326,9 @@ export default function EditorScreen() {
   const [title, setTitle] = useState("Untitled document");
   const [fontFamily, setFontFamily] = useState<string>("Fraunces");
   const [fontSize, setFontSize] = useState<number>(16);
+  // The document's own font and size. fontFamily / fontSize above are
+  // what the toolbar shows, which can be a pick for a few words only.
+  const [docFont, setDocFont] = useState({ family: "Fraunces", size: 16 });
   const [wordCount, setWordCount] = useState(0);
   const [charCount, setCharCount] = useState(0);
   const [saving, setSaving] = useState(false);
@@ -442,6 +461,12 @@ export default function EditorScreen() {
     queryKey: ["document", id],
     queryFn: () => api.getDocument(String(id)),
     enabled: !!id,
+    // The page on screen is the newest copy. Loading the document again
+    // behind the writer's back would put older text over it, so only an
+    // explicit refresh (restoring a version) does that.
+    staleTime: Infinity,
+    refetchOnReconnect: false,
+    refetchOnWindowFocus: false,
   });
 
   // Initialize local state once the document loads.
@@ -450,6 +475,7 @@ export default function EditorScreen() {
     setTitle(doc.title);
     setFontFamily(doc.font_family);
     setFontSize(doc.font_size);
+    setDocFont({ family: doc.font_family, size: doc.font_size });
     latestHtml.current = doc.content_html || "";
     const paper = readStationery(doc.content_html);
     stationeryRef.current = paper;
@@ -472,37 +498,70 @@ export default function EditorScreen() {
       // with "Fjalla One" at the step-3 Font picker would render in
       // whatever `initialCss` captured (usually Fraunces).
       applyFontToSurface(doc.font_family, doc.font_size);
+      void familiesIn(doc.content_html || "").then(embedFonts);
     };
     // Small delay to ensure the surface is mounted.
     setTimeout(tryPush, 250);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doc]);
 
-  const saveMutation = useMutation({
-    mutationFn: (payload: {
-      title?: string;
-      content_html?: string;
-      content_text?: string;
-      font_family?: string;
-      font_size?: number;
-    }) => api.updateDocument(String(id), payload),
+  const { mutateAsync: saveNow } = useMutation({
+    mutationFn: (payload: DocumentPatch) => api.updateDocument(String(id), payload),
     onMutate: () => setSaving(true),
     onSuccess: () => {
-      setSaving(false);
       setLastSavedAt(new Date());
       qc.invalidateQueries({ queryKey: ["documents"] });
     },
-    onError: () => setSaving(false),
+    onSettled: () => setSaving(false),
   });
 
+  // Edits not written yet. Title, text and font changes add up here, so
+  // a quick rename after typing can't push the typing out of the save.
+  const pendingSave = useRef<DocumentPatch | null>(null);
+  const saveWarned = useRef(false);
+  // Set once the document is deleted: nothing may be written after that.
+  const gone = useRef(false);
+
+  /** Writes waiting edits now. Resolves false if they could not be saved. */
+  const flushSave = useCallback(async (): Promise<boolean> => {
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = null;
+    const patch = pendingSave.current;
+    if (!patch || gone.current) return true;
+    pendingSave.current = null;
+    try {
+      await saveNow(patch);
+      saveWarned.current = false;
+      return true;
+    } catch {
+      // Keep the edits for the next try; anything newer wins.
+      pendingSave.current = { ...patch, ...(pendingSave.current ?? {}) };
+      if (!saveWarned.current && !gone.current) {
+        saveWarned.current = true;
+        Alert.alert(t("editor.alerts.saveFailed"), t("editor.alerts.notSavedBody"));
+      }
+      return false;
+    }
+  }, [saveNow, t]);
+  const flushRef = useRef(flushSave);
+  flushRef.current = flushSave;
+
+  // Leaving the page or the app inside the autosave delay must not lose
+  // the last words.
+  useEffect(() => {
+    const sub = AppState.addEventListener("change", (state) => {
+      if (state !== "active") void flushRef.current();
+    });
+    return () => {
+      sub.remove();
+      void flushRef.current();
+      // Next time, open the saved copy and not the one from this visit.
+      qc.removeQueries({ queryKey: ["document", id] });
+    };
+  }, [qc, id]);
+
   const scheduleSave = useCallback(
-    (partial: {
-      title?: string;
-      content_html?: string;
-      content_text?: string;
-      font_family?: string;
-      font_size?: number;
-    }) => {
+    (partial: DocumentPatch) => {
       // Strip the non-printing legend chip from any HTML we're about
       // to persist — the chip is a view-only annotation injected by
       // applyDocLegend and must never make it into the saved doc.
@@ -518,20 +577,22 @@ export default function EditorScreen() {
           ),
         };
       }
+      pendingSave.current = { ...(pendingSave.current ?? {}), ...partial };
+      const htmlChanged = pendingSave.current.content_html !== undefined;
       if (saveTimer.current) clearTimeout(saveTimer.current);
       saveTimer.current = setTimeout(() => {
-        saveMutation.mutate(partial);
+        void flushSave();
         // After each autosave settles, repaginate so dividers track
         // the writer's current content length. The ref-latched call
         // avoids a hook-ordering dependency: applyPageBreakMarkers is
         // defined further down and would be undefined if we referenced
         // it in the deps array of scheduleSave.
-        if (partial.content_html !== undefined) {
+        if (htmlChanged) {
           setTimeout(() => repaginateRef.current?.(), 50);
         }
       }, AUTOSAVE_DELAY);
     },
-    [saveMutation],
+    [flushSave],
   );
 
   const onEditorChange = useCallback(
@@ -652,6 +713,29 @@ export default function EditorScreen() {
     [isWeb],
   );
 
+  // Gives the page MEE's own font files, so fonts show without internet.
+  const embedFonts = useCallback(
+    (families: string[]) => {
+      void embedFontsScript(families).then((script) => {
+        if (script) runEditorScript(script);
+      });
+    },
+    [runEditorScript],
+  );
+
+  // The writer changed the font or size with nothing selected, which
+  // means the whole document: keep it with the document.
+  const onDocStyle = useCallback(
+    (next: { family?: string; size?: number }) => {
+      setDocFont((cur) => ({ family: next.family ?? cur.family, size: next.size ?? cur.size }));
+      scheduleSave({
+        ...(next.family ? { font_family: next.family } : null),
+        ...(next.size ? { font_size: next.size } : null),
+      });
+    },
+    [scheduleSave],
+  );
+
   // Aa > Writing: focus mode, word goal, sprints.
   const writingTools = useWritingTools({
     docId: String(id ?? ""),
@@ -662,14 +746,11 @@ export default function EditorScreen() {
   // Selection-scoped formatters wired to the left rail dropdowns.
   const applyFamilyToSelection = useCallback(
     (family: string) => {
-      // Writer-uploaded (Carpet) fonts don't live on Google Fonts —
-      // route them through a `@font-face` with the local file URI.
-      const custom = customFonts.find((f) => f.family === family);
-      if (custom) {
-        runEditorScript(fontFamilyScript(family, undefined, custom.uri));
-      } else {
-        runEditorScript(fontFamilyScript(family, googleFontCssUrl(family)));
-      }
+      // Writer-uploaded (Carpet) fonts don't live on Google Fonts.
+      const custom = customFonts.some((f) => f.family === family);
+      embedFonts([family]);
+      runEditorScript(fontFamilyScript(family, custom ? undefined : googleFontCssUrl(family)));
+      if (isWeb) onDocStyle({ family });
       // Update local state so the rail's "Font" chip + the family
       // menu's active check-mark reflect the writer's pick — whether
       // they had text selected or not. If they DID have a selection
@@ -677,16 +758,17 @@ export default function EditorScreen() {
       // should still surface "you just picked Fraunces".
       setFontFamily(family);
     },
-    [runEditorScript, customFonts],
+    [runEditorScript, customFonts, embedFonts, isWeb, onDocStyle],
   );
   const applySizeToSelection = useCallback(
     (px: number) => {
       runEditorScript(fontSizeScript(px));
+      if (isWeb) onDocStyle({ size: px });
       // Same reasoning as applyFamilyToSelection — keep the rail's
       // "Size" chip + size menu's active row in sync with the pick.
       setFontSize(px);
     },
-    [runEditorScript],
+    [runEditorScript, isWeb, onDocStyle],
   );
   const clearSelectionSize = useCallback(() => {
     runEditorScript(clearSizeScript());
@@ -948,33 +1030,22 @@ export default function EditorScreen() {
   // different family).
   const applyFontToSurface = useCallback(
     (family: string, size: number) => {
-      // Writer-uploaded Carpet fonts: inject a `@font-face` rule
-      // pointing at the local file URI. Everything else falls through
-      // to Google Fonts.
-      const custom = customFonts.find((f) => f.family === family);
+      const custom = customFonts.some((f) => f.family === family);
       const url = custom ? "" : googleFontCssUrl(family);
-      const customUriJson = custom ? JSON.stringify(custom.uri) : "null";
+      embedFonts([family]);
       const script = `(() => {
         try {
           document.querySelectorAll('link[data-freetype]').forEach(e => e.remove());
-          document.querySelectorAll('style[data-freetype]').forEach(e => e.remove());
-          var customUri = ${customUriJson};
-          if (customUri) {
-            var s = document.createElement('style');
-            s.setAttribute('data-freetype', '1');
-            s.textContent =
-              '@font-face { font-family: "' + ${JSON.stringify(family)} +
-              '"; src: url("' + customUri + '") format("truetype"), ' +
-              'url("' + customUri + '") format("opentype"); ' +
-              'font-display: swap; }';
-            document.head.appendChild(s);
-          } else {
+          var href = ${JSON.stringify(url)};
+          if (href) {
             var l = document.createElement('link');
             l.rel = 'stylesheet';
             l.setAttribute('data-freetype', '1');
-            l.href = ${JSON.stringify(url)};
+            l.href = href;
             document.head.appendChild(l);
           }
+          var page = document.querySelector('[contenteditable=true]');
+          if (page) { page.style.fontFamily = ''; page.style.fontSize = ''; }
           document.body.style.fontFamily = ${JSON.stringify(`"${family}", -apple-system, Georgia, serif`)};
           document.body.style.fontSize = ${JSON.stringify(`${size}px`)};
           true;
@@ -992,22 +1063,20 @@ export default function EditorScreen() {
         // from any later font change still works.
       }
     },
-    [isWeb, customFonts],
+    [isWeb, customFonts, embedFonts],
   );
 
   const onPickFont = async (family: string) => {
     setFontFamily(family);
     setShowFontPicker(false);
-    applyFontToSurface(family, fontSize);
-    scheduleSave({ font_family: family });
+    applyFontToSurface(family, docFont.size);
+    onDocStyle({ family });
   };
 
   // Guard: exports/prints/emails are only allowed on named + saved
   // documents. Blank drafts (untitled, empty, unsaved) are blocked so
   // the app can't leak a hollow template out via share/print.
   const canExportOrPrint = (): { ok: boolean; reason?: string } => {
-    if (saving) return { ok: false, reason: "Saving in progress — try again in a moment." };
-    if (!lastSavedAt) return { ok: false, reason: "Type something and save first." };
     const trimmedTitle = title.trim();
     if (!trimmedTitle || trimmedTitle.toLowerCase().startsWith("untitled"))
       return { ok: false, reason: t("editor.guards.needTitle") };
@@ -1042,8 +1111,8 @@ export default function EditorScreen() {
       ? stationeryColors(paperId)
       : { paper: "#FFFFFF", ink: "#1C1C1A", accent: "#C9C7BE", deep: "#4D4B46" };
     const css = stationeryContentCss({
-      fontFamily,
-      fontSize,
+      fontFamily: docFont.family,
+      fontSize: docFont.size,
       ink: "#1C1C1A",
       deep: c.deep,
       accent: c.accent,
@@ -1077,8 +1146,8 @@ export default function EditorScreen() {
         pages: result.pages,
         pageSize: prefs.pageSize,
         title: docTitle,
-        fontFamily,
-        fontSize,
+        fontFamily: docFont.family,
+        fontSize: docFont.size,
         pageNumbers: prefs.pageNumbers,
         tint: tintRef.current,
       }),
@@ -1103,8 +1172,7 @@ export default function EditorScreen() {
       : t("editor.guards.action.export", { format: format.toUpperCase() });
     if (!guardExportOrPrint(guardLabel)) return;
     try {
-      // Flush pending save before export.
-      if (saveTimer.current) clearTimeout(saveTimer.current);
+      await flushSave();
       const prebuilt =
         format === "pdf" || format === "html"
           ? await buildStationeryPrint(stripDocLegend(latestHtml.current), title)
@@ -1113,8 +1181,8 @@ export default function EditorScreen() {
         title,
         prebuilt: prebuilt ?? undefined,
         html: stripDocLegend(latestHtml.current),
-        fontFamily,
-        fontSize,
+        fontFamily: docFont.family,
+        fontSize: docFont.size,
         format,
         print: {
           pageSize: prefs.pageSize,
@@ -1134,7 +1202,7 @@ export default function EditorScreen() {
       // Surface the file path so the writer knows where it landed on
       // this device. We show the file name only — the full URI is
       // long and OS-specific (file:///data/user/0/...).
-      const niceName = (uri.split("/").pop() ?? uri).split("?")[0];
+      const niceName = decodeFileName((uri.split("/").pop() ?? uri).split("?")[0]);
       setToastMsg(
         mode === "save"
           ? t("editor.toasts.saved", { file: niceName })
@@ -1193,6 +1261,7 @@ export default function EditorScreen() {
     setShowMore(false);
     if (!guardExportOrPrint("print")) return;
     try {
+      await flushSave();
       // Route through renderPrintableHtml so rotation + numbering pills
       // are honoured. Wrap the doc with an optional repeated title
       // header (still requested by prefs.repeatTitle).
@@ -1204,21 +1273,21 @@ export default function EditorScreen() {
         : cleanHtml;
       const framed = await buildStationeryPrint(bodyHtml, safeTitle);
       if (framed) {
-        await Print.printAsync({ html: framed.html, width: framed.pointsW, height: framed.pointsH });
+        await Print.printAsync({ html: await withEmbeddedFonts(framed.html), width: framed.pointsW, height: framed.pointsH });
         return;
       }
       const html = renderPrintableHtml({
         html: bodyHtml,
         title: safeTitle,
-        fontFamily,
-        fontSize,
+        fontFamily: docFont.family,
+        fontSize: docFont.size,
         pageSize: prefs.pageSize,
         defaultRotation: "portrait",
         pageNumbers: prefs.pageNumbers,
         pageNumLocation: prefs.pageNumLocation,
         margins: prefs.pageSize === "Legal" ? 60 : 40,
       });
-      await Print.printAsync({ html });
+      await Print.printAsync({ html: await withEmbeddedFonts(html) });
     } catch (e) {
       Alert.alert(t("editor.alerts.printFailed"), e instanceof Error ? e.message : t("editor.alerts.tryAgain"));
     }
@@ -1248,23 +1317,24 @@ export default function EditorScreen() {
       Alert.alert(t("editor.alerts.titleRequired"), t("editor.alerts.titleRequiredBody"));
       return;
     }
-    // Flush pending changes so the duplicate has the latest content.
-    if (saveTimer.current) clearTimeout(saveTimer.current);
-    saveMutation.mutate({
-      title,
-      content_html: latestHtml.current,
-      content_text: htmlToText(latestHtml.current),
+    // Save first so the copy has the latest words.
+    void flushSave().then((ok) => {
+      if (ok) duplicateMutation.mutate(clean);
     });
-    setTimeout(() => duplicateMutation.mutate(clean), 200);
   };
 
   const deleteMutation = useMutation({
-    mutationFn: () => api.deleteDocument(id as string),
+    mutationFn: () => {
+      gone.current = true;
+      if (saveTimer.current) clearTimeout(saveTimer.current);
+      return api.deleteDocument(id as string);
+    },
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["documents"] });
       router.back();
     },
     onError: (e: Error) => {
+      gone.current = false;
       Alert.alert(t("editor.alerts.deleteFailed"), e.message || t("editor.alerts.tryAgain"));
     },
   });
@@ -1300,33 +1370,13 @@ export default function EditorScreen() {
       const asset = pick.assets[0];
       const raw = await new File(asset.uri).text();
       const ext = (asset.name || "").toLowerCase().split(".").pop();
-      let html = raw;
-      if (ext === "md" || ext === "markdown") {
-        // Very light markdown → HTML: headings, bold, italic, lists, links,
-        // paragraphs. Enough to round-trip most template files.
-        html = raw
-          .replace(/^### (.*)$/gm, "<h3>$1</h3>")
-          .replace(/^## (.*)$/gm, "<h2>$1</h2>")
-          .replace(/^# (.*)$/gm, "<h1>$1</h1>")
-          .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-          .replace(/\*(.+?)\*/g, "<em>$1</em>")
-          .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>')
-          .replace(/^- (.*)$/gm, "<li>$1</li>")
-          .replace(/(<li>[\s\S]*?<\/li>\s*)+/g, "<ul>$&</ul>")
-          .replace(/\n\n+/g, "</p><p>")
-          .replace(/^([^<].*)$/gm, "$1");
-        html = `<p>${html}</p>`;
-      } else if (ext === "txt") {
-        html = raw
-          .split(/\n\n+/)
-          .map((p) => `<p>${p.replace(/\n/g, "<br/>")}</p>`)
-          .join("");
-      }
-      // For .html we take the raw file as-is; we insert the body only.
-      if (ext === "html" || ext === "htm" || ext === "xhtml") {
-        const m = html.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
-        if (m) html = m[1];
-      }
+      const html = sanitizeImportedHtml(
+        ext === "md" || ext === "markdown"
+          ? markdownToHtml(raw)
+          : ext === "txt"
+            ? plainTextToHtml(raw)
+            : raw,
+      );
       latestHtml.current = html;
       if (isWeb) webEditorRef.current?.setContentHTML(html);
       else editorRef.current?.setContentHTML?.(html);
@@ -1382,43 +1432,15 @@ export default function EditorScreen() {
     Alert.alert(t("editor.alerts.coverAdded"), t("editor.alerts.coverAddedBody"));
   };
 
-  // Escape regex specials in the find term before building the regex.
-  const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-  // Count / replace only inside text nodes (never inside HTML tag names/attrs).
-  const runInHtmlTextNodes = (
-    html: string,
-    fn: (chunk: string) => { text: string; count: number },
-  ): { html: string; count: number } => {
-    let count = 0;
-    const out = html.replace(/(<[^>]+>)|([^<]+)/g, (_m, tag, text) => {
-      if (tag) return tag;
-      const r = fn(text || "");
-      count += r.count;
-      return r.text;
-    });
-    return { html: out, count };
-  };
-
   const findMatchCount = useMemo(() => {
-    if (!findText) return 0;
-    const flags = findCaseSensitive ? "g" : "gi";
-    const re = new RegExp(escapeRegex(findText), flags);
-    const { count } = runInHtmlTextNodes(latestHtml.current, (chunk) => ({
-      text: chunk,
-      count: (chunk.match(re) || []).length,
-    }));
-    return count;
+    return countInHtml(latestHtml.current, findText, { caseSensitive: findCaseSensitive });
   }, [findText, findCaseSensitive, htmlSnapshot]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onReplaceAll = () => {
     if (!findText) return;
-    const flags = findCaseSensitive ? "g" : "gi";
-    const re = new RegExp(escapeRegex(findText), flags);
-    const { html: nextHtml, count } = runInHtmlTextNodes(
-      latestHtml.current,
-      (chunk) => ({ text: chunk.replace(re, replaceText), count: (chunk.match(re) || []).length }),
-    );
+    const { html: nextHtml, count } = replaceInHtml(latestHtml.current, findText, replaceText, {
+      caseSensitive: findCaseSensitive,
+    });
     if (count === 0) {
       Alert.alert(t("editor.alerts.nothingToReplace"), t("editor.alerts.nothingToReplaceBody"));
       return;
@@ -1447,7 +1469,7 @@ export default function EditorScreen() {
   const applyReadingTheme = useCallback(
     (theme: ReadingTheme) => {
       const t = READING_THEMES[theme];
-      const scaledSize = Math.round(fontSize * t.scale);
+      const scaledSize = Math.round(docFont.size * t.scale);
       try {
         editorRef.current?.injectJavascript?.(
           `(() => {
@@ -1479,7 +1501,7 @@ export default function EditorScreen() {
         // WebView unavailable (web preview) — non-fatal.
       }
     },
-    [fontSize, prefs.lineSpacing, colors.brandPrimary],
+    [docFont.size, prefs.lineSpacing, colors.brandPrimary],
   );
 
   const onPickReadingTheme = async (theme: ReadingTheme) => {
@@ -1506,7 +1528,7 @@ export default function EditorScreen() {
     // Delay so the injected script sees a mounted body.
     const h = setTimeout(() => applyReadingTheme(readingTheme), 400);
     return () => clearTimeout(h);
-  }, [doc, readingTheme, fontSize, prefs.lineSpacing, applyReadingTheme]);
+  }, [doc, readingTheme, docFont.size, prefs.lineSpacing, applyReadingTheme]);
 
   // ---------- Doc-state legend chip ----------
   // Injects (or updates) a small non-printing badge at the very top
@@ -1703,6 +1725,14 @@ export default function EditorScreen() {
   const onEditorMessage = useCallback(
     (msg: { type?: string; data?: any }) => {
       if (!msg?.type) return;
+      if (msg.type === "MEE_DOC_STYLE") {
+        const size = Number(msg.data?.size);
+        onDocStyle({
+          family: typeof msg.data?.family === "string" ? msg.data.family : undefined,
+          size: size > 0 ? size : undefined,
+        });
+        return;
+      }
       if (msg.type === "MEE_SHEET_SIZES") {
         const id = String(msg.data?.id ?? "");
         const keys: string[] = Array.isArray(msg.data?.keys) ? msg.data.keys : [];
@@ -1867,7 +1897,9 @@ export default function EditorScreen() {
       setShowImport(false);
       return;
     }
-    const html = looksLikeMarkdown(text) ? markdownToHtml(text) : plainTextToHtml(text);
+    const html = sanitizeImportedHtml(
+      looksLikeMarkdown(text) ? markdownToHtml(text) : plainTextToHtml(text),
+    );
     // Append at end, or replace empty document.
     const combined = latestHtml.current && latestHtml.current.replace(/<p><br?\/?><\/p>/gi, "").trim()
       ? `${latestHtml.current}<hr/>${html}`
@@ -2031,8 +2063,8 @@ export default function EditorScreen() {
                       ref={webEditorRef}
                       initialContentHTML={doc.content_html || ""}
                       onChange={onEditorChange}
-                      fontFamily={fontFamily}
-                      fontSize={Math.round(fontSize * READING_THEMES[readingTheme].scale)}
+                      fontFamily={docFont.family}
+                      fontSize={Math.round(docFont.size * READING_THEMES[readingTheme].scale)}
                       bg={READING_THEMES[readingTheme].bg}
                       text={READING_THEMES[readingTheme].text}
                       placeholder={t("editor.placeholderStartWriting")}
@@ -2721,7 +2753,7 @@ export default function EditorScreen() {
         <SnippetComposer
           visible={showSnippet}
           initialText={htmlToText(latestHtml.current)}
-          fontFamily={fontFamily}
+          fontFamily={docFont.family}
           onClose={() => setShowSnippet(false)}
         />
       </Modal>
@@ -2834,13 +2866,11 @@ export default function EditorScreen() {
           setShowPaywall(true);
         }}
         onReplace={(word, replacement) => {
-          // Replace ALL occurrences of the exact word in the doc HTML,
-          // preserving surrounding whitespace / punctuation. Word boundary
-          // regex keeps us from mangling substrings.
-          const safeSrc = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-          const re = new RegExp(`\\b${safeSrc}\\b`, "g");
           const before = latestHtml.current || "";
-          const after = before.replace(re, replacement);
+          const after = replaceInHtml(before, word, replacement, {
+            caseSensitive: true,
+            wholeWord: true,
+          }).html;
           if (after !== before) {
             latestHtml.current = after;
             try {
@@ -2865,6 +2895,7 @@ export default function EditorScreen() {
         visible={showVersionHistory}
         onClose={() => setShowVersionHistory(false)}
         documentId={id as string}
+        beforeRestore={flushSave}
         effectiveTier={ent.effectiveTier}
         onLockedTap={() => {
           setShowVersionHistory(false);

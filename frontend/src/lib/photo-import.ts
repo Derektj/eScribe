@@ -90,7 +90,7 @@ export async function pickAndProcessPhotos(
       // Read a base64 straight from disk without re-encoding.
       try {
         const { readAsStringAsync, EncodingType } = await import(
-          "expo-file-system"
+          "expo-file-system/legacy"
         );
         const b64 = await readAsStringAsync(asset.uri, {
           encoding: (EncodingType as any)?.Base64 ?? "base64",

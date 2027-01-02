@@ -19,7 +19,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useT } from "@/src/i18n";
 
-import { iap, TIER_INFO, type Tier } from "@/src/lib/iap";
+import { iap, STORE_UNAVAILABLE, TIER_INFO, useStorePrices, type Tier } from "@/src/lib/iap";
 import { useLicense } from "@/src/lib/license";
 import {
   useEntitlements,
@@ -255,6 +255,7 @@ export default function VersionsScreen() {
   //                  tier) so "Continue" is one tap.
   const initialSelection: Tier = isFirstRun ? "blueprint" : ent.effectiveTier;
   const [selected, setSelected] = useState<Tier | null>(initialSelection);
+  const priceOf = useStorePrices();
   const [busy, setBusy] = useState(false);
   // "What does Restore Purchases do?" — small explainer popover
   // written for non-technical writers. Apple/Google require the
@@ -292,9 +293,20 @@ export default function VersionsScreen() {
       }
       const r = await iap.purchaseTier(selected);
       if (!r.ok) {
+        if (r.reason === "cancelled") return;
+        if (r.reason === "pending") {
+          Alert.alert(t("versions.alerts.pendingTitle"), t("versions.alerts.pendingBody"));
+          return;
+        }
         Alert.alert(
           t("versions.alerts.purchaseFailedTitle"),
-          r.reason ?? t("versions.alerts.purchaseFailedBody"),
+          t(
+            r.reason === "not_unlocked" || r.reason === "owned"
+              ? "versions.alerts.tapRestore"
+              : r.reason === "unavailable" || r.reason === STORE_UNAVAILABLE
+                ? "versions.alerts.storeUnavailable"
+                : "versions.alerts.purchaseFailedBody",
+          ),
         );
         return;
       }
@@ -325,8 +337,16 @@ export default function VersionsScreen() {
       // bought rather than comparing against the lowest tier.
       const found = r.ok && (await iap.hasAnyPurchase());
       Alert.alert(
-        t("versions.alerts.restoredTitle"),
-        !found
+        t(
+          !r.ok
+            ? "versions.alerts.restoreFailedTitle"
+            : found
+              ? "versions.alerts.restoredTitle"
+              : "versions.alerts.restoredNoneTitle",
+        ),
+        !r.ok
+          ? t("versions.alerts.storeUnavailable")
+          : !found
           ? t("versions.alerts.restoredNone")
           : t("versions.alerts.restoredTier", { tier: TIER_INFO[r.tier].name }),
       );
@@ -355,7 +375,7 @@ export default function VersionsScreen() {
     if (!selected) return t("versions.ctaPick");
     const tierName = TIER_INFO[selected].name;
     if (selectionOwned) return t("versions.ctaContinue", { tier: tierName });
-    const price = TIER_INFO[selected].priceUSD?.toFixed(2) ?? "";
+    const price = priceOf(TIER_INFO[selected].productId, TIER_INFO[selected].priceUSD);
     return t("versions.ctaBuy", { tier: tierName, price });
   })();
 
@@ -449,7 +469,7 @@ export default function VersionsScreen() {
           const templateKeys = TIER_TEMPLATE_KEYS[tier] ?? [];
           const sections = TIER_SECTIONS[tier] ?? [];
           const version = tierVersion(tier);
-          const price = TIER_INFO[tier].priceUSD?.toFixed(2) ?? "";
+          const price = priceOf(TIER_INFO[tier].productId, TIER_INFO[tier].priceUSD);
           // Per-tier palette drives every accent on this card — the
           // version chip fill, the selection border, the bullet ticks,
           // the price colour, and the "templates included" eyebrow.
@@ -509,7 +529,7 @@ export default function VersionsScreen() {
                   <Text
                     style={[styles.priceMain, { color: palette.brandPrimary }]}
                   >
-                    ${price}
+                    {price}
                   </Text>
                   <Text style={styles.priceHint}>{t("versions.oneTime")}</Text>
                 </View>

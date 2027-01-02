@@ -53,12 +53,23 @@ type Props = ScrollViewProps & {
  */
 export const ChunkyScrollView = forwardRef<ScrollView, Props>(
   function ChunkyScrollView(props, ref) {
+    // Horizontal lists don't need a vertical rail.
+    if (props.horizontal) {
+      const { trackColor: _t, thumbColor: _c, rightInset: _r, ...rest } = props;
+      return <ScrollView {...rest} ref={ref as React.ComponentProps<typeof ScrollView>["ref"]} />;
+    }
+    return <VerticalChunky {...props} ref={ref} />;
+  },
+);
+
+const VerticalChunky = forwardRef<ScrollView, Props>(
+  function VerticalChunky(props, ref) {
     const {
       children,
       onScroll,
       onContentSizeChange,
       onLayout,
-      horizontal,
+      horizontal: _horizontal,
       scrollEventThrottle = 16,
       style,
       contentContainerStyle,
@@ -72,27 +83,6 @@ export const ChunkyScrollView = forwardRef<ScrollView, Props>(
     const innerRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
     useImperativeHandle(ref, () => innerRef.current as unknown as ScrollView);
 
-    // Horizontal lists don't need a vertical rail — fall through.
-    if (horizontal) {
-      return (
-        <ScrollView
-          {...rest}
-          ref={innerRef}
-          horizontal
-          onScroll={onScroll}
-          onLayout={onLayout}
-          onContentSizeChange={onContentSizeChange}
-          scrollEventThrottle={scrollEventThrottle}
-          style={style}
-          contentContainerStyle={contentContainerStyle}
-        >
-          {children}
-        </ScrollView>
-      );
-    }
-
-    // Live scroll position (Animated.Value so the thumb can follow
-    // via interpolate) + latest-value ref for drag maths.
     const scrollY = useRef(new Animated.Value(0)).current;
     const scrollYValueRef = useRef(0);
     useEffect(() => {

@@ -41,6 +41,14 @@ const light = {
   onSurfaceInverse: "#FDFCF8",
   muted: "#6E6A62",
 
+  // Other names some screens use for the colours above.
+  background: "#FDFCF8",
+  surfaceAlt: "#F5F4EE",
+  textPrimary: "#1C1C1A",
+  textMuted: "#6E6A62",
+  onMuted: "#FFFFFF",
+  danger: "#963B34",
+
   // Brand — default (Blueprint / orange). Overridden per tier at
   // runtime in `useTheme()` — see TIER_PALETTES below.
   brand: "#A44D33",

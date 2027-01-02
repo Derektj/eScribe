@@ -10,6 +10,8 @@ import * as Print from "expo-print";
 import * as Sharing from "expo-sharing";
 import { Platform } from "react-native";
 
+import { withEmbeddedFonts } from "./font-embed";
+import { decodeEntities } from "./html-entities";
 import { renderPrintableHtml, stripCommandPills } from "./print-renderer";
 import { stripStationery } from "./stationery";
 
@@ -37,8 +39,16 @@ const normaliseB64 = (raw: string): string => {
   return b;
 };
 
+// Keeps letters of every language; only removes what file systems and
+// web addresses can't hold, and half characters left by a cut emoji.
 const sanitize = (name: string) =>
-  name.replace(/[^a-z0-9\-_. ]/gi, "").replace(/\s+/g, "_").slice(0, 80) || "document";
+  Array.from(name.replace(/[\u0000-\u001f\u007f/\\:*?"<>|#%&]/g, ""))
+    .filter((ch) => !/^[\ud800-\udfff]$/.test(ch))
+    .slice(0, 60)
+    .join("")
+    .trim()
+    .replace(/\s+/g, "_")
+    .replace(/^\.+/, "") || "document";
 
 const mimeFor = (format: ExportFormat): string => {
   switch (format) {
@@ -77,17 +87,13 @@ function webDownload(filename: string, content: string, mime: string): string {
 
 // ---------- HTML → plain text ----------
 export function htmlToText(html: string): string {
-  return html
+  const plain = html
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|h[1-6]|li|blockquote)>/gi, "\n")
     .replace(/<li[^>]*>/gi, "• ")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/<[^>]+>/g, "");
+  return decodeEntities(plain)
+    .replace(/\u00a0/g, " ")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
 }
@@ -96,64 +102,137 @@ export function htmlToText(html: string): string {
 // A small hand-rolled HTML→RTF converter. Covers the formatting our editor
 // produces: bold, italic, underline, strike, headings, paragraphs, lists,
 // alignment. RTF that any word processor can open.
+const RTF_INLINE: Record<string, string> = {
+  b: "b", strong: "b", i: "i", em: "i", u: "ul", ins: "ul", s: "strike", strike: "strike", del: "strike",
+};
+const RTF_HEADING_SIZE: Record<string, number> = { h1: 40, h2: 32, h3: 28, h4: 26, h5: 24, h6: 24 };
+const RTF_ALIGN: Record<string, string> = { center: "qc", right: "qr", justify: "qj" };
+
+function rtfText(text: string): string {
+  return decodeEntities(text)
+    .replace(/[\\{}]/g, "\\$&")
+    .replace(/\u00a0/g, "\\~")
+    // RTF takes characters as signed 16-bit numbers.
+    .replace(/[\u0080-\uffff]/g, (ch) => {
+      const n = ch.charCodeAt(0);
+      return `\\u${n > 32767 ? n - 65536 : n}?`;
+    });
+}
+
 export function htmlToRtf(html: string, fontFamily: string): string {
-  let rtf = html;
+  const clean = html
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<(style|script|title)\b[\s\S]*?<\/\1\s*>/gi, "");
 
-  // Normalise whitespace and line breaks
-  rtf = rtf.replace(/\r?\n/g, "");
-  rtf = rtf.replace(/<br\s*\/?>/gi, "\\line ");
+  let out = "";
+  // True while nothing has been written in the current paragraph.
+  let fresh = true;
+  const on: Record<string, number> = { b: 0, i: 0, ul: 0, strike: 0 };
+  const lists: { ordered: boolean; n: number }[] = [];
+  const aligns: string[] = [];
 
-  // Headings → bold + size
-  rtf = rtf.replace(/<h1[^>]*>([\s\S]*?)<\/h1>/gi, "\\pard\\fs40\\b $1\\b0\\fs24\\par ");
-  rtf = rtf.replace(/<h2[^>]*>([\s\S]*?)<\/h2>/gi, "\\pard\\fs32\\b $1\\b0\\fs24\\par ");
-  rtf = rtf.replace(/<h3[^>]*>([\s\S]*?)<\/h3>/gi, "\\pard\\fs28\\b $1\\b0\\fs24\\par ");
+  const endParagraph = () => {
+    if (!fresh) out += "\\par\n";
+    fresh = true;
+  };
+  const startParagraph = (extra = "") => {
+    endParagraph();
+    const align = [...aligns].reverse().find(Boolean) ?? "ql";
+    out += `\\pard\\${align}${extra} `;
+  };
 
-  // Alignment via style attributes
-  rtf = rtf.replace(/<p[^>]*style="[^"]*text-align:\s*center[^"]*"[^>]*>([\s\S]*?)<\/p>/gi, "\\pard\\qc $1\\par ");
-  rtf = rtf.replace(/<p[^>]*style="[^"]*text-align:\s*right[^"]*"[^>]*>([\s\S]*?)<\/p>/gi, "\\pard\\qr $1\\par ");
-  rtf = rtf.replace(/<p[^>]*style="[^"]*text-align:\s*justify[^"]*"[^>]*>([\s\S]*?)<\/p>/gi, "\\pard\\qj $1\\par ");
-  rtf = rtf.replace(/<p[^>]*>([\s\S]*?)<\/p>/gi, "\\pard\\ql $1\\par ");
-  rtf = rtf.replace(/<div[^>]*>([\s\S]*?)<\/div>/gi, "$1\\par ");
-  rtf = rtf.replace(/<blockquote[^>]*>([\s\S]*?)<\/blockquote>/gi, "\\pard\\li360 $1\\par\\pard ");
+  for (const part of clean.match(/<(?:"[^"]*"|'[^']*'|[^'">]+)*>|[^<]+|</g) ?? []) {
+    const m = /^<(\/?)([a-z][a-z0-9]*)/i.exec(part);
+    if (!m) {
+      if (part.startsWith("<!")) continue;
+      let text = part.replace(/[ \t\r\n]+/g, " ");
+      if (fresh) text = text.replace(/^ /, "");
+      if (!text) continue;
+      out += rtfText(text);
+      fresh = false;
+      continue;
+    }
+    const closing = !!m[1];
+    const tag = m[2].toLowerCase();
+    const word = RTF_INLINE[tag];
+    if (word) {
+      on[word] = Math.max(0, on[word] + (closing ? -1 : 1));
+      if (on[word] === (closing ? 0 : 1)) out += `\\${word}${closing ? "0" : ""} `;
+      continue;
+    }
+    switch (tag) {
+      case "br":
+        out += "\\line ";
+        fresh = false;
+        break;
+      case "hr":
+        endParagraph();
+        break;
+      case "ul":
+      case "ol":
+        endParagraph();
+        if (closing) lists.pop();
+        else lists.push({ ordered: tag === "ol", n: 0 });
+        if (closing && !lists.length) out += "\\pard ";
+        break;
+      case "li": {
+        if (closing) {
+          endParagraph();
+          break;
+        }
+        const list = lists[lists.length - 1];
+        const indent = 360 * Math.max(1, lists.length);
+        startParagraph(`\\fi-360\\li${indent + 360}\\tx${indent + 360}`);
+        out += list?.ordered ? `${++list.n}.\\tab ` : "\\bullet\\tab ";
+        break;
+      }
+      case "td":
+      case "th":
+        if (closing) {
+          out += "\\tab ";
+          fresh = false;
+        }
+        break;
+      case "tr":
+        if (closing) endParagraph();
+        else startParagraph();
+        break;
+      case "p":
+      case "div":
+      case "section":
+      case "blockquote":
+      case "pre":
+      case "h1":
+      case "h2":
+      case "h3":
+      case "h4":
+      case "h5":
+      case "h6": {
+        const size = RTF_HEADING_SIZE[tag];
+        if (closing) {
+          if (size) out += "\\b0\\fs24 ";
+          if (size) on.b = 0;
+          endParagraph();
+          aligns.pop();
+          break;
+        }
+        const align = /text-align:\s*(center|right|justify)/i.exec(part)?.[1].toLowerCase();
+        aligns.push(align ? RTF_ALIGN[align] : "");
+        // A paragraph inside a list item or a table cell stays on its line.
+        if (!size && (lists.length || /\\tab $/.test(out))) break;
+        startParagraph(tag === "blockquote" ? "\\li360" : "");
+        if (size) {
+          out += `\\fs${size}\\b `;
+          on.b = 1;
+        }
+        break;
+      }
+    }
+  }
+  endParagraph();
 
-  // Lists
-  rtf = rtf.replace(/<ul[^>]*>/gi, "");
-  rtf = rtf.replace(/<\/ul>/gi, "");
-  rtf = rtf.replace(/<ol[^>]*>/gi, "");
-  rtf = rtf.replace(/<\/ol>/gi, "");
-  rtf = rtf.replace(/<li[^>]*>([\s\S]*?)<\/li>/gi, "\\pard{\\pntext\\bullet\\tab}$1\\par ");
-
-  // Inline styles
-  rtf = rtf.replace(/<(strong|b)[^>]*>([\s\S]*?)<\/\1>/gi, "{\\b $2}");
-  rtf = rtf.replace(/<(em|i)[^>]*>([\s\S]*?)<\/\1>/gi, "{\\i $2}");
-  rtf = rtf.replace(/<u[^>]*>([\s\S]*?)<\/u>/gi, "{\\ul $1}");
-  rtf = rtf.replace(/<(s|strike|del)[^>]*>([\s\S]*?)<\/\1>/gi, "{\\strike $2}");
-
-  // Strip remaining tags
-  rtf = rtf.replace(/<[^>]+>/g, "");
-
-  // Decode common HTML entities
-  rtf = rtf
-    .replace(/&nbsp;/g, " ")
-    .replace(/&amp;/g, "&")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'");
-
-  // Escape RTF special characters after HTML processing.
-  // Curly braces and backslashes must be escaped; we've already inserted
-  // legitimate RTF control words, so only escape leftover ones by using a
-  // simple heuristic: escape { and } that don't belong to \\control{…}.
-  rtf = rtf.replace(/([^\\])([{}])/g, "$1\\$2");
-
-  // Escape non-ASCII with unicode fallback
-  rtf = rtf.replace(/[\u0080-\uFFFF]/g, (ch) => `\\u${ch.charCodeAt(0)}?`);
-
-  const header = `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fnil ${fontFamily};}}\\viewkind4\\uc1\\pard\\f0\\fs24 `;
-  const footer = `}`;
-
-  return header + rtf + footer;
+  const font = rtfText(fontFamily.replace(/;/g, ""));
+  return `{\\rtf1\\ansi\\deff0{\\fonttbl{\\f0\\fnil ${font};}}\\viewkind4\\uc1\\pard\\f0\\fs24 ${out}}`;
 }
 
 // ---------- Build a printable HTML shell ----------
@@ -180,7 +259,7 @@ async function writeFile(filename: string, content: string, mime: string): Promi
   if (Platform.OS === "web") {
     return webDownload(filename, content, mime);
   }
-  const uri = documentsDir() + filename;
+  const uri = documentsDir() + encodeURIComponent(filename);
   try { await FileSystem.deleteAsync(uri, { idempotent: true }); } catch {}
   await FileSystem.writeAsStringAsync(uri, content, {
     encoding: FileSystem.EncodingType.UTF8,
@@ -196,7 +275,7 @@ async function writeFile(filename: string, content: string, mime: string): Promi
 // a `content://` URI — produces a 120-byte stub instead of the real
 // binary.
 async function writeBinary(filename: string, base64: string): Promise<string> {
-  const uri = documentsDir() + filename;
+  const uri = documentsDir() + encodeURIComponent(filename);
   try { await FileSystem.deleteAsync(uri, { idempotent: true }); } catch {}
   await FileSystem.writeAsStringAsync(uri, normaliseB64(base64), {
     encoding: FileSystem.EncodingType.Base64,
@@ -238,7 +317,9 @@ export async function exportDocument(params: {
     case "html": {
       uri = await writeFile(
         `${base}.html`,
-        prebuilt ? prebuilt.html : buildPrintableHtml(title, html, fontFamily, fontSize),
+        await withEmbeddedFonts(
+          prebuilt ? prebuilt.html : buildPrintableHtml(title, html, fontFamily, fontSize),
+        ),
         mime,
       );
       break;
@@ -254,7 +335,7 @@ export async function exportDocument(params: {
     }
     case "pdf": {
       // Honour rotation + numbering pill markers when producing the PDF.
-      const printable = prebuilt ? prebuilt.html : renderPrintableHtml({
+      const printable = await withEmbeddedFonts(prebuilt ? prebuilt.html : renderPrintableHtml({
         html,
         title,
         fontFamily,
@@ -264,7 +345,7 @@ export async function exportDocument(params: {
         pageNumbers: print?.pageNumbers ?? false,
         pageNumLocation: print?.pageNumLocation ?? "bottomCenter",
         margins: print?.margins ?? 40,
-      });
+      }));
       if (Platform.OS === "web") {
         // expo-print has no PDF renderer on web; the pragmatic
         // fallback is to open the printable HTML in a new window and

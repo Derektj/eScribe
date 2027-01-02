@@ -23,6 +23,7 @@
 import * as FileSystem from "expo-file-system/legacy";
 import * as ImagePicker from "expo-image-picker";
 
+import { currentFileUri } from "@/src/lib/app-file-uri";
 import { storage } from "@/src/utils/storage";
 
 export type LogoPosition = "top-left" | "top-center" | "top-right";
@@ -144,6 +145,7 @@ export async function getBrandKit(): Promise<BrandKitLogo | null> {
     const raw = await storage.getItem<string>(STORAGE_KEY, "");
     if (!raw || typeof raw !== "string") return null;
     const parsed = JSON.parse(raw) as BrandKitLogo;
+    parsed.uri = currentFileUri(parsed.uri, LOGO_SUBDIR);
     // Validate the file still exists — users can clear app data.
     const info = await FileSystem.getInfoAsync(parsed.uri);
     if (!info.exists) {

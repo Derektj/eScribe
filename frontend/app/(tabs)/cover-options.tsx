@@ -67,6 +67,7 @@ import {
   customiseCoverHtml,
   extractPlaceholders,
 } from "@/src/lib/cover-customize";
+import { withEmbeddedFonts } from "@/src/lib/font-embed";
 import { coverRepeatsOnEveryPage } from "@/src/lib/cover-frame";
 import {
   deleteCoverPreset,
@@ -1036,9 +1037,19 @@ function CoverEditor({
     onClose();
   };
 
-  const previewHtml = useMemo(() => {
-    if (!full?.html) return "";
-    return buildCoverPreviewHtml(full.html, config);
+  const [previewHtml, setPreviewHtml] = useState("");
+  useEffect(() => {
+    if (!full?.html) {
+      setPreviewHtml("");
+      return;
+    }
+    let alive = true;
+    void withEmbeddedFonts(buildCoverPreviewHtml(full.html, config)).then((page) => {
+      if (alive) setPreviewHtml(page);
+    });
+    return () => {
+      alive = false;
+    };
   }, [full?.html, config]);
 
   const cover = allCovers.find((c) => c.id === coverId);
@@ -1352,7 +1363,7 @@ function CoverEditor({
                       testID="cover-preset-open-save"
                     >
                       <Feather
-                        name="studio"
+                        name="save"
                         size={12}
                         color={colors.brandPrimary}
                       />

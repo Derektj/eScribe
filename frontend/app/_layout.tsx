@@ -18,9 +18,9 @@ import { BootSplash, shouldSkipBootSplash } from "@/src/components/boot-splash";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { LanguageTierGuard } from "@/src/components/language-tier-guard";
 import { LicenseGuard } from "@/src/components/license-guard";
+import { LockGuard } from "@/src/components/lock-guard";
 import { NavHistoryTracker } from "@/src/components/nav-history-tracker";
 import { SwipeBack } from "@/src/components/swipe-back";
-import { useAutoLock } from "@/src/lib/auto-lock";
 import { BackgroundProvider } from "@/src/lib/background";
 import { ensureCustomFontsLoaded } from "@/src/lib/custom-fonts";
 import { hydrateActiveLocale } from "@/src/lib/i18n-bootstrap";
@@ -153,7 +153,6 @@ async function pollForOtaUpdate() {
 
 export default function RootLayout() {
   const [splashDone, setSplashDone] = useState(shouldSkipBootSplash);
-  useAutoLock();
 
   useEffect(() => {
     void initIAP();
@@ -208,6 +207,7 @@ export default function RootLayout() {
                     <LicenseGuard />
                     <LanguageTierGuard />
                     <NavHistoryTracker />
+                    <LockGuard />
                     {!splashDone ? (
                       <BootSplash onDone={() => setSplashDone(true)} />
                     ) : null}

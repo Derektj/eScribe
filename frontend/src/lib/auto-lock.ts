@@ -3,17 +3,16 @@
 // Watches AppState transitions — when the app goes background → active
 // AND a PIN/passcode lock is configured AND auto-lock is toggled on
 // AND the elapsed background time exceeds the configured threshold,
-// we bounce the writer to /start so the unlock flow gates access to
-// their recents.
+// we lock the app; LockGuard then sends the writer to /start.
 //
 // This matches how banking apps / password managers behave: they
 // re-lock when you switch to another app and come back after N
 // minutes, not while you're actively using the app.
 
-import { router } from "expo-router";
 import { useEffect, useRef } from "react";
 import { AppState, type AppStateStatus } from "react-native";
 
+import { lockNow } from "@/src/lib/lock-state";
 import { readSecurity } from "@/src/lib/security";
 
 export function useAutoLock() {
@@ -34,17 +33,17 @@ export function useAutoLock() {
 
       // Back to active — check whether we crossed the threshold.
       if (next === "active" && lastBackgroundedAtRef.current > 0) {
+        const elapsed = Date.now() - lastBackgroundedAtRef.current;
+        lastBackgroundedAtRef.current = 0;
         const cfg = await readSecurity();
         const enabled =
           cfg.mode !== "none" && cfg.autoLockOn && cfg.autoLockMin > 0;
         if (enabled) {
-          const elapsed = Date.now() - lastBackgroundedAtRef.current;
           const thresholdMs = cfg.autoLockMin * 60_000;
           if (elapsed >= thresholdMs) {
-            router.replace("/start" as any);
+            lockNow();
           }
         }
-        lastBackgroundedAtRef.current = 0;
       }
     });
 

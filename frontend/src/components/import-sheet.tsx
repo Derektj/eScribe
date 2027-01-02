@@ -1,19 +1,17 @@
 // Import bottom-sheet. Lets users bring a document into MEE from any of
-// four sources: device storage (real file picker), Google Drive (via the
-// installed Drive app / web URL), email attachments (info card),
-// WhatsApp attachments (info card). The last three rely on the platform
-// "Share to My eScribe Engine" flow so we show plain-language steps.
+// four sources: device storage (real file picker), Google Drive, email
+// attachments and WhatsApp attachments. MEE is not in the phone's share
+// list, so the last three explain how to save the file first.
 
 import Feather from "@react-native-vector-icons/feather";
-import * as DocumentPicker from "expo-document-picker";
-import * as FileSystem from "expo-file-system";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Alert, Linking, Modal, Platform, Pressable, Text, TouchableOpacity, View } from "react-native";
 
 import { api } from "@/src/lib/api";
-import { htmlToText } from "@/src/lib/exporters";
-import { markdownToHtml, looksLikeMarkdown, plainTextToHtml } from "@/src/lib/markdown";
+import { useEntitlements } from "@/src/lib/entitlements";
+import { pickAndParseImportableFile } from "@/src/lib/user-templates";
 import {
   buildCoverHtml,
   buildFiguresHtml,
@@ -46,7 +44,7 @@ const SOURCES: {
     key: "device",
     icon: "smartphone",
     label: "Device storage",
-    hint: "Pick a .txt, .md, .rtf or .docx file already saved on this device.",
+    hint: "Pick a .txt, .md, .rtf, .html or (Studio and up) .docx file.",
   },
   {
     key: "photo",
@@ -64,19 +62,19 @@ const SOURCES: {
     key: "drive",
     icon: "cloud",
     label: "Google Drive",
-    hint: "Open Drive, tap the file → Share → \"My eScribe Engine\".",
+    hint: "Download the file in Drive first, then pick it from Device storage.",
   },
   {
     key: "email",
     icon: "mail",
     label: "Email attachment",
-    hint: "Open the attachment in your mail app → Share → \"My eScribe Engine\".",
+    hint: "Save the attachment to your phone, then pick it from Device storage.",
   },
   {
     key: "whatsapp",
     icon: "message-circle",
     label: "WhatsApp attachment",
-    hint: "Tap the document in the chat → Share → \"My eScribe Engine\".",
+    hint: "Save the document to your phone, then pick it from Device storage.",
   },
 ];
 
@@ -85,6 +83,8 @@ export function ImportSheet({ visible, onClose }: Props) {
   const { colors } = useTheme();
   const router = useRouter();
   const prefs = useWriterPrefs();
+  const ent = useEntitlements();
+  const qc = useQueryClient();
   const [busy, setBusy] = useState<Source | null>(null);
   const [expanded, setExpanded] = useState<Source | null>(null);
   const [showWebWarn, setShowWebWarn] = useState(false);
@@ -94,44 +94,29 @@ export function ImportSheet({ visible, onClose }: Props) {
   const doDevicePick = async () => {
     setBusy("device");
     try {
-      const res = await DocumentPicker.getDocumentAsync({
-        // Text-based only for now; RTF passes through as raw markup that we'll
-        // strip. .docx requires a native decoder — surfaced in a future update.
-        type: ["text/*", "application/rtf"],
-        copyToCacheDirectory: true,
-      });
-      if (res.canceled || !res.assets?.length) {
-        setBusy(null);
-        return;
-      }
-      const file = res.assets[0];
-      const name = file.name ?? "Imported document";
-      let raw = "";
-      try {
-        raw = await FileSystem.readAsStringAsync(file.uri);
-      } catch {
+      const file = await pickAndParseImportableFile({ allowDocx: ent.has("docx_import") });
+      if (!file.ok) {
+        if (file.reason === "cancelled") return;
+        if (file.reason === "docx-not-allowed") {
+          Alert.alert("Word files need Studio", "Importing .docx comes with the Studio and Carpet versions.");
+          return;
+        }
         Alert.alert(
           "Import failed",
-          "Could not read that file. Only text-based formats are supported right now.",
+          file.reason === "empty-file"
+            ? "That file was empty. Pick one with some text in it."
+            : "MEE could not read that file. Text, Markdown, RTF, HTML and Word files work.",
         );
-        setBusy(null);
         return;
       }
-      let html = "";
-      if (name.toLowerCase().endsWith(".md") || looksLikeMarkdown(raw)) {
-        html = markdownToHtml(raw);
-      } else {
-        html = plainTextToHtml(raw);
-      }
-      const contentText = htmlToText(html);
-      const title = name.replace(/\.[^.]+$/, "").slice(0, 80) || "Imported document";
       const doc = await api.createDocument({
-        title,
-        content_html: html,
-        content_text: contentText,
+        title: file.name,
+        content_html: file.html,
+        content_text: file.text,
         font_family: prefs.fontFamily,
         font_size: prefs.fontSize,
       });
+      void qc.invalidateQueries({ queryKey: ["documents"] });
       onClose();
       router.push(`/editor/${doc.id}`);
     } catch (e: any) {
@@ -151,7 +136,7 @@ export function ImportSheet({ visible, onClose }: Props) {
     const confirmed = await new Promise<boolean>((resolve) => {
       Alert.alert(
         "Heads up — settings may be lost",
-        "Imported documents come in as plain text (or Markdown). Fonts, sizes, colours, margins, headers/footers, page numbers and rotation settings from the source file will not carry over. Reapply them in the editor after import.\n\nContinue?",
+        "Fonts, margins, headers, page numbers and some colours and sizes from the original file may not carry over. You can set them again in the editor.\n\nContinue?",
         [
           { text: "Cancel", style: "cancel", onPress: () => resolve(false) },
           { text: "Import anyway", onPress: () => resolve(true) },
@@ -342,13 +327,10 @@ export function ImportSheet({ visible, onClose }: Props) {
                           2. Tap the attachment to preview it.
                         </Text>
                         <Text style={styles.stepLine}>
-                          3. Tap the {Platform.OS === "ios" ? "Share" : "⋮"} button.
+                          3. Tap {Platform.OS === "ios" ? "Share, then Save to Files" : "⋮, then Save or Download"}.
                         </Text>
                         <Text style={styles.stepLine}>
-                          4. Choose &ldquo;My eScribe Engine&rdquo; from the list.
-                        </Text>
-                        <Text style={styles.stepFoot}>
-                          Tip: on first use scroll to the end of the share list and toggle MEE on.
+                          4. Come back here and tap Device storage.
                         </Text>
                       </View>
                     ) : null}
@@ -514,12 +496,6 @@ const useStyles = makeStyles((colors) => ({
     color: colors.onSurfaceSecondary,
     fontSize: 12,
     lineHeight: 17,
-  },
-  stepFoot: {
-    color: colors.muted,
-    fontSize: 11,
-    fontStyle: "italic",
-    marginTop: 4,
   },
   closeBtn: {
     marginTop: spacing.md,

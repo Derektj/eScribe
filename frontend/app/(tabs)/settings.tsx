@@ -25,7 +25,7 @@ import { Paywall } from "@/src/components/paywall";
 import { useT } from "@/src/i18n";
 import { useBackground } from "@/src/lib/background";
 import { useEntitlements } from "@/src/lib/entitlements";
-import { iap, TIER_INFO } from "@/src/lib/iap";
+import { iap, TIER_INFO, useStorePrices } from "@/src/lib/iap";
 import { tierVersion } from "@/src/lib/tier";
 import { useLicense } from "@/src/lib/license";
 import { UpdatesStore, useUpdateReady } from "@/src/lib/updates-store";
@@ -61,6 +61,7 @@ export default function SettingsScreen() {
   const ent = useEntitlements();
   const { bg } = useBackground();
   const t = useT();
+  const priceOf = useStorePrices();
   const [showPaywall, setShowPaywall] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const updateReady = useUpdateReady();
@@ -75,7 +76,7 @@ export default function SettingsScreen() {
   const trialCountdown: string | null = null;
 
   const currentPrice = ent.nextTier
-    ? `$${TIER_INFO[ent.nextTier].priceUSD?.toFixed(2)}`
+    ? priceOf(TIER_INFO[ent.nextTier].productId, TIER_INFO[ent.nextTier].priceUSD)
     : "";
 
   const checkForUpdates = async () => {
@@ -232,10 +233,20 @@ export default function SettingsScreen() {
             style={styles.row}
             onPress={async () => {
               const r = await iap.restorePurchases();
+              const found = r.ok && (await iap.hasAnyPurchase());
               Alert.alert(
-                r.tier === "blueprint"
-                  ? t("settings.alerts.restoreTitle")
-                  : `${t("settings.alerts.restoreTitle")}: ${TIER_INFO[r.tier].name}.`,
+                t(
+                  !r.ok
+                    ? "versions.alerts.restoreFailedTitle"
+                    : found
+                      ? "versions.alerts.restoredTitle"
+                      : "versions.alerts.restoredNoneTitle",
+                ),
+                !r.ok
+                  ? t("versions.alerts.storeUnavailable")
+                  : found
+                    ? t("versions.alerts.restoredTier", { tier: TIER_INFO[r.tier].name })
+                    : t("versions.alerts.restoredNone"),
               );
             }}
             testID="setting-restore"

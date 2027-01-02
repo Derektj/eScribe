@@ -90,7 +90,7 @@ import {
   useSeenOnScroll,
 } from "@/src/games/salihub/hub/touch";
 import { useT } from "@/src/i18n";
-import { useElu } from "@/src/lib/elu";
+import { ELITE_ON_SALE, useElu } from "@/src/lib/elu";
 import { useEntitlements } from "@/src/lib/entitlements";
 import { useGlobalForgiveness } from "@/src/lib/forgiveness";
 import { useSalihubPicks } from "@/src/lib/salihub-picks";
@@ -437,6 +437,8 @@ export default function SalihubScreen() {
   const [peekSlug, setPeekSlug] = useState<string | null>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [debriefOpen, setDebriefOpen] = useState(false);
+  // Nothing to sell there once every slot is open and Elite is off sale.
+  const showDebrief = ELITE_ON_SALE || slotCount < SALIHUB_GAMES.length;
   const [flashSlug, setFlashSlug] = useState<string | null>(null);
   const [confettiAccent, setConfettiAccent] = useState<string | null>(null);
 
@@ -712,7 +714,7 @@ export default function SalihubScreen() {
     () => (
       <View style={styles.headerRight}>
         <SoundButton />
-        {compact ? (
+        {compact && showDebrief ? (
           <PlanGlowInfoButton
             onPress={() => setDebriefOpen(true)}
             label={t("salihub.hub.a11yElite")}
@@ -876,11 +878,13 @@ export default function SalihubScreen() {
                 {/* Landscape phones are always "compact", which used to
                     hide this row and leave only the small ribbon button
                     in the header. Show the full row beside the wheel. */}
-                <EliteRow
-                  unlocked={elu.unlocks.length}
-                  waiting={unusedEluCount}
-                  onPress={() => setDebriefOpen(true)}
-                />
+                {showDebrief ? (
+                  <EliteRow
+                    unlocked={elu.unlocks.length}
+                    waiting={unusedEluCount}
+                    onPress={() => setDebriefOpen(true)}
+                  />
+                ) : null}
                 <ScrollCue onPress={scrollToMore} />
               </View>
             </View>
@@ -909,7 +913,7 @@ export default function SalihubScreen() {
               {spinEl}
               {picksEl}
 
-              {!compact ? (
+              {!compact && showDebrief ? (
                 <EliteRow
                   unlocked={elu.unlocks.length}
                   waiting={unusedEluCount}

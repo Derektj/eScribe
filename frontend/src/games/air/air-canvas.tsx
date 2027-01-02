@@ -2629,8 +2629,8 @@ export default function AirCanvas({
 
       {/* Debug level jump — long-press to skip forward. Mirrors Space's
           debug chrome so testing + QA can reach L10 without playing the
-          full ladder. Safe to leave in during development. */}
-      {externalHud ? null : (
+          full ladder. Never in a store build. */}
+      {externalHud || !__DEV__ ? null : (
       <Pressable
         onPress={() => {
           /* tap no-op so single taps don't fire by accident */

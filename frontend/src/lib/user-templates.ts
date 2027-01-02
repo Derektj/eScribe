@@ -4,9 +4,9 @@
 // .txt / .md / .rtf / .html into a template without having to open
 // it as a document first.
 //
-// Persistence is device-local (AsyncStorage). Cloud sync of user
-// templates is a future feature — Studio tier already syncs regular
-// documents, we'd fold this in there when we build it.
+// Kept on the phone as a file next to the documents. They used to sit
+// in AsyncStorage, where one photo could push the list over Android's
+// row limit; readAll moves an old list across once.
 
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as DocumentPicker from "expo-document-picker";
@@ -15,13 +15,17 @@ import { Platform } from "react-native";
 
 import { parseDocxFromUri } from "@/src/lib/docx-import";
 import { htmlToText } from "@/src/lib/exporters";
+import { createQueue, readJson, writeJson } from "@/src/lib/file-store";
 import {
   looksLikeMarkdown,
   markdownToHtml,
   plainTextToHtml,
 } from "@/src/lib/markdown";
+import { sanitizeImportedHtml } from "@/src/lib/sanitize-html";
 
-const STORAGE_KEY = "mee.user_templates.v1";
+const FILE_KEY = "templates.json";
+const OLD_STORAGE_KEY = "mee.user_templates.v1";
+const serial = createQueue();
 
 export interface UserTemplate {
   id: string;
@@ -47,27 +51,29 @@ function countWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
 }
 
+// Throws if the list can't be read, so a save never replaces the
+// writer's templates with a list of one.
 async function readAll(): Promise<UserTemplate[]> {
+  const stored = await readJson<UserTemplate[]>(FILE_KEY);
+  if (stored) return Array.isArray(stored) ? stored : [];
+  const old = await AsyncStorage.getItem(OLD_STORAGE_KEY).catch(() => null);
+  if (!old) return [];
+  let list: unknown;
   try {
-    const raw = await AsyncStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed;
+    list = JSON.parse(old);
   } catch {
     return [];
   }
-}
-
-async function writeAll(list: UserTemplate[]): Promise<void> {
-  await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-  emit();
+  if (!Array.isArray(list)) return [];
+  await writeJson(FILE_KEY, list);
+  await AsyncStorage.removeItem(OLD_STORAGE_KEY).catch(() => undefined);
+  return list;
 }
 
 // ---------- Public API ----------
 
 export async function listUserTemplates(): Promise<UserTemplate[]> {
-  const all = await readAll();
+  const all = await serial(readAll).catch((): UserTemplate[] => []);
   // Newest first.
   return [...all].sort((a, b) => b.createdAt - a.createdAt);
 }
@@ -78,7 +84,6 @@ export async function saveDocAsUserTemplate(input: {
   html: string;
   category?: string;
 }): Promise<UserTemplate> {
-  const list = await readAll();
   const text = htmlToText(input.html);
   const tpl: UserTemplate = {
     id: genId(),
@@ -92,13 +97,16 @@ export async function saveDocAsUserTemplate(input: {
     createdAt: Date.now(),
     wordCount: countWords(text),
   };
-  await writeAll([tpl, ...list]);
+  await serial(async () => writeJson(FILE_KEY, [tpl, ...(await readAll())]));
+  emit();
   return tpl;
 }
 
 export async function deleteUserTemplate(id: string): Promise<void> {
-  const list = await readAll();
-  await writeAll(list.filter((t) => t.id !== id));
+  await serial(async () =>
+    writeJson(FILE_KEY, (await readAll()).filter((t) => t.id !== id)),
+  );
+  emit();
 }
 
 // Pick a text-based file and drop it into the user-templates store.
@@ -181,7 +189,6 @@ export async function pickAndParseImportableFile(options?: {
   }
 
   let html = "";
-  let text = "";
   let imageCount = 0;
   let linkCount = 0;
 
@@ -190,7 +197,6 @@ export async function pickAndParseImportableFile(options?: {
       const r = await parseDocxFromUri(asset.uri);
       if (!r.html.trim()) return { ok: false, reason: "empty-file" };
       html = r.html;
-      text = r.text;
       imageCount = r.imageCount;
       linkCount = r.linkCount;
     } catch (e: any) {
@@ -220,20 +226,17 @@ export async function pickAndParseImportableFile(options?: {
 
     if (lower.endsWith(".html") || lower.endsWith(".htm")) {
       html = raw;
+    } else if (lower.endsWith(".rtf") || raw.startsWith("{\\rtf")) {
+      html = plainTextToHtml(rtfToText(raw));
     } else if (lower.endsWith(".md") || looksLikeMarkdown(raw)) {
       html = markdownToHtml(raw);
-    } else if (lower.endsWith(".rtf")) {
-      const stripped = raw
-        .replace(/\\'[0-9a-f]{2}/gi, "")
-        .replace(/\\[a-zA-Z]+-?\d*\s?/g, "")
-        .replace(/[{}]/g, "")
-        .replace(/\r?\n/g, "\n");
-      html = plainTextToHtml(stripped);
     } else {
       html = plainTextToHtml(raw);
     }
-    text = htmlToText(html);
   }
+  html = sanitizeImportedHtml(html);
+  if (!html) return { ok: false, reason: "empty-file" };
+  const text = htmlToText(html);
 
   const cleanName =
     originalName.replace(/\.[^.]+$/, "").slice(0, 80) || "Imported document";
@@ -249,6 +252,59 @@ export async function pickAndParseImportableFile(options?: {
     linkCount,
     fromDocx: isDocx,
   };
+}
+
+// Words only: no fonts, sizes or pictures.
+const RTF_SKIP =
+  /^(fonttbl|colortbl|stylesheet|info|pict|object|header|footer|headerl|headerr|footerl|footerr|listtable|listoverridetable|rsidtbl|generator|themedata|colorschememapping|latentstyles|datastore|xmlnstbl|fldinst|pntext)$/;
+const RTF_BREAKS: Record<string, string> = {
+  par: "\n\n", line: "\n", tab: "\t", row: "\n\n", cell: "\t", sect: "\n\n", page: "\n\n",
+  emdash: "—", endash: "–", bullet: "•", lquote: "‘", rquote: "’", ldblquote: "“", rdblquote: "”",
+};
+// Windows-1252 letters that differ from Unicode (0x80 to 0x9F).
+const CP1252 = "€\u0081‚ƒ„…†‡ˆ‰Š‹Œ\u008dŽ\u008f\u0090‘’“”•–—˜™š›œ\u009džŸ";
+
+export function rtfToText(rtf: string): string {
+  let out = "";
+  let skipChars = 0;
+  let state = { skip: false, uc: 1 };
+  const stack: { skip: boolean; uc: number }[] = [];
+  const put = (s: string) => {
+    if (state.skip) return;
+    if (skipChars > 0) skipChars -= 1;
+    else out += s;
+  };
+  const re = /\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\([\s\S])|([{}])|[\r\n]+|([^\\{}\r\n])/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(rtf))) {
+    if (m[5] === "{") {
+      stack.push({ ...state });
+    } else if (m[5] === "}") {
+      state = stack.pop() ?? state;
+      skipChars = 0;
+    } else if (m[1]) {
+      const word = m[1];
+      if (RTF_SKIP.test(word)) state.skip = true;
+      else if (word === "uc") state.uc = Number(m[2] ?? 1);
+      else if (word === "u" && m[2]) {
+        skipChars = 0;
+        const n = Number(m[2]);
+        put(String.fromCharCode(n < 0 ? n + 65536 : n));
+        skipChars = state.uc;
+      } else if (RTF_BREAKS[word] && !state.skip) out += RTF_BREAKS[word];
+    } else if (m[3]) {
+      const code = parseInt(m[3], 16);
+      put(code >= 0x80 && code <= 0x9f ? CP1252[code - 0x80] : String.fromCharCode(code));
+    } else if (m[4]) {
+      if (m[4] === "*") state.skip = true;
+      else if (m[4] === "~") put("\u00a0");
+      else if (m[4] === "\n" || m[4] === "\r") out += state.skip ? "" : "\n\n";
+      else if (/[\\{}]/.test(m[4])) put(m[4]);
+    } else if (m[6]) {
+      put(m[6]);
+    }
+  }
+  return out.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 // ---------- pub/sub ----------

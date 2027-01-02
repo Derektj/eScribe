@@ -84,11 +84,13 @@ export async function readSecurity(): Promise<SecurityConfig> {
   const parsedMin = autoMin ? parseInt(autoMin, 10) : 10;
   const clampedMin: AutoLockChoice =
     parsedMin === 20 ? 20 : parsedMin === 30 ? 30 : 10;
+  const until = lockUntil ? parseInt(lockUntil, 10) || 0 : 0;
+  const lockedOut = until > Date.now();
   return {
     mode: (mode as SecurityMode) ?? "none",
     hint: hint ?? "",
-    attempts: attempts ? parseInt(attempts, 10) || 0 : 0,
-    lockUntil: lockUntil ? parseInt(lockUntil, 10) || 0 : 0,
+    attempts: lockedOut || !until ? (attempts ? parseInt(attempts, 10) || 0 : 0) : 0,
+    lockUntil: until,
     autoLockOn: autoOn === "1",
     autoLockMin: clampedMin,
   };
@@ -125,6 +127,11 @@ export async function setSecurity(
     setItem(KEY_ATTEMPTS, "0"),
     setItem(KEY_LOCK_UNTIL, "0"),
   ]);
+  // setItem is quiet about failures; never say "locked" when it isn't.
+  if ((await getItem(KEY_MODE)) !== mode || (await getItem(KEY_HASH)) !== h) {
+    await clearSecurity();
+    throw new Error("This phone did not store the lock. Please try again.");
+  }
 }
 
 export async function clearSecurity(): Promise<void> {
@@ -211,7 +218,9 @@ export async function attemptUnlock(secret: string): Promise<AttemptResult> {
     await Promise.all([setItem(KEY_ATTEMPTS, "0"), setItem(KEY_LOCK_UNTIL, "0")]);
     return { ok: true, attempts: 0, lockUntil: 0 };
   }
-  const attempts = (attemptsRaw ? parseInt(attemptsRaw, 10) || 0 : 0) + 1;
+  // A finished lockout gives a fresh set of tries.
+  const before = lockUntil > 0 ? 0 : attemptsRaw ? parseInt(attemptsRaw, 10) || 0 : 0;
+  const attempts = before + 1;
   const newLock = attempts >= MAX_ATTEMPTS ? now + LOCKOUT_MS : 0;
   await Promise.all([
     setItem(KEY_ATTEMPTS, String(attempts)),

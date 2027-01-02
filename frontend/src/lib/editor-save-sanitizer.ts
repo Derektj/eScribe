@@ -27,41 +27,58 @@
  */
 export function undoTableSplits(html: string): string {
   if (!html || html.indexOf("data-mee-split-continuation") === -1) return html;
-  // For each continuation table, extract its <tr> rows and append
-  // them to the origin table's last tbody. Then remove the entire
-  // continuation table from the string.
-  const contRe = /<table[^>]*data-mee-split-continuation="([^"]+)"[^>]*>([\s\S]*?)<\/table>/gi;
-  const rowsBySplitId = new Map<string, string>();
-  let withoutCont = html.replace(contRe, (_full, id: string, inner: string) => {
-    // Extract the inner <tr>…</tr> rows (ignore thead/tfoot wrappers
-    // since the thead was cloned from the origin).
-    const trRe = /<tr[\s\S]*?<\/tr>/gi;
-    const bodyMatch = inner.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i);
-    const source = bodyMatch ? bodyMatch[1] : inner;
-    const rows = source.match(trRe) || [];
-    rowsBySplitId.set(id, rows.join(""));
-    return "";
-  });
-  if (rowsBySplitId.size === 0) return withoutCont;
-  // Append the recovered rows to the matching origin table.
-  rowsBySplitId.forEach((rows, id) => {
-    const originRe = new RegExp(
-      `(<table[^>]*data-mee-split-origin="${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}"[^>]*>)([\\s\\S]*?)(<\\/table>)`,
-      "i",
+  // Walk from the last continuation back to the first. A long table can
+  // run over several pages, and every piece belongs to the same origin.
+  const openRe = /<table\b[^>]*\bdata-mee-split-continuation="([^"]+)"[^>]*>/gi;
+  const pieces = Array.from(html.matchAll(openRe));
+  let out = html;
+  for (let i = pieces.length - 1; i >= 0; i--) {
+    const at = pieces[i].index;
+    const id = pieces[i][1];
+    const end = tableEnd(out, at);
+    if (end === -1) continue;
+    const before = out.slice(0, at);
+    const rows = bodyRows(out.slice(at, end));
+    const after = out.slice(end);
+
+    // The piece just before this one (same id), or the origin.
+    const prev = Math.max(
+      before.lastIndexOf(`data-mee-split-continuation="${id}"`),
+      before.lastIndexOf(`data-mee-split-origin="${id}"`),
     );
-    withoutCont = withoutCont.replace(originRe, (_m, open, inner, close) => {
-      // Try to insert inside the last </tbody>, else before </table>.
-      const tbodyClose = inner.lastIndexOf("</tbody>");
-      let patched;
-      if (tbodyClose >= 0) {
-        patched = inner.slice(0, tbodyClose) + rows + inner.slice(tbodyClose);
-      } else {
-        patched = inner + rows;
-      }
-      return open + patched + close;
-    });
-  });
-  return withoutCont;
+    const prevOpen = prev === -1 ? -1 : before.lastIndexOf("<table", prev);
+    const prevEnd = prevOpen === -1 ? -1 : tableEnd(before, prevOpen);
+    // No owner left (the writer deleted it): keep the rows as they are.
+    if (prevEnd === -1) continue;
+    const table = before.slice(prevOpen, prevEnd);
+    const spot = /<\/tbody\s*>\s*(?:<tfoot\b[\s\S]*<\/tfoot\s*>\s*)?<\/table\s*>$/i.exec(table);
+    const insertAt = prevOpen + (spot ? spot.index : table.lastIndexOf("</"));
+    out = before.slice(0, insertAt) + rows + before.slice(insertAt) + after;
+  }
+  return out;
+}
+
+/** Index just past the </table> that closes the table opening at `at`. */
+function tableEnd(html: string, at: number): number {
+  const re = /<(\/?)table\b[^>]*>/gi;
+  re.lastIndex = at;
+  let depth = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html))) {
+    depth += m[1] ? -1 : 1;
+    if (depth === 0) return re.lastIndex;
+  }
+  return -1;
+}
+
+/** The rows of a continuation piece, without the copied heading row. */
+function bodyRows(table: string): string {
+  return table
+    .replace(/^<table\b[^>]*>/i, "")
+    .replace(/<\/table\s*>$/i, "")
+    .replace(/^\s*<thead\b[\s\S]*?<\/thead\s*>/i, "")
+    .replace(/^\s*<tbody\b[^>]*>/i, "")
+    .replace(/<\/tbody\s*>\s*$/i, "");
 }
 
 /**

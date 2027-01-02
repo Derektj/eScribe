@@ -43,6 +43,7 @@ import Svg, {
   Pattern,
   Rect,
   Stop,
+  Text as SvgText,
 } from "react-native-svg";
 
 import { useMGC, type MGCControlState } from "@/src/games/mgc/console";
@@ -2550,9 +2551,9 @@ export default function LandCanvas({
               strokeWidth={1.5}
               strokeDasharray="6 4"
             />
-            <Text fill="#F59E0B" fontSize={9} fontWeight="900" x={trackLeft - 20} y={box.h * 0.5}>
+            <SvgText fill="#F59E0B" fontSize={9} fontWeight="900" x={trackLeft - 20} y={box.h * 0.5}>
               PIT
-            </Text>
+            </SvgText>
           </G>
         ) : null}
 
@@ -2717,7 +2718,7 @@ export default function LandCanvas({
           <G key={`c-${c.id}`} transform={`translate(${c.x * box.w} ${c.y * box.h})`}>
             <Circle r={28 - c.t * 10} fill="#F97316" opacity={Math.max(0, 1 - c.t / 2.2)} />
             <Circle r={14 - c.t * 5} fill="#FBBF24" opacity={Math.max(0, 1 - c.t / 2.2)} />
-            <Text fill="#0F172A" fontSize={18} fontWeight="900" x={-8} y={6}>!</Text>
+            <SvgText fill="#0F172A" fontSize={18} fontWeight="900" x={-8} y={6}>!</SvgText>
           </G>
         ))}
 
@@ -2961,7 +2962,7 @@ export default function LandCanvas({
           (650ms) to jump to the next level, with the lap counter
           bumped to the entry lap so scripted lap-based events are
           immediately reachable. Hidden once the race is over. */}
-      {!gameOverReason && !externalHud && levelRef.current < LAND_LEVELS.length ? (
+      {__DEV__ && !gameOverReason && !externalHud && levelRef.current < LAND_LEVELS.length ? (
         <Pressable
           style={styles.debugJump}
           onLongPress={() => advanceLevel(true)}

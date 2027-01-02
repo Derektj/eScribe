@@ -20,6 +20,11 @@ import { SALIHUB_GAMES } from "@/src/games/registry";
 
 const STORAGE_KEY = "salihub.elu.v1";
 
+// Elite is off sale: levels 10 to 12 open for everyone through the
+// missions (and Underwater doesn't have them yet), so a buyer would get
+// nothing for their money. Turn this on once the levels check useElu().
+export const ELITE_ON_SALE = false;
+
 export const ELU_PRICE_SINGLE_USD = 2.5;
 export const ELU_PRICE_BUNDLE_USD = 12.25;
 export const ELU_BUNDLE_PER_GAME_USD =

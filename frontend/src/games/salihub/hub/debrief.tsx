@@ -28,15 +28,15 @@ import { SALIHUB_GAMES, type SaliGame } from "@/src/games/registry";
 import { ArtStage, HERO } from "@/src/games/salihub/art";
 import { font, hub } from "@/src/games/salihub/hub/theme";
 import { missionSet } from "@/src/games/salihub/missions/data";
-import { ELU_PRICE_BUNDLE_USD, ELU_PRICE_SINGLE_USD, useElu } from "@/src/lib/elu";
+import { ELITE_ON_SALE, ELU_PRICE_BUNDLE_USD, ELU_PRICE_SINGLE_USD, useElu } from "@/src/lib/elu";
 import {
-  purchaseAsgBundle,
   purchaseAsgSingle,
   purchaseEluBundle,
   purchaseEluSingle,
   restoreUnlocks,
+  useStorePrices,
 } from "@/src/lib/iap";
-import { ASG_PRICE_SINGLE_USD, asgTopUpCostUsd, useSlotUnlock } from "@/src/lib/slot-unlock";
+import { ASG_PRICE_SINGLE_USD, ASG_PRODUCT_SINGLE_PREFIX, useSlotUnlock } from "@/src/lib/slot-unlock";
 
 type Props = {
   visible: boolean;
@@ -158,7 +158,9 @@ export function DebriefSheet({ visible, onClose, slotCount, pickedSlugs }: Props
   // already picked (so the writer doesn't double-pay for a slot
   // they already hold via their tier).
   const canTopUpSlots = slotCount < 7;
-  const topUpCost = asgTopUpCostUsd(slotCount);
+  const priceOf = useStorePrices();
+  const slotPrice = (slug: string) =>
+    priceOf(`${ASG_PRODUCT_SINGLE_PREFIX}${slug.replace(/-/g, "_")}`, ASG_PRICE_SINGLE_USD);
   const remainingSlugs = useMemo(() => {
     const picked = new Set(pickedSlugs);
     const extra = new Set(asg.extraSlugs);
@@ -205,12 +207,8 @@ export function DebriefSheet({ visible, onClose, slotCount, pickedSlugs }: Props
         if (ok) {
           await onOk();
           if (success) celebrate(success.label, success.accent, success.variant ?? "single");
-        } else {
-          Alert.alert(
-            "Purchase cancelled",
-            "The purchase was not completed. Nothing was charged.",
-          );
         }
+        // Backing out of the store sheet needs no message.
       } catch (e) {
         Alert.alert(
           "Purchase failed",
@@ -256,23 +254,6 @@ export function DebriefSheet({ visible, onClose, slotCount, pickedSlugs }: Props
       );
     },
     [runPurchase, elu],
-  );
-
-  const onBuySlotBundle = useCallback(
-    () =>
-      runPurchase(
-        "asg-bundle",
-        purchaseAsgBundle,
-        async () => {
-          await asg.grantRemaining([...pickedSlugs, ...asg.extraSlugs]);
-        },
-        {
-          label: "All remaining slots unlocked",
-          accent: colors.brandPrimary,
-          variant: "bundle",
-        },
-      ),
-    [runPurchase, asg, pickedSlugs],
   );
 
   const onBuySlotSingle = useCallback(
@@ -450,7 +431,7 @@ export function DebriefSheet({ visible, onClose, slotCount, pickedSlugs }: Props
     <View>
       <View style={s.secHead}>
         <Text style={s.secTitle}>Pick all seven</Text>
-        <Text style={s.secNote}>{fmtUsd(ASG_PRICE_SINGLE_USD)} a slot</Text>
+        <Text style={s.secNote}>{slotPrice(SALIHUB_GAMES[0].slug)} a slot</Text>
       </View>
       <View style={s.group}>
         <View style={s.slotRow}>
@@ -464,23 +445,8 @@ export function DebriefSheet({ visible, onClose, slotCount, pickedSlugs }: Props
           ))}
         </View>
         <Text style={s.slotText}>
-          You can pick {slotCount} of 7 games. Open the rest without changing your plan.
+          You can pick {slotCount} of 7 games. Add slots one at a time without changing your plan.
         </Text>
-        <Pressable
-          onPress={onBuySlotBundle}
-          disabled={!!busy}
-          testID="asg-bundle-buy"
-          accessibilityRole="button"
-          style={({ pressed }) => [s.dark, { opacity: busy && busy !== "asg-bundle" ? 0.55 : pressed ? 0.85 : 1 }]}
-        >
-          {busy === "asg-bundle" ? (
-            <ActivityIndicator color="#FBF3E8" />
-          ) : (
-            <Text style={s.darkText}>
-              Open {7 - slotCount} slot{7 - slotCount === 1 ? "" : "s"} · {fmtUsd(topUpCost)}
-            </Text>
-          )}
-        </Pressable>
         {remainingSlugs.map((g) => (
           <View key={g.slug} style={[s.row, s.rowLine]}>
             <Thumb game={g} size={44} radius={11} />
@@ -489,7 +455,7 @@ export function DebriefSheet({ visible, onClose, slotCount, pickedSlugs }: Props
               <Text style={s.rowLine2}>A slot for this game only</Text>
             </View>
             <PriceButton
-              label={fmtUsd(ASG_PRICE_SINGLE_USD)}
+              label={slotPrice(g.slug)}
               tint={hub.ink}
               busy={busy === `asg-${g.slug}`}
               disabled={!!busy}
@@ -545,7 +511,11 @@ export function DebriefSheet({ visible, onClose, slotCount, pickedSlugs }: Props
     <View style={{ marginBottom: 16 }}>
       <Text style={s.eyebrow}>SaliHub</Text>
       <Text style={s.title}>Debrief</Text>
-      <Text style={s.lede}>Go further in the games you love.</Text>
+      <Text style={s.lede}>
+        {ELITE_ON_SALE || canTopUpSlots
+          ? "Go further in the games you love."
+          : "All seven games are open to you."}
+      </Text>
     </View>
   );
 
@@ -567,11 +537,11 @@ export function DebriefSheet({ visible, onClose, slotCount, pickedSlugs }: Props
             >
               {header}
               {titleBlock}
-              {bundle}
+              {ELITE_ON_SALE ? bundle : null}
               {trust}
             </ScrollView>
             <ScrollView style={{ flex: 1 }} contentContainerStyle={[s.pad, { paddingTop: 18 }]} showsVerticalScrollIndicator={false}>
-              {games}
+              {ELITE_ON_SALE ? games : null}
               {slots}
             </ScrollView>
           </View>
@@ -579,8 +549,8 @@ export function DebriefSheet({ visible, onClose, slotCount, pickedSlugs }: Props
           <ScrollView contentContainerStyle={[s.pad, { alignSelf: "center", width: Math.min(W, 620) }]} showsVerticalScrollIndicator={false}>
             {header}
             {titleBlock}
-            {bundle}
-            {games}
+            {ELITE_ON_SALE ? bundle : null}
+            {ELITE_ON_SALE ? games : null}
             {slots}
             {trust}
           </ScrollView>

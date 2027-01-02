@@ -16,6 +16,8 @@
 //      SDK keys) in frontend/.env, then rebuild via EAS.
 
 import Constants from "expo-constants";
+import * as SecureStore from "expo-secure-store";
+import { useEffect, useState } from "react";
 import { Alert, Platform } from "react-native";
 
 import { SALIHUB_GAMES } from "@/src/games/registry";
@@ -37,7 +39,7 @@ import {
 } from "./slot-unlock";
 import { highestActiveTier, BASELINE_TIER } from "./tier";
 
-export { TIER_INFO, TIER_ORDER } from "./iap.mock";
+export { STORE_UNAVAILABLE, TIER_INFO, TIER_ORDER } from "./iap.mock";
 export type { Tier } from "./iap.mock";
 
 // ─────────────────────────────────────────────────────────────────────
@@ -74,7 +76,6 @@ function emit() {
 }
 
 let rcEnabled = false;
-let rcInitialized = false;
 let rcInitPromise: Promise<boolean> | undefined;
 // Lazily-imported SDK — never imported on web to keep bundler happy.
 let Purchases: any = null;
@@ -99,11 +100,11 @@ function shouldTryRC(): boolean {
  * Call once from the root layout.
  */
 export async function initIAP(): Promise<boolean> {
-  if (rcInitialized) return rcEnabled;
+  // Everyone waits for the same start-up. Answering early would make a
+  // paid writer look unpaid while RevenueCat is still loading.
   if (rcInitPromise) return rcInitPromise;
 
   rcInitPromise = (async () => {
-    rcInitialized = true;
     if (!shouldTryRC()) return false;
 
     try {
@@ -148,6 +149,88 @@ function tierFromCustomerInfo(info: any): Tier {
   return highestActiveTier((t) => !!active[ENTITLEMENTS[t]]?.isActive);
 }
 
+// The last answer the store gave, kept in the phone's secure store. If
+// the store can't be asked (no network on a fresh phone, an outage) the
+// writer keeps what they bought instead of being locked out.
+// undefined = never asked, null = owns nothing.
+const OWNED_KEY = "mee.iap.owned";
+let owned: Tier | null | undefined;
+
+function ownedFromInfo(info: any): Tier | null {
+  const active = info?.entitlements?.active ?? {};
+  const any = TIER_ORDER.some((t) => !!active[ENTITLEMENTS[t]]?.isActive);
+  return any ? tierFromCustomerInfo(info) : null;
+}
+
+async function rememberOwned(info: any): Promise<Tier | null> {
+  const now = ownedFromInfo(info);
+  if (now !== owned) {
+    owned = now;
+    await SecureStore.setItemAsync(OWNED_KEY, now ?? "none").catch(() => undefined);
+  }
+  return now;
+}
+
+async function ownedTier(): Promise<Tier | null> {
+  try {
+    return await rememberOwned(await Purchases.getCustomerInfo());
+  } catch {
+    if (owned === undefined) {
+      const saved = await SecureStore.getItemAsync(OWNED_KEY).catch(() => null);
+      owned = TIER_ORDER.includes(saved as Tier) ? (saved as Tier) : null;
+    }
+    return owned;
+  }
+}
+
+// Store prices in the writer's own currency, by product id.
+let prices: Record<string, string> = {};
+async function loadPrices(): Promise<Record<string, string>> {
+  if (Object.keys(prices).length || !(await rcActive())) return prices;
+  try {
+    const offering = (await Purchases.getOfferings()).current;
+    const next: Record<string, string> = {};
+    for (const p of offering?.availablePackages ?? []) {
+      if (p?.product?.identifier && p.product.priceString) {
+        next[p.product.identifier] = p.product.priceString;
+      }
+    }
+    prices = next;
+  } catch {
+    // Offline: the US prices stay on screen until the store answers.
+  }
+  return prices;
+}
+
+/** priceOf(productId, usd): the store's own price, or the US price until it is known. */
+export function useStorePrices(): (productId: string | null, usd: number | null) => string {
+  const [known, setKnown] = useState(prices);
+  useEffect(() => {
+    let alive = true;
+    void loadPrices().then((p) => alive && setKnown(p));
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return (productId, usd) =>
+    (productId && known[productId]) || (usd === null ? "" : `$${usd.toFixed(2)}`);
+}
+
+export type PurchaseResult = {
+  ok: boolean;
+  /** cancelled: say nothing. pending: waiting for approval or payment. */
+  reason?: "cancelled" | "pending" | "owned" | "not_unlocked" | "unavailable" | string;
+};
+
+// RevenueCat error codes: 1 cancelled, 6 already bought, 20 pending.
+function purchaseProblem(err: any): string {
+  const code = String(err?.code ?? "");
+  if (err?.userCancelled || code === "1") return "cancelled";
+  if (code === "20") return "pending";
+  if (code === "6") return "owned";
+  return "failed";
+}
+
 // ---------- Public API (matches iap.mock.ts exactly) ----------
 
 export const iap = {
@@ -162,24 +245,13 @@ export const iap = {
 
   async getPaidTier(): Promise<Tier> {
     if (!(await rcActive())) return mockIap.getPaidTier();
-    try {
-      const info = await Purchases.getCustomerInfo();
-      return tierFromCustomerInfo(info);
-    } catch {
-      return mockIap.getPaidTier();
-    }
+    return (await ownedTier()) ?? BASELINE_TIER;
   },
 
   /** True once the writer has bought any version (Blueprint or higher). */
   async hasAnyPurchase(): Promise<boolean> {
     if (!(await rcActive())) return mockIap.hasAnyPurchase();
-    try {
-      const info = await Purchases.getCustomerInfo();
-      const active = info?.entitlements?.active ?? {};
-      return TIER_ORDER.some((t) => !!active[ENTITLEMENTS[t]]?.isActive);
-    } catch {
-      return false;
-    }
+    return (await ownedTier()) !== null;
   },
 
   async getActiveTrial(): ReturnType<typeof mockIap.getActiveTrial> {
@@ -196,29 +268,28 @@ export const iap = {
     return mockIap.isTrialAvailable();
   },
 
-  async purchaseTier(tier: Tier): Promise<{ ok: boolean; reason?: string }> {
+  async purchaseTier(tier: Tier): Promise<PurchaseResult> {
     if (!TIER_ORDER.includes(tier)) return { ok: false, reason: "invalid_tier" };
     if (!(await rcActive())) return mockIap.purchaseTier(tier);
 
     try {
       const offerings = await Purchases.getOfferings();
       const offering = offerings.current;
-      if (!offering) return { ok: false, reason: "no_offering" };
+      if (!offering) return { ok: false, reason: "unavailable" };
       const pkg = offering.availablePackages.find(
         (p: any) => PRODUCT_TO_TIER[p.product.identifier] === tier,
       );
-      if (!pkg) return { ok: false, reason: "product_unavailable" };
+      if (!pkg) return { ok: false, reason: "unavailable" };
 
       const { customerInfo } = await Purchases.purchasePackage(pkg);
-      const gotTier = tierFromCustomerInfo(customerInfo);
-      const gotRank = TIER_ORDER.indexOf(gotTier);
+      const gotTier = await rememberOwned(customerInfo);
+      const gotRank = gotTier ? TIER_ORDER.indexOf(gotTier) : -1;
       const wantRank = TIER_ORDER.indexOf(tier);
       emit();
-      if (gotRank < wantRank) return { ok: false, reason: "entitlement_missing" };
+      if (gotRank < wantRank) return { ok: false, reason: "not_unlocked" };
       return { ok: true };
     } catch (err: any) {
-      if (err?.userCancelled) return { ok: false, reason: "user_cancelled" };
-      return { ok: false, reason: err?.message ?? "unknown_error" };
+      return { ok: false, reason: purchaseProblem(err) };
     }
   },
 
@@ -226,6 +297,7 @@ export const iap = {
     if (!(await rcActive())) return mockIap.restorePurchases();
     try {
       const info = await Purchases.restorePurchases();
+      await rememberOwned(info);
       emit();
       return { ok: true, tier: tierFromCustomerInfo(info) };
     } catch {
@@ -308,21 +380,26 @@ async function simulateOneTimePurchase(label: string, priceUsd: number): Promise
   });
 }
 
+/** False when the writer backed out. Throws with a readable message otherwise. */
 async function purchaseProductId(productId: string): Promise<boolean> {
-  if (!(await rcActive())) return false;
   try {
     const offerings = await Purchases.getOfferings();
     const offering = offerings.current;
-    if (!offering) return false;
+    if (!offering) throw new Error(STORE_UNAVAILABLE);
     const pkg = offering.availablePackages.find(
       (p: any) => p.product.identifier === productId,
     );
-    if (!pkg) return false;
+    if (!pkg) throw new Error("This item is not on sale right now. Nothing was charged.");
     await Purchases.purchasePackage(pkg);
     emit();
     return true;
   } catch (err: any) {
-    if (err?.userCancelled) return false;
+    const problem = purchaseProblem(err);
+    if (problem === "cancelled") return false;
+    if (problem === "pending") {
+      throw new Error("Your payment is waiting for approval. Tap Restore once it has gone through.");
+    }
+    if (problem === "owned") throw new Error("You already bought this. Tap Restore to get it back.");
     throw err;
   }
 }
@@ -420,13 +497,11 @@ export async function restoreUnlocks(): Promise<RestoreUnlocksResult> {
         await grantAsgSlugs(asgSlugs);
       }
       emit();
-    } catch (err) {
-      // Non-fatal: fall through to the local read so the UI still
-      // reflects whatever is already on disk.
-      console.warn("[iap] restoreUnlocks: RevenueCat restore failed.", err);
+    } catch {
+      throw new Error(STORE_UNAVAILABLE);
     }
   }
-  // Mock / web preview path (and the native fall-through above):
+  // Mock / web preview path, and after a native restore:
   // reload the AsyncStorage-backed caches so any mounted hooks
   // re-render against the freshly-rehydrated set.
   const [elu, asg] = await Promise.all([readEluUnlocks(), readAsgUnlocks()]);

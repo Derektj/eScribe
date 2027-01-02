@@ -10,9 +10,8 @@
 // to render them.
 //
 // The in-editor WebView (RichEditor) is a separate rendering context
-// and cannot see the fonts we register with expo-font — the editor
-// screen separately injects a `@font-face` rule pointing at the same
-// local URI (see `fontFamilyScript`).
+// and cannot see the fonts we register with expo-font, so the editor
+// separately puts the font file into the page (see font-embed.ts).
 //
 // Everything is 100% offline. No upload, no network call. The user's
 // files never leave the device.
@@ -23,6 +22,7 @@ import * as Font from "expo-font";
 import { useCallback, useEffect, useState } from "react";
 import { Platform } from "react-native";
 
+import { currentFileUri } from "@/src/lib/app-file-uri";
 import { storage } from "@/src/utils/storage";
 
 export type CustomFont = {
@@ -59,7 +59,8 @@ async function ensureDir(): Promise<string> {
 
 export async function listCustomFonts(): Promise<CustomFont[]> {
   const raw = await storage.getItem<CustomFont[]>(STORAGE_KEY, []);
-  return Array.isArray(raw) ? raw : [];
+  if (!Array.isArray(raw)) return [];
+  return raw.map((f) => ({ ...f, uri: currentFileUri(f.uri, FONT_SUBDIR) }));
 }
 
 async function saveList(list: CustomFont[]): Promise<void> {

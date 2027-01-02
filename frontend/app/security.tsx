@@ -26,6 +26,7 @@ import {
   type AutoLockChoice,
   type SecurityMode,
 } from "@/src/lib/security";
+import { setLockConfigured } from "@/src/lib/lock-state";
 import { makeStyles, spacing, useTheme } from "@/src/theme";
 import { AppScrollView as ScrollView } from "@/src/components/app-scroll-view";
 
@@ -157,6 +158,7 @@ export default function SecurityScreen() {
     setBusy(true);
     try {
       await setSecurity(mode, secret, hint.trim().slice(0, 60));
+      setLockConfigured(true);
       setSavedMode(mode);
       setSavedHint(hint.trim().slice(0, 60));
       setSecret("");
@@ -176,7 +178,7 @@ export default function SecurityScreen() {
   const removeLock = () => {
     Alert.alert(
       "Turn off Start-page lock?",
-      "Anyone opening the app will land straight on the Start page.",
+      "Anyone holding your phone will be able to open MEE and read your documents.",
       [
         { text: "Keep it on", style: "cancel" },
         {
@@ -186,6 +188,7 @@ export default function SecurityScreen() {
             setBusy(true);
             try {
               await clearSecurity();
+              setLockConfigured(false);
               setSavedMode("none");
               setSavedHint("");
               setSecret("");
@@ -218,9 +221,9 @@ export default function SecurityScreen() {
           <Text style={styles.eyebrow}>SECURITY</Text>
           <Text style={styles.title}>Start-page lock</Text>
           <Text style={styles.subtitle}>
-            Add a PIN or passcode to gate the &ldquo;Pick up where you left
-            off&rdquo; row on the Start page. 5 wrong tries locks the app for
-            15 minutes; recovery uses your phone&apos;s PIN or biometrics.
+            MEE asks for your PIN or passcode each time it opens, before
+            anyone can see your documents. 5 wrong tries locks it for 15
+            minutes; recovery uses your phone&apos;s PIN or biometrics.
           </Text>
 
           <View style={styles.statusPill}>
@@ -468,8 +471,8 @@ export default function SecurityScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.autoLockTitle}>Auto-lock on inactivity</Text>
               <Text style={styles.autoLockHint}>
-                Re-locks the Start page after a stretch of inactivity.
-                Toggle off if you plan long reading or research sessions.
+                Locks MEE again when you come back after being in other
+                apps for this long. It never interrupts you while you write.
               </Text>
             </View>
             <Switch

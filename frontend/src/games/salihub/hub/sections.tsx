@@ -16,6 +16,7 @@ import Svg, { Circle, Path, Rect } from "react-native-svg";
 
 import type { SaliGame } from "@/src/games/registry";
 import { useT } from "@/src/i18n";
+import { ELITE_ON_SALE } from "@/src/lib/elu";
 import GameIcon from "./game-icon";
 import { ArtStage } from "../art";
 import { withFeel } from "../feel";
@@ -540,14 +541,16 @@ export function EliteRow({
   onPress: () => void;
 }) {
   const t = useT();
-  const title =
-    unlocked >= 7
+  const title = !ELITE_ON_SALE
+    ? t("salihub.hub.slotsTitle")
+    : unlocked >= 7
       ? t("salihub.hub.eliteAll")
       : unlocked > 0
         ? t("salihub.hub.eliteCount", { count: unlocked })
         : t("salihub.hub.eliteTitle");
-  const body =
-    waiting === 1
+  const body = !ELITE_ON_SALE
+    ? t("salihub.hub.slotsBody")
+    : waiting === 1
       ? t("salihub.hub.eliteWaitingOne")
       : waiting > 1
         ? t("salihub.hub.eliteWaitingOther", { count: waiting })

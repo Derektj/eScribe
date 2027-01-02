@@ -26,17 +26,18 @@
 //   • Bought a version            → Start opens /(tabs)
 //
 // Exit pill: short tap arms (3-second auto-disarm) so a second tap
-// commits; long-press (450 ms) exits immediately on Android and
-// minimises (no-op) on iOS where Apple forbids programmatic exit.
+// commits; long-press (450 ms) exits immediately. Hidden on iOS, where
+// Apple does not let an app close itself.
 //
 // If a Start-page lock (PIN / passcode) is configured, the "Enter
-// PIN / Passcode" unlock pill appears above the 2x2 grid.
+// PIN / Passcode" unlock pill appears above the 2x2 grid, and Start and
+// Kick Start ask for it before they open anything.
 
 import Feather from "@react-native-vector-icons/feather";
 import Constants from "expo-constants";
 import { LinearGradient } from "expo-linear-gradient";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import RetroCarIcon from "@/src/components/retro-car-icon";
 import { hapticHorn } from "@/src/games/space/haptics";
 import { useEngineChime } from "@/src/utils/engine-chime";
@@ -70,18 +71,12 @@ import {
   unlockWithDevice,
   type SecurityConfig,
 } from "@/src/lib/security";
+import { markUnlocked, useLockState } from "@/src/lib/lock-state";
 import { useT } from "@/src/i18n";
 import { colors, hexAlpha, mee, tierStyles, useAccent } from "@/src/theme";
 import { AppGuide } from "@/src/components/app-guide";
 
 const GCA_URL = "https://www.gcazone.com";
-// iOS forbids programmatic exit, so the pill just reads "Minimize"
-// there (writer uses the home indicator manually). Everywhere else
-// short-tap arms + second tap or long-press quits.
-function useExitLabel() {
-  const t = useT();
-  return Platform.OS === "ios" ? t("start.minimize") : t("start.exit");
-}
 
 function formatLockTimeLeft(untilMs: number): string {
   const s = Math.max(0, Math.round((untilMs - Date.now()) / 1000));
@@ -96,15 +91,15 @@ export default function StartScreen() {
   const insets = useSafeAreaInsets();
   const { width: winW, height: winH } = useWindowDimensions();
   const t = useT();
-  const EXIT_LABEL = useExitLabel();
   const lic = useLicense();
   const [sec, setSec] = useState<SecurityConfig>({
     mode: "none",
     hint: "",
     attempts: 0,
     lockUntil: 0,
+    autoLockOn: false,
+    autoLockMin: 10,
   });
-  const [unlocked, setUnlocked] = useState(false);
   const [unlockOpen, setUnlockOpen] = useState(false);
   const [exitArmed, setExitArmed] = useState(false);
   // Language profile picker — opened by the globe chip.
@@ -139,7 +134,21 @@ export default function StartScreen() {
     return () => clearTimeout(t);
   }, [exitArmed]);
 
-  const locked = sec.mode !== "none" && !unlocked;
+  const lock = useLockState();
+  const locked = lock.status === "locked";
+
+  // Opening the app while locked asks for the PIN first, then carries on
+  // to where the writer was going.
+  const afterUnlock = useRef<(() => void) | null>(null);
+  const whenUnlocked = (go: () => void) => {
+    if (lock.status === "checking") return;
+    if (!locked) {
+      go();
+      return;
+    }
+    afterUnlock.current = go;
+    setUnlockOpen(true);
+  };
 
   // ─── Actions ────────────────────────────────────────────────────
 
@@ -157,7 +166,7 @@ export default function StartScreen() {
     hapticHorn();
     playEngineChime();
     if (lic.hasLicense) {
-      router.replace("/(tabs)");
+      whenUnlocked(() => router.replace("/(tabs)"));
     } else {
       router.push("/versions?firstRun=1" as any);
     }
@@ -171,7 +180,7 @@ export default function StartScreen() {
   const goKickStart = () => {
     if (lic.loading) return;
     if (lic.hasLicense) {
-      router.replace("/(tabs)/documents");
+      whenUnlocked(() => router.replace("/(tabs)/documents"));
     } else {
       router.push("/versions?firstRun=1" as any);
     }
@@ -204,9 +213,6 @@ export default function StartScreen() {
       BackHandler.exitApp();
       return;
     }
-    // iOS: Apple forbids programmatic exit; there is no way to
-    // background from JS. The Minimize label sets the writer's
-    // expectation so they can hit the home indicator manually.
   };
 
   const onExitPress = () => {
@@ -268,7 +274,10 @@ export default function StartScreen() {
       {locked ? (
         <Squishy
           style={styles.unlockPill}
-          onPress={() => setUnlockOpen(true)}
+          onPress={() => {
+            afterUnlock.current = null;
+            setUnlockOpen(true);
+          }}
           testID="start-pill-unlock"
         >
           <Feather name="lock" size={15} color={mee.orange} />
@@ -365,7 +374,9 @@ export default function StartScreen() {
         />
       </View>
 
-      {/* Exit / Minimize: tap arms (3 s), tap again or long-press quits. */}
+      {/* Exit: tap arms (3 s), tap again or long-press quits. Apple does
+          not let an app close itself, so iPhones don't show it. */}
+      {Platform.OS === "ios" ? null : (
       <Pressable
         onPress={onExitPress}
         onLongPress={onExitLongPress}
@@ -380,9 +391,10 @@ export default function StartScreen() {
           color={exitArmed ? "#fff" : MUTED}
         />
         <Text style={[styles.exitText, exitArmed && { color: "#fff" }]}>
-          {exitArmed ? t("common.retry") : EXIT_LABEL}
+          {exitArmed ? t("common.retry") : t("start.exit")}
         </Text>
       </Pressable>
+      )}
     </View>
   );
 
@@ -447,8 +459,11 @@ export default function StartScreen() {
         config={sec}
         onClose={() => setUnlockOpen(false)}
         onUnlocked={async () => {
-          setUnlocked(true);
+          markUnlocked();
           setUnlockOpen(false);
+          const go = afterUnlock.current;
+          afterUnlock.current = null;
+          go?.();
           setSec(await readSecurity());
         }}
         onConfigChange={async () => setSec(await readSecurity())}
@@ -592,8 +607,9 @@ function UnlockSheet({
             Enter your {config.mode === "pin" ? "5-digit PIN" : "passcode"}
           </Text>
           <Text style={sheetStyles.subtitle}>
-            Only {remaining} tr{remaining === 1 ? "y" : "ies"} left before a
-            15-minute lockout.
+            {locked
+              ? "MEE is locked for a few minutes."
+              : `${remaining} tr${remaining === 1 ? "y" : "ies"} left before a 15-minute lockout.`}
           </Text>
 
           <TextInput

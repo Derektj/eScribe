@@ -72,6 +72,11 @@ export function buildPaginatorScript(opts: PaginatorOptions): string {
           var originBody = origin.querySelector('tbody') || origin;
           var ctBody = ct.querySelector('tbody') || ct;
           while (ctBody.firstChild) originBody.appendChild(ctBody.firstChild);
+        } else {
+          // Its first part is gone: keep these rows as their own table.
+          ct.removeAttribute('data-mee-split-continuation');
+          ct.removeAttribute('contenteditable');
+          return;
         }
         ct.parentNode && ct.parentNode.removeChild(ct);
       });
@@ -350,8 +355,13 @@ export function buildPaginatorScript(opts: PaginatorOptions): string {
           cum += rr.height;
         }
         if (splitAt <= 0 || splitAt >= rows.length) return false;
-        var splitId = 't' + (++splitSeq);
-        table.setAttribute('data-mee-split-origin', splitId);
+        // A continuation that is split again keeps its origin's id, so
+        // every piece of a long table goes back into the same table.
+        var splitId = table.getAttribute('data-mee-split-continuation');
+        if (!splitId) {
+          splitId = 't' + (++splitSeq);
+          table.setAttribute('data-mee-split-origin', splitId);
+        }
         var cont = document.createElement('table');
         cont.className = table.className;
         cont.setAttribute('style', table.getAttribute('style') || '');
