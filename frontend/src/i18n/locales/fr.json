@@ -19,7 +19,7 @@
     "screenTitle": "Réglages",
     "eyebrow": "RÉGLAGES",
     "title": "Préférences",
-    "subtitle": "Préférences MEE conçues pour l’écriture. Essai, formule, verrouillage de la page de démarrage, environnement et quelques raccourcis de navigation sûrs se trouvent ici.",
+    "subtitle": "Préférences MEE conçues pour l’écriture. Formule, verrouillage de la page de démarrage, environnement et quelques raccourcis de navigation sûrs se trouvent ici.",
     "trialBanner": "Essai Blueprint de 10 jours · {{countdown}}. Achetez Blueprint (9,99 $) à tout moment pour continuer à écrire.",
     "upgrade": {
       "title": "Améliorez votre éditeur",
@@ -35,7 +35,8 @@
     "sectionNavigate": "NAVIGATION",
     "restore": {
       "label": "Restaurer les achats",
-      "subtitle": "Resynchronisez un ancien reçu MEE depuis l’App Store ou Google Play — gratuit, sûr sur tout appareil."
+      "subtitle": "Resynchronisez un ancien reçu MEE depuis l’App Store ou Google Play — gratuit, sûr sur tout appareil.",
+      "subtitle_ios": "Resynchronisez un ancien reçu MEE depuis l’App Store — gratuit, sûr sur tout appareil."
     },
     "lockRow": {
       "label": "Verrouillage de la page de démarrage",
@@ -55,7 +56,7 @@
     },
     "featureCardV4": {
       "label": "Carte des fonctionnalités · V1-V4",
-      "subtitle": "Visuel principal App Store / Play Store / site web"
+      "subtitle": "Comparer les quatre versions"
     },
     "licensesRow": {
       "label": "Licence, crédits, sources",
@@ -86,6 +87,7 @@
     "copyright": "© 2026 GCA",
     "copyrightSite": "www.gcazone.com",
     "copyrightEula": "Voir le contrat de licence",
+    "privacyPolicy": "Politique de confidentialité",
     "alerts": {
       "updateReadyTitle": "Mise à jour prête",
       "updateReadyBodyFirst": "Une nouvelle version est téléchargée et attend. Rechargez maintenant pour l’appliquer, ou continuez et elle s’appliquera au prochain lancement.",
@@ -186,18 +188,20 @@
     "restoreCta": "Restaurer les achats",
     "restoreExplainerTitle": "À quoi cela sert-il ?",
     "restoreExplainerBody": "Restaurer les achats demande à l’App Store ou à Google Play si votre identifiant Apple ou compte Google a déjà payé MEE auparavant — sur un ancien téléphone, un appareil réinitialisé ou après une réinstallation. Si un reçu est trouvé, votre version se déverrouille à nouveau sans frais supplémentaires.",
+    "restoreExplainerBody_ios": "Restaurer les achats demande à l’App Store si votre identifiant Apple a déjà payé MEE auparavant — sur un ancien téléphone, un appareil réinitialisé ou après une réinstallation. Si un reçu est trouvé, votre version se déverrouille à nouveau sans frais supplémentaires.",
     "restoreExplainerBullet1": "Gratuit — aucun nouveau débit",
     "restoreExplainerBullet2": "Connecté avec le même compte de boutique ? Vous êtes couvert.",
     "restoreExplainerBullet3": "Rien à restaurer ? Vous verrez simplement une note « aucun achat trouvé » — vous pouvez essayer sans risque.",
     "restoreExplainerOk": "Compris",
     "pickHint": "Choisissez une version pour continuer",
     "footerLegal": "Prix affichés en USD. Les tarifs locaux s’appliquent au paiement. Toutes les ventes sont définitives — contactez-nous si quelque chose semble incorrect.",
-    "footNote": "Paiements uniques · Aucun abonnement · Aucun remboursement",
+    "footNote": "Paiements uniques · Aucun abonnement",
     "alerts": {
       "pendingTitle": "En attente d'approbation",
       "pendingBody": "Votre paiement n'est pas encore terminé. La version se déverrouillera dès que la boutique l'aura approuvé.",
       "tapRestore": "La boutique a déjà votre paiement. Touchez Restaurer les achats pour déverrouiller. Vous ne serez pas débité à nouveau.",
       "storeUnavailable": "L'App Store ou Google Play est inaccessible. Rien n'a été débité. Vérifiez votre connexion et réessayez.",
+      "storeUnavailable_ios": "L'App Store est inaccessible. Rien n'a été débité. Vérifiez votre connexion et réessayez.",
       "restoreFailedTitle": "Restauration impossible",
       "restoredNoneTitle": "Rien à restaurer",
       "purchaseFailedTitle": "Échec de l’achat",
@@ -477,6 +481,7 @@
     "reservedBody": "Réservé à une future langue. Lorsqu’un dictionnaire sera disponible ici, cet emplacement deviendra automatiquement un profil actif.",
     "cantOpenSettingsTitle": "Impossible d’ouvrir les réglages",
     "cantOpenSettingsBody": "Ouvrez l’app Réglages de votre appareil et recherchez Langue et saisie (Android) ou Général › Clavier (iOS) pour ajouter un nouveau clavier.",
+    "cantOpenSettingsBody_ios": "Ouvrez l’app Réglages de votre appareil et recherchez Général › Clavier pour ajouter un nouveau clavier.",
     "keyboardHint": {
       "es": "Votre clavier latin par défaut fonctionne. Passez à une disposition espagnole si vous souhaitez accéder à ñ et aux voyelles accentuées par appui long.",
       "fr": "Votre clavier latin par défaut fonctionne. Une disposition française (AZERTY) accélère l’accès à ç, œ et à l’accent grave.",

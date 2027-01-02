@@ -19,7 +19,7 @@
     "screenTitle": "Definições",
     "eyebrow": "DEFINIÇÕES",
     "title": "Preferências",
-    "subtitle": "Preferências do MEE pensadas para quem escreve. O teste, plano, bloqueio da página inicial, ambiente e um pequeno conjunto de atalhos de navegação seguros vivem aqui.",
+    "subtitle": "Preferências do MEE pensadas para quem escreve. O plano, bloqueio da página inicial, ambiente e um pequeno conjunto de atalhos de navegação seguros vivem aqui.",
     "trialBanner": "Teste de 10 dias do Blueprint · {{countdown}}. Compre o Blueprint ($9.99) a qualquer momento para continuar a escrever.",
     "upgrade": {
       "title": "Melhore o seu editor",
@@ -35,7 +35,8 @@
     "sectionNavigate": "NAVEGAR",
     "restore": {
       "label": "Restaurar compras",
-      "subtitle": "Volte a sincronizar um recibo MEE anterior da App Store ou Google Play — gratuito e seguro em qualquer dispositivo."
+      "subtitle": "Volte a sincronizar um recibo MEE anterior da App Store ou Google Play — gratuito e seguro em qualquer dispositivo.",
+      "subtitle_ios": "Volte a sincronizar um recibo MEE anterior da App Store — gratuito e seguro em qualquer dispositivo."
     },
     "lockRow": {
       "label": "Bloqueio da página inicial",
@@ -55,7 +56,7 @@
     },
     "featureCardV4": {
       "label": "Cartão de funcionalidades · V1-V4",
-      "subtitle": "Imagem principal da App Store / Play Store / website"
+      "subtitle": "Comparar as quatro versões"
     },
     "licensesRow": {
       "label": "Licença, créditos, fontes",
@@ -86,6 +87,7 @@
     "copyright": "© 2026 GCA",
     "copyrightSite": "www.gcazone.com",
     "copyrightEula": "Ver contrato de licença",
+    "privacyPolicy": "Política de privacidade",
     "alerts": {
       "updateReadyTitle": "Atualização pronta",
       "updateReadyBodyFirst": "Foi transferida uma nova versão e está à espera. Recarregue agora para a aplicar, ou continue e será aplicada no próximo arranque.",
@@ -186,18 +188,20 @@
     "restoreCta": "Restaurar compras",
     "restoreExplainerTitle": "O que faz isto?",
     "restoreExplainerBody": "Restaurar compras pergunta à App Store ou ao Google Play se o seu ID Apple ou Conta Google já pagou pelo MEE antes — num telemóvel antigo, dispositivo reposto de fábrica ou reinstalação. Se encontrar um recibo, a sua versão é novamente desbloqueada sem custos adicionais.",
+    "restoreExplainerBody_ios": "Restaurar compras pergunta à App Store se o seu ID Apple já pagou pelo MEE antes — num telemóvel antigo, dispositivo reposto de fábrica ou reinstalação. Se encontrar um recibo, a sua versão é novamente desbloqueada sem custos adicionais.",
     "restoreExplainerBullet1": "Gratuito — nunca lhe cobra novamente",
     "restoreExplainerBullet2": "Iniciou sessão com a mesma conta da loja? Está abrangido.",
     "restoreExplainerBullet3": "Nada para restaurar? Verá apenas uma nota de \"nenhuma compra encontrada\" — pode tentar sem risco.",
     "restoreExplainerOk": "Entendido",
     "pickHint": "Escolha uma versão para continuar",
     "footerLegal": "Preços apresentados em USD. Aplicam-se os preços locais no pagamento. Todas as vendas são finais — contacte-nos se algo não parecer correto.",
-    "footNote": "Pagamentos únicos · Sem subscrições · Sem reembolsos",
+    "footNote": "Pagamentos únicos · Sem subscrições",
     "alerts": {
       "pendingTitle": "Aguardando aprovação",
       "pendingBody": "O pagamento ainda não terminou. A versão será desbloqueada assim que a loja aprovar.",
       "tapRestore": "A loja já recebeu seu pagamento. Toque em Restaurar compras para desbloquear. Você não será cobrado de novo.",
       "storeUnavailable": "Não foi possível acessar a App Store ou o Google Play. Nada foi cobrado. Verifique a conexão e tente novamente.",
+      "storeUnavailable_ios": "Não foi possível acessar a App Store. Nada foi cobrado. Verifique a conexão e tente novamente.",
       "restoreFailedTitle": "Não foi possível restaurar",
       "restoredNoneTitle": "Nada para restaurar",
       "purchaseFailedTitle": "Falha na compra",
@@ -477,6 +481,7 @@
     "reservedBody": "Reservado para um idioma futuro. Quando um dicionário chegar aqui, este espaço passa automaticamente a perfil ativo.",
     "cantOpenSettingsTitle": "Não é possível abrir as definições",
     "cantOpenSettingsBody": "Abra a aplicação Definições do dispositivo e procure Idioma e introdução (Android) ou Geral › Teclado (iOS) para adicionar um novo teclado.",
+    "cantOpenSettingsBody_ios": "Abra a aplicação Definições do dispositivo e procure Geral › Teclado para adicionar um novo teclado.",
     "keyboardHint": {
       "es": "O seu teclado latino predefinido funciona. Mude para um esquema espanhol se quiser ñ e vogais acentuadas com pressão prolongada.",
       "fr": "O seu teclado latino predefinido funciona. Um esquema francês (AZERTY) torna mais rápido escrever ç, œ e o acento grave.",

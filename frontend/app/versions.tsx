@@ -14,12 +14,13 @@
 import Feather from "@react-native-vector-icons/feather";
 import { router, useLocalSearchParams } from "expo-router";
 import { useCallback, useMemo, useState } from "react";
-import { ActivityIndicator, Alert, Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { ActivityIndicator, Alert, Linking, Modal, Pressable, StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useT } from "@/src/i18n";
 
 import { iap, STORE_UNAVAILABLE, TIER_INFO, useStorePrices, type Tier } from "@/src/lib/iap";
+import { PRIVACY_POLICY_URL } from "@/src/lib/legal";
 import { useLicense } from "@/src/lib/license";
 import {
   useEntitlements,
@@ -683,6 +684,27 @@ export default function VersionsScreen() {
         <Text style={styles.footNote}>
           {t("versions.footNote")}
         </Text>
+        {/* Terms and privacy must be readable before paying. */}
+        <View style={styles.legalRow}>
+          <TouchableOpacity
+            onPress={() => router.push("/eula" as any)}
+            hitSlop={8}
+            accessibilityRole="link"
+            testID="versions-eula-link"
+          >
+            <Text style={styles.legalLink}>{t("settings.copyrightEula")}</Text>
+          </TouchableOpacity>
+          {PRIVACY_POLICY_URL ? (
+            <TouchableOpacity
+              onPress={() => Linking.openURL(PRIVACY_POLICY_URL)}
+              hitSlop={8}
+              accessibilityRole="link"
+              testID="versions-privacy-link"
+            >
+              <Text style={styles.legalLink}>{t("settings.privacyPolicy")}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
       </ScrollView>
 
       <View style={styles.footerBar}>
@@ -1048,6 +1070,15 @@ const styles = StyleSheet.create({
     textAlign: "center",
     marginTop: 4,
   },
+  legalRow: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    justifyContent: "center",
+    columnGap: 20,
+    rowGap: 8,
+    marginTop: 12,
+  },
+  legalLink: { color: colors.brandPrimary, fontSize: 13, fontWeight: "600", textDecorationLine: "underline" },
   footerBar: {
     paddingTop: 10,
     borderTopWidth: StyleSheet.hairlineWidth,

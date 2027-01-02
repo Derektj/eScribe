@@ -19,7 +19,7 @@
     "screenTitle": "设置",
     "eyebrow": "设置",
     "title": "偏好设置",
-    "subtitle": "以写作为先的 MEE 偏好设置。试用、方案、起始页锁定、环境以及一组安全导航快捷方式都在这里。",
+    "subtitle": "以写作为先的 MEE 偏好设置。方案、起始页锁定、环境以及一组安全导航快捷方式都在这里。",
     "trialBanner": "10 天 Blueprint 试用 · {{countdown}}。随时购买 Blueprint（$9.99），继续写作。",
     "upgrade": {
       "title": "升级你的编辑器",
@@ -35,7 +35,8 @@
     "sectionNavigate": "导航",
     "restore": {
       "label": "恢复购买",
-      "subtitle": "从 App Store 或 Google Play 重新同步之前的 MEE 收据 — 可放心轻点，任何设备均适用。"
+      "subtitle": "从 App Store 或 Google Play 重新同步之前的 MEE 收据 — 可放心轻点，任何设备均适用。",
+      "subtitle_ios": "从 App Store 重新同步之前的 MEE 收据 — 可放心轻点，任何设备均适用。"
     },
     "lockRow": {
       "label": "起始页锁定",
@@ -55,7 +56,7 @@
     },
     "featureCardV4": {
       "label": "功能卡 · V1-V4",
-      "subtitle": "App Store / Play Store / 网站主视觉"
+      "subtitle": "比较全部四个版本"
     },
     "licensesRow": {
       "label": "许可证、鸣谢、来源",
@@ -86,6 +87,7 @@
     "copyright": "© 2026 GCA",
     "copyrightSite": "www.gcazone.com",
     "copyrightEula": "查看许可协议",
+    "privacyPolicy": "隐私政策",
     "alerts": {
       "updateReadyTitle": "更新已就绪",
       "updateReadyBodyFirst": "新版本已下载并等待安装。立即重新加载即可应用，或继续使用，它会在下次启动时应用。",
@@ -186,18 +188,20 @@
     "restoreCta": "恢复购买",
     "restoreExplainerTitle": "这有什么作用？",
     "restoreExplainerBody": "恢复购买会询问 App Store 或 Google Play，你的 Apple ID 或 Google 帐号之前是否曾在其他地方为 MEE 付费 — 旧手机、恢复出厂设置的设备或重新安装的应用中。如果找到了收据，你的版本将再次解锁，无需额外付费。",
+    "restoreExplainerBody_ios": "恢复购买会询问 App Store，你的 Apple ID之前是否曾在其他地方为 MEE 付费 — 旧手机、恢复出厂设置的设备或重新安装的应用中。如果找到了收据，你的版本将再次解锁，无需额外付费。",
     "restoreExplainerBullet1": "可放心轻点 — 绝不会再次收费",
     "restoreExplainerBullet2": "使用同一商店帐户登录？你已受到保障。",
     "restoreExplainerBullet3": "没有可恢复的内容？只会显示“未找到购买记录”提示 — 可放心尝试。",
     "restoreExplainerOk": "知道了",
     "pickHint": "选择一个版本以继续",
     "footerLegal": "显示价格为美元。结账时适用本地价格。所有销售均为最终交易 — 如有异常请联系我们。",
-    "footNote": "一次性付款 · 无订阅 · 不退款",
+    "footNote": "一次性付款 · 无订阅",
     "alerts": {
       "pendingTitle": "等待批准",
       "pendingBody": "付款尚未完成。商店批准后，该版本会自动解锁。",
       "tapRestore": "商店已收到您的付款。请点按“恢复购买”解锁，不会重复收费。",
       "storeUnavailable": "目前无法连接 App Store 或 Google Play。未产生任何扣费。请检查网络后重试。",
+      "storeUnavailable_ios": "目前无法连接 App Store。未产生任何扣费。请检查网络后重试。",
       "restoreFailedTitle": "无法恢复",
       "restoredNoneTitle": "没有可恢复的内容",
       "purchaseFailedTitle": "购买失败",
@@ -477,6 +481,7 @@
     "reservedBody": "为未来语言预留。词典加入后，此位置会自动升级为已启用的配置。",
     "cantOpenSettingsTitle": "无法打开设置",
     "cantOpenSettingsBody": "请打开设备的“设置”应用，然后查找“语言和输入”（Android）或“通用 › 键盘”（iOS）以添加新键盘。",
+    "cantOpenSettingsBody_ios": "请打开设备的“设置”应用，然后查找“通用 › 键盘”以添加新键盘。",
     "keyboardHint": {
       "es": "默认拉丁键盘即可使用。如果希望通过长按输入 ñ 和重音元音，可切换至西班牙语布局。",
       "fr": "默认拉丁键盘即可使用。法语（AZERTY）布局可更快输入 ç、œ 和抑音符。",

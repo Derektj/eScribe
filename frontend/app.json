@@ -9,10 +9,11 @@
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "deploymentTarget": "15.5",
-      "bundleIdentifier": "com.emergent.fontlicensetool.k3igu9",
+      "deploymentTarget": "16.4",
+      "bundleIdentifier": "com.escribe.mee",
       "infoPlist": {
-        "NSPhotoLibraryUsageDescription": "Pick a logo to add to your covers"
+        "NSPhotoLibraryUsageDescription": "Add pictures you choose to your documents and covers",
+        "NSPhotoLibraryAddUsageDescription": "Save pictures you export from MEE to your photos"
       },
       "config": {
         "usesNonExemptEncryption": false
@@ -23,7 +24,7 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#000000"
       },
-      "package": "com.emergent.fontlicensetool.k3igu9",
+      "package": "com.escribe.mee",
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO",
         "android.permission.SYSTEM_ALERT_WINDOW",
@@ -62,14 +63,23 @@
       [
         "expo-image-picker",
         {
-          "photosPermission": "Pick a logo to add to your covers"
+          "photosPermission": "Add pictures you choose to your documents and covers",
+          "cameraPermission": "MEE does not use the camera",
+          "microphonePermission": "MEE does not use the microphone"
         }
       ],
       [
         "expo-audio",
         {
+          "microphonePermission": "MEE does not use the microphone",
           "recordAudioAndroid": false,
           "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-sensors",
+        {
+          "motionPermission": "Steer the SALIHUB games by tilting your device"
         }
       ],
       [
